@@ -1,0 +1,69 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────
+#  AI-Pipeline – local development stack  (SQLite only)
+#
+#  Services:
+#    temporal   → Temporal dev-server (SQLite backend)
+#                 gRPC  :7233   Web UI :8080
+#    app        → FastAPI + Temporal workers  :8000
+# ─────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Temporal dev server (uses SQLite internally) ───────────────
+  temporal:
+    build:
+      context: .
+      dockerfile: Dockerfile.temporal
+    container_name: ai-pipeline-temporal
+    restart: unless-stopped
+    ports:
+      - "7233:7233"   # Temporal gRPC (workers & clients connect here)
+      - "8080:8080"   # Temporal Web UI
+    volumes:
+      - temporal_sqlite:/data   # persists the SQLite DB across restarts
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health",
+             "--address", "localhost:7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+  
+  # Temporal worker for debugging use python virtual environment:  make venv-run FILE=app/worker.py
+
+  # ── FastAPI application + Temporal workers ─────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: ai-pipeline-app
+    restart: unless-stopped
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      # Temporal connection
+      TEMPORAL_HOST:      temporal
+      TEMPORAL_PORT:      "7233"
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      # Application SQLite DB
+      DATABASE_URL:       sqlite+aiosqlite:////app/data/app.db
+      # FastAPI
+      APP_ENV:  ${APP_ENV:-development}
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app                  # mount source for hot-reload
+      - app_sqlite:/app/data    # persist application SQLite DB
+
+# ── Named volumes ───────────────────────────────────────────────
+volumes:
+  temporal_sqlite:   # Temporal's internal SQLite database
+    driver: local
+  app_sqlite:        # Application-level SQLite database
+    driver: local

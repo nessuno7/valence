@@ -1,0 +1,16 @@
+# ── Web framework ───────────────────────────────────────────────
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+
+# ── Temporal Python SDK ─────────────────────────────────────────
+temporalio>=1.6.0
+
+# ── Database – SQLite via SQLAlchemy (async) ────────────────────
+sqlalchemy>=2.0.0
+aiosqlite>=0.20.0      # async SQLite driver required by SQLAlchemy
+
+# ── Utilities ───────────────────────────────────────────────────
+python-dotenv>=1.0.0
+httpx>=0.27.0          # async HTTP client (handy for integration tests)

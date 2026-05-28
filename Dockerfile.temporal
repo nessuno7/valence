@@ -1,0 +1,23 @@
+# Minimal Temporal dev-server image using the official Temporal CLI
+# Runs: temporal server start-dev  (SQLite backend, built-in Web UI)
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+    && curl -sSf https://temporal.download/cli.sh | sh \
+    && mv /root/.temporalio/bin/temporal /usr/local/bin/temporal \
+    && rm -rf /var/lib/apt/lists/* /root/.temporalio
+
+RUN mkdir -p /data
+
+EXPOSE 7233 8080
+
+ENTRYPOINT ["temporal"]
+CMD ["server", "start-dev", \
+     "--ip",          "0.0.0.0", \
+     "--port",        "7233",    \
+     "--ui-port",     "8080",    \
+     "--db-filename", "/data/temporal.db", \
+     "--namespace",   "default"]

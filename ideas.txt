@@ -1,0 +1,19 @@
+1- create makefile and docker conatiner images (DONE)
+2- make Pipeline using workflow
+    - (DONE) create basic workflow using example given by website
+    - make start stop resume event_history  (crea un workflow con 3 print e una pasua tra una e l altra) 
+    - create more complex workflow with custom @dataclass (must be serielizable)
+        - class Workflow creator cintains a list of all ction needed to take
+            - exmaple activites: OR gate (divides workflow in two possibilites)
+                               : filter (in case we have datastruture)
+                               : normalise names (normalising and goruping by columns ..)
+        - checks that workflow is possible to make
+        - stores the demo (making it serializable)
+        - create actual Workflow 
+        - runs the Workflow
+
+2- connect workflow to FastAPI (fastAPI connectes frontend (receives http requests)
+to backend (pipeline creator) and rìsebd back result in json format)
+
+3- connessioni tramite websocket 
+
