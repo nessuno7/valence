@@ -1,0 +1,55 @@
+from ..core.contract import NodeContract
+from pydantic import BaseModel
+
+class TriggerOutput(BaseModel):
+    number: int
+    name: str
+
+v1_trigger_str_int_cntr = NodeContract(
+    input_ports={},
+    output_schema= TriggerOutput # output_slots is ["defualt"] by default
+)
+
+class IntListData(BaseModel):
+    items: list[int]
+
+v1_trigger_int_list_cntr = NodeContract(
+    input_ports={},
+    output_schema= IntListData # output_slots is ["defualt"] by default
+)
+
+
+
+# processor 1: str+int in -> str+int out
+v1_processor_str_int_cntr = NodeContract(
+    input_ports={"default": TriggerOutput}, #if there is only one input poert call it defualt as well
+    output_schema=TriggerOutput,
+)
+
+# processor 2: int list in -> int list out
+v1_processor_int_list_cntr = NodeContract(
+    input_ports={"default": IntListData},
+    output_schema=IntListData,
+)
+
+# gate: str+int in -> str+int out, two slots
+v1_gate_cntr = NodeContract(
+    input_ports={"default": TriggerOutput},
+    output_schema=TriggerOutput,
+    output_slots=["geq", "les"],
+)
+
+# merger: str+int + int list in -> str+int out
+v1_merger_cntr = NodeContract(
+    input_ports={"str_int": TriggerOutput, "int_list": IntListData},
+    output_schema=TriggerOutput,
+)
+
+# sink: last node of the chain, outputs data to terminal
+v1_gate_cntr = NodeContract(
+    input_ports={"default": TriggerOutput},
+    output_schema=TriggerOutput,
+    output_slots=["geq", "les"],
+)
+
+

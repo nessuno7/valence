@@ -1,19 +1,32 @@
-1- create makefile and docker conatiner images (DONE)
+1- (DONE) create makefile and docker conatiner images 
+
 2- make Pipeline using workflow
     - (DONE) create basic workflow using example given by website
-    - make start stop resume event_history  (crea un workflow con 3 print e una pasua tra una e l altra) 
-    - create more complex workflow with custom @dataclass (must be serielizable)
-        - class Workflow creator cintains a list of all ction needed to take
-            - exmaple activites: OR gate (divides workflow in two possibilites)
-                               : filter (in case we have datastruture)
-                               : normalise names (normalising and goruping by columns ..)
-        - checks that workflow is possible to make
-        - stores the demo (making it serializable)
-        - create actual Workflow 
-        - runs the Workflow
 
-2- connect workflow to FastAPI (fastAPI connectes frontend (receives http requests)
-to backend (pipeline creator) and rìsebd back result in json format)
+3- connect workflow to FastAPI
+    - (DONE) create more complex workflow with custom @dataclass (must be serielizable) (mde with DemoData dataclass)
+    - (DONE) make start stop resume logs API endpoints (crea un workflow con 3 print e una pasua tra una e l altra) 
+    
+4- Define class to store events and workflows
+    - (DONE) to nderstand structure of nodes read comments in app/worflow_builder/nodes/base.py 
+        exmaple: class Workflow creator contains a list of activites (ensure paralellization is possible eg two threads)
+        possible using child workflows for each thread?
+        
+    - Create some exmaple activites: OR gate (divides workflow in two possibilites)
+        : filter (in case we have datastruture)
+        : normalise names (normalising and goruping by columns ..)
+    
+    - class checks that workflow is possible to make through typechecking with pydantic
+        eg: (if activty 2 uses output from act 2 and they have diff types for input/output raise error)
+    - runs the Workflow (for loop with all edges and nodes)
 
-3- connessioni tramite websocket 
+5- stores the worflow and activities (in a json config?)
+    - settng up the db (SQLite first, Postgres later)
+    - WorkFlowCreator and ActivityCreator serialization
+
+6- stops the workflow while running, intermidiate checkpoints are used to resume
+
+6- workflow parallelization?
+
+extra: connessioni tramite websocket 
 

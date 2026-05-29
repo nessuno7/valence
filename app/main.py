@@ -5,6 +5,7 @@ from pydantic import BaseModel
 import asyncio
 import uuid
 import os
+from pydantic import ValidationError
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -32,13 +33,14 @@ async def start_workflow(workflowId: int, request: Request):
         id=f"workflow-{workflowId}-{uuid.uuid4()}",
         task_queue="demo-queue",
     )
-
+    
     return {"handle-id": handle.id}
 
 @app.get("/workflow/{workflowId}/logs")
 async def log_workflow(workflowId: str, request: Request):
     client = await get_client(request=request)
     handle = client.get_workflow_handle(workflowId)
+
     status = await handle.query("current_status")
     stage= await handle.query("current_stage")
 
@@ -67,6 +69,13 @@ async def cancel(workflowId: str, request: Request):
     handle = client.get_workflow_handle(workflowId)
     await handle.cancel()
     return {"cancelled": True}
+
+
+#############################   ERROR HANDLERS
+
+@app.exception_handler(ValidationError)
+async def validation_error_handler(request: Request, exc: ValidationError):
+    return error_response(422, "Validation failed", exc.errors())
 
 
 
