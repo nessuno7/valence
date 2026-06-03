@@ -5,7 +5,7 @@ this is class is used to communicate wth frontend, it contain the data necessary
 
 class NodeDef:
     id: str -> unique id identifier for the node instance
-    type: str-> node type, must be present in node registry (e.g v1_preproc_1)
+    type: str-> node type, must be present in node registry (e.g v1_proc_1)
     config: dict -> this is the user input with the schema of the node contract
 '''
 

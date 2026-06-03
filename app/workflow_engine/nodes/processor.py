@@ -14,35 +14,33 @@ from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr
 
+class BaseProcessorNode(BaseNode):
+    ...
 
-@register_node("v1_preproc_1")
-class v1Preprocessor1(BaseNode):
+@register_node("v1_proc_1")
+class v1Processor1(BaseProcessorNode):
     contract = v1_processor_str_int_cntr
 
-    async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs
-        
+    async def execute(self, inputs):
+
         parsed_inputs = self.parse_inputs(inputs)
-     
-        number = parsed_inputs["default"].number*2 
+
+        number = parsed_inputs["default"].number*2
         name = f"Stagista: {parsed_inputs["default"].name}"
         output = self.contract.output_schema.model_validate({"number": number, "name": name})
 
         return {self.contract.output_slots[0]: output.model_dump()}
-    
 
-@register_node("v1_preproc_2")
-class v1Preprocessor1(BaseNode):
+
+@register_node("v1_proc_2")
+class v1Processor2(BaseProcessorNode):
     contract = v1_processor_int_list_cntr
 
-    async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs
-        
-        parsed_inputs = self.parse_inputs(inputs)
-     
-        items = parsed_inputs["default"].items
+    async def execute(self, inputs):
 
-        for item in items:
-            item = item *2
-        
+        parsed_inputs = self.parse_inputs(inputs)
+
+        items = [item * 2 for item in parsed_inputs["default"].items]
         output = self.contract.output_schema.model_validate({"items": items})
 
         return {self.contract.output_slots[0]: output.model_dump()}

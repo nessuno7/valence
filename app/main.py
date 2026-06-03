@@ -1,8 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from temporalio.client import Client
-from pydantic import BaseModel
-import asyncio
 import uuid
 import os
 from pydantic import ValidationError
@@ -75,7 +74,7 @@ async def cancel(workflowId: str, request: Request):
 
 @app.exception_handler(ValidationError)
 async def validation_error_handler(request: Request, exc: ValidationError):
-    return error_response(422, "Validation failed", exc.errors())
+    return JSONResponse(422, "Validation failed", exc.errors())
 
 
 

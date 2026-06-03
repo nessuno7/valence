@@ -15,9 +15,11 @@ from .base import BaseNode
 from .registry import register_node
 from ..schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr
 
+class BaseTriggerNode(BaseNode):
+    ...
 
 @register_node("v1_trigger_1")
-class v1Trigger1(BaseNode):
+class v1Trigger1(BaseTriggerNode):
     contract = v1_trigger_str_int_cntr
 
     async def execute(self, inputs={}): # inputs by default is an empty dict because trigger has no inputs
@@ -28,7 +30,7 @@ class v1Trigger1(BaseNode):
         return {self.contract.output_slots[0]: output.model_dump()}
     
 @register_node("v1_trigger_2")
-class v1Trigger2(BaseNode):
+class v1Trigger2(BaseTriggerNode):
     contract = v1_trigger_int_list_cntr
 
     async def execute(self, inputs={}): # inputs by default is an empty dict because trigger has no inputs

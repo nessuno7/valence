@@ -15,8 +15,12 @@ from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_gate_cntr
 
-@register_node("v1_merger")
-class v1Merger(BaseNode):
+
+class BaseGateNode(BaseNode):
+    ...
+
+@register_node("v1_gate")
+class v1Gate(BaseGateNode):
     contract = v1_gate_cntr
 
     async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs

@@ -12,8 +12,11 @@ from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
 
+class BaseSinkNode(BaseNode):
+    ...
+
 @register_node("v1_sink")
-class v1Sink(BaseNode):
+class v1Sink(BaseSinkNode):
     contract = v1_sink_cntr
     
     async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs

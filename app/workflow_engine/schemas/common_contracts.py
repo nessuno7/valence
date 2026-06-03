@@ -45,11 +45,14 @@ v1_merger_cntr = NodeContract(
     output_schema=TriggerOutput,
 )
 
+class SinkOutput(BaseModel):
+    pass
+
 # sink: last node of the chain, outputs data to terminal
-v1_gate_cntr = NodeContract(
+v1_sink_cntr = NodeContract(
     input_ports={"default": TriggerOutput},
-    output_schema=TriggerOutput,
-    output_slots=["geq", "les"],
+    output_schema=SinkOutput,
+    output_slots=[],
 )
 
 
