@@ -3,14 +3,15 @@
 #  Stack: FastAPI · Temporal (SQLite dev-server) · SQLAlchemy/SQLite
 # ═══════════════════════════════════════════════════════════════════
 
+-include .env
+export
+
 # ── Config ─────────────────────────────────────────────────────────
-COMPOSE        := docker compose
+COMPOSE        := docker compose --env-file .env
 APP_SERVICE    := app
 TEMPORAL_SVC   := temporal
 PYTHON         := python3
-PIP            := pip3
 APP_MODULE     := app.main:app
-TEMPORAL_HOST  := localhost:7233
 SQLITE_DB      := data/app.db
 
 # ── Virtualenv config ───────────────────────────────────────────────
@@ -25,7 +26,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
 .PHONY: help \
         build up up-d down restart ps logs logs-app logs-temporal \
         shell shell-temporal \
-        install dev worker \
+        dev \
         db-shell db-reset \
         test test-cov lint format typecheck \
         venv venv-install venv-test venv-test-cov venv-run venv-shell venv-clean \
@@ -46,11 +47,14 @@ help:   ## Show this help message
 build:  ## Build (or rebuild) Docker images
 	$(COMPOSE) build
 
-up:     ## Start all services in the foreground (logs visible)
-	$(COMPOSE) up --build
-
-up-d:   ## Start all services in the background (detached)
+up-build:     ## Start all services in the foreground (logs visible)
 	$(COMPOSE) up --build -d
+
+up:   ## Start all services in the background (detached)
+	$(COMPOSE) up -d
+
+up-temporal: ## just start temporal service
+	$(COMPOSE) up -d temporal
 
 down:   ## Stop and remove containers (keeps volumes)
 	$(COMPOSE) down
@@ -81,15 +85,8 @@ shell-temporal: ## Open a bash shell inside the Temporal container
 #  LOCAL DEVELOPMENT  (without Docker)
 # ══════════════════════════════════════════════════════════════════
 
-install: ## Install Python dependencies into the active virtualenv
-	$(PIP) install --upgrade pip
-	$(PIP) install -r requirements.txt
-
 dev:    ## Run FastAPI locally with hot-reload (needs Temporal running)
-	.venv/bin/uvicorn $(APP_MODULE) --host 0.0.0.0 --port 8000 --reload
-
-worker: ## Run the Temporal worker locally (needs Temporal running)
-	$(PYTHON) -m app.worker
+	.venv/bin/uvicorn $(APP_MODULE) --host 0.0.0.0 --port $(APP_PORT) --reload
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -97,31 +94,31 @@ worker: ## Run the Temporal worker locally (needs Temporal running)
 # ══════════════════════════════════════════════════════════════════
 
 open-ui: ## Open the Temporal Web UI in the default browser
-	@echo "Opening Temporal UI at http://localhost:8080 ..."
-	@python3 -m webbrowser http://localhost:8080 2>/dev/null || \
-	  xdg-open http://localhost:8080 2>/dev/null || \
-	  open     http://localhost:8080 2>/dev/null || true
+	@echo "Opening Temporal UI at http://localhost:$(TEMPORAL_UI_PORT) ..."
+	@python3 -m webbrowser http://localhost:$(TEMPORAL_UI_PORT) 2>/dev/null || \
+	  xdg-open http://localhost:$(TEMPORAL_UI_PORT) 2>/dev/null || \
+	  open     http://localhost:$(TEMPORAL_UI_PORT) 2>/dev/null || true
 
 open-api: ## Open the FastAPI Swagger UI in the default browser
-	@echo "Opening FastAPI docs at http://localhost:8000/docs ..."
-	@python3 -m webbrowser http://localhost:8000/docs 2>/dev/null || \
-	  xdg-open http://localhost:8000/docs 2>/dev/null || \
-	  open     http://localhost:8000/docs 2>/dev/null || true
+	@echo "Opening FastAPI docs at http://localhost:$(APP_PORT)/docs ..."
+	@python3 -m webbrowser http://localhost:$(APP_PORT)/docs 2>/dev/null || \
+	  xdg-open http://localhost:$(APP_PORT)/docs 2>/dev/null || \
+	  open     http://localhost:$(APP_PORT)/docs 2>/dev/null || true
 
 temporal-namespace: ## Create a Temporal namespace (NAME=my-ns make temporal-namespace)
 	@NAMESPACE=$${NAME:-default}; \
 	  $(COMPOSE) exec $(TEMPORAL_SVC) \
 	    temporal operator namespace create $$NAMESPACE \
-	    --address localhost:7233 \
+	    --address localhost:$(TEMPORAL_PORT) \
 	  && echo "Namespace '$$NAMESPACE' ready."
 
 temporal-workflows: ## List running Temporal workflows
 	$(COMPOSE) exec $(TEMPORAL_SVC) \
-	  temporal workflow list --address localhost:7233
+	  temporal workflow list --address localhost:$(TEMPORAL_PORT)
 
 temporal-status: ## Show Temporal cluster health
 	$(COMPOSE) exec $(TEMPORAL_SVC) \
-	  temporal operator cluster health --address localhost:7233
+	  temporal operator cluster health --address localhost:$(TEMPORAL_PORT)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -176,6 +173,9 @@ $(VENV_PYTHON):
 venv: $(VENV_PYTHON)  ## Create the local .venv virtualenv (idempotent)
 	@echo "Virtualenv ready → $(VENV)/"
 
+venv-upgrade:
+	$(VENV_PIP) install --upgrade pip
+
 venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
@@ -188,9 +188,9 @@ venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv
 	  --cov=app --cov-report=term-missing --cov-report=html
 	@echo "Coverage report → htmlcov/index.html"
 
-venv-run:  ## Run a Python file inside .venv  (FILE=app/worker.py)
-	@test -n "$(FILE)" || (echo "Usage: make venv-run FILE=app/worker.py" && exit 1)
-	$(VENV_PYTHON) $(FILE)
+venv-run:  ## Run a module inside app/  e.g FILE=workflow_engine/worker/run_worker.py
+	@test -n "$(FILE)" || (echo "Usage: make venv-run FILE=workflow_engine/worker/run_worker.py" && exit 1)
+	$(VENV_PYTHON) -m app.$(subst /,.,$(FILE:.py=))
 
 venv-shell: $(VENV_PYTHON)  ## Open an interactive Python REPL inside .venv
 	$(VENV_PYTHON)

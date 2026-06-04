@@ -6,14 +6,53 @@ from temporalio import workflow
 from datetime import timedelta
 import asyncio
 
+from temporalio.exceptions import ActivityError, CancelledError
+
 with workflow.unsafe.imports_passed_through():
     from ..core.graph import GraphDef
     from ..core.node import NodeDef
-    from ..activities.builtin import node_runner
+    from ..activities.node_runner import node_runner
     from ..nodes.registry import resolve
 
 @workflow.defn
 class GrapExecutor:
+
+    def __init__(self):
+        self._soft_paused = False
+        self._force_paused = False
+        self._finished = False
+        self._completed_tasks = 0
+        self._number_pending = 0
+    
+
+    @workflow.query
+    def completed_tasks(self):
+        return self._completed_tasks
+    
+    @workflow.signal
+    async def resume(self):
+        self._soft_paused= False
+        self._force_paused = False
+
+    @workflow.signal
+    async def pause(self):
+        self._soft_paused= True
+
+    @workflow.signal
+    async def force_pause(self):
+        self._force_paused = True
+    
+    @workflow.query
+    def status(self):
+        if self._finished:
+            return "COMPLETED"
+        elif self._force_paused:
+            return f"FORCE PAUSED, {self._completed_tasks} tasks completed\nPending tasks cancelled: {self._number_pending}"
+        elif self._soft_paused:
+            return f"SOFT PAUSED, {self._completed_tasks} tasks completed\nPending tasks waiting: {self._number_pending}"
+        else:
+            return f"RUNNING {self._number_pending} tasks, {self._completed_tasks} completed"
+
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
         ready: list[NodeDef] = graph_def.find_triggers()
@@ -41,25 +80,58 @@ class GrapExecutor:
         # 5- loop as long as there are ready or pending tasks
 
         while ready or pending: # check that there ar some tasks running or waiting to run
-            
-            for node_def in ready:
-                task = asyncio.create_task(
-                    workflow.execute_activity(
-                        node_runner,
-                        args=[node_def, inputs[node_def.id]],
-                        start_to_close_timeout=timedelta(seconds=30),
+            # soft pause: wait for all in-flight tasks to finish before holding
+            if self._soft_paused and not pending:
+                await workflow.wait_condition(lambda: not self._soft_paused)
+
+            if not self._soft_paused:
+                for node_def in ready:
+                    task = asyncio.create_task(
+                        workflow.execute_activity(
+                            node_runner,
+                            args=[node_def, inputs[node_def.id]],
+                            start_to_close_timeout=timedelta(seconds=30),
+                        )
                     )
-                )
-                pending[task] = node_def # all started tasks are saved in pending
-                # TODO
-                # consider deleting the input after node is executed, its output will be saved to DB
-                # this is needed for UI
+                    pending[task] = node_def # all started tasks are saved in pending
+                    # TODO
+                    # consider deleting the input after node is executed, its output will be saved to DB
+                    # this is needed for UI
 
-            ready = [] # all ready tasks have been started, so ready is now empty
-            done, _ = await asyncio.wait(pending.keys(), timeout=None, return_when=asyncio.FIRST_COMPLETED) # from docs list of tasks, timeout, return condition
+            self._number_pending = len(pending)
+            ready = []
 
+            # race pending tasks against force_pause signal
+            pause_task = asyncio.ensure_future(workflow.wait_condition(lambda: self._force_paused))
+            done, _ = await workflow.wait(
+                [*pending.keys(), pause_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            if pause_task in done:
+                tasks_to_cancel = [t for t in pending if t not in done]
+                for task in tasks_to_cancel:
+                    task.cancel()
+                for task in tasks_to_cancel:
+                    try:
+                        await task
+                    except ActivityError as e:
+                        if not isinstance(e.__cause__, CancelledError):
+                            raise
+                    ready.append(pending[task])
+                pending.clear()
+                await workflow.wait_condition(lambda: not self._force_paused)
+            else:
+                pause_task.cancel()
+                self._completed_tasks = self._completed_tasks + len(done)
+            
+            await asyncio.sleep(2)
+            
             for task in done:
-                node_def = pending.pop(task) # 
+                try:
+                    node_def = pending.pop(task)
+                except KeyError:
+                    continue
                 output = task.result()
 
                 next_node_ids = graph_def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
@@ -79,6 +151,7 @@ class GrapExecutor:
                     if required_ports.issubset(inputs[to_node_id]): 
                         ready.append(next_node_def)
         
+        self._finished = True
         # TODO
         # might need final output                
         return {}

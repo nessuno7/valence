@@ -63,4 +63,4 @@ class SayHelloWorkflow:
                 schedule_to_close_timeout=timedelta(seconds=10),
             )
 
-            await asyncio.sleep(10)
+            await asyncio.sleep(10) # only for pause resume testing

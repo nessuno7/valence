@@ -12,27 +12,39 @@
         exmaple: class Workflow creator contains a list of activites (ensure paralellization is possible eg two threads)
         possible using child workflows for each thread?
         
-    - (IMPLEMENTED NOT TESTED) Create some exmaple activites: OR gate (divides workflow in two possibilites)
+    - (DONE) Create some exmaple activites: OR gate (divides workflow in two possibilites)
         : filter (in case we have datastructure)
         : normalise names (normalising and goruping by columns ..)
 
-        (UPDATE) (TODO) create a better class hierarchy eg BaseMergerNode, BaseTriggerNode....
+        (UPDATE) (DONE) create a better class hierarchy eg BaseMergerNode, BaseTriggerNode....
     
-    - class WorkflowBuilder checks that workflow is possible to make through typechecking with pydantic
+    - (DONE) class WorkflowBuilder checks that workflow is possible to make through typechecking with pydantic
         eg: (if activity 2 uses output from act 2 and they have diff types for input/output raise error)
-    - (IMPLEMENTED NOT TESTED)runs the Workflow (for loop with all edges and nodes)
+    - (DONE)runs the Workflow (for loop with all edges and nodes)
 
-5- stores the worflow and activities (in a json config?)
+5- (DONE) stops the workflow while running, intermidiate checkpoints are used to resume
+
+6- (DONE) workflow parallelization?
+
+7- stores the worflow and activities (in a json config?)
     - settng up the db (SQLite first, Postgres later)
     - WorkFlowCreator and ActivityCreator serialization
 
-6- stops the workflow while running, intermidiate checkpoints are used to resume
-
-7- (IMPLEMENTED in v1 NOT TESTED) workflow parallelization?
+8- user input node
 
 extra: implement logs through langfuse / connessioni tramite websocket 
 
 (UNIVERSAL LOG) Opentelemtry: natively supported by temporal
 Langfuse: to use if LLM API calls
 
+Impeccable for UI design (react node)
+context7 for contex specific agent
+
+react workflow (next.js)
+
+In Claude.Md instruct to map the whole strcutre of the project
+for every task create an  md file with the prompt conatining the isntruction used to create the feature
+add a file explaining wha t the tool does
+
+Playwright for test simulation, then check with playwright
 

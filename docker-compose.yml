@@ -1,12 +1,10 @@
-version: "3.9"
-
 # ─────────────────────────────────────────────────────────────────
 #  AI-Pipeline – local development stack  (SQLite only)
 #
 #  Services:
 #    temporal   → Temporal dev-server (SQLite backend)
-#                 gRPC  :7233   Web UI :8080
-#    app        → FastAPI + Temporal workers  :8000
+#                 gRPC  :${TEMPORAL_PORT}   Web UI :${TEMPORAL_UI_PORT}
+#    app        → FastAPI + Temporal workers  :${APP_PORT}
 # ─────────────────────────────────────────────────────────────────
 
 services:
@@ -19,19 +17,19 @@ services:
     container_name: ai-pipeline-temporal
     restart: unless-stopped
     ports:
-      - "7233:7233"   # Temporal gRPC (workers & clients connect here)
-      - "8080:8080"   # Temporal Web UI
+      - "${TEMPORAL_PORT}:${TEMPORAL_PORT}"
+      - "${TEMPORAL_UI_PORT}:${TEMPORAL_UI_PORT}"
     volumes:
       - temporal_sqlite:/data   # persists the SQLite DB across restarts
     healthcheck:
       test: ["CMD", "temporal", "operator", "cluster", "health",
-             "--address", "localhost:7233"]
+             "--address", "localhost:${TEMPORAL_PORT}"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 20s
-  
-  # Temporal worker for debugging use python virtual environment:  make venv-run FILE=app/worker.py
+
+  # Temporal worker for debugging use python virtual environment:  make venv-run FILE=workflow_engine/worker/run_worker.py
 
   # ── FastAPI application + Temporal workers ─────────────────────
   app:
@@ -46,17 +44,23 @@ services:
         condition: service_healthy
     environment:
       # Temporal connection
-      TEMPORAL_HOST:      temporal
-      TEMPORAL_PORT:      "7233"
-      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_HOST:      temporal   # internal Docker service name, not from .env
+      TEMPORAL_PORT:      ${TEMPORAL_PORT}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE}
       # Application SQLite DB
       DATABASE_URL:       sqlite+aiosqlite:////app/data/app.db
       # FastAPI
-      APP_ENV:  ${APP_ENV:-development}
+      APP_ENV:  ${APP_ENV}
       APP_HOST: "0.0.0.0"
-      APP_PORT: "8000"
+      APP_PORT: ${APP_PORT}
     ports:
-      - "8000:8000"
+      - "${APP_PORT}:${APP_PORT}"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${APP_PORT}/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     volumes:
       - .:/app                  # mount source for hot-reload
       - app_sqlite:/app/data    # persist application SQLite DB

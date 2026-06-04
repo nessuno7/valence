@@ -87,6 +87,7 @@ class GraphBuilder:
                     
                     from_node = self._nodes[edge_def.from_node_id]
                     # output_slot = edge_def.from_slot  not needed as all output slots have the same output schema
+
                     output_contract = resolve(from_node.type).contract.output_schema # output schema is only one
                     if output_contract is not input_port_contracts[edge_input_port]:
                         print(f"GraphBuilder Error node id {node_id}:")
@@ -104,6 +105,9 @@ class GraphBuilder:
                         return False
                     
                     to_node =  self._nodes[edge_def.to_node_id]
+                    if edge_def.to_port not in resolve(to_node.type).contract.input_ports:
+                        continue  # invalid port will be caught later, continu skips curretn interation
+
                     input_contract = resolve(to_node.type).contract.input_ports[edge_def.to_port]
                     if output_schema is not input_contract:
                         print(f"GraphBuilder Error node id {node_id}:")

@@ -26,7 +26,7 @@ class v1Processor1(BaseProcessorNode):
         parsed_inputs = self.parse_inputs(inputs)
 
         number = parsed_inputs["default"].number*2
-        name = f"Stagista: {parsed_inputs["default"].name}"
+        name = f"Stagista: {parsed_inputs['default'].name}"
         output = self.contract.output_schema.model_validate({"number": number, "name": name})
 
         return {self.contract.output_slots[0]: output.model_dump()}

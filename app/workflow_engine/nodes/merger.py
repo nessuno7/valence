@@ -28,15 +28,15 @@ class v1Merger(BaseMergerNode):
      
         items = parsed_inputs["int_list"].items
         number = parsed_inputs["str_int"].number
-        name = f"{parsed_inputs["str_int"].name}"
+        name = parsed_inputs["str_int"].name
 
         for item in items:
             number = number+item
 
         if number >= 20:
-            name = f"{parsed_inputs["str_int"].name} number greater 20"
+            name = f"{name} number greater 20"
         else:
-            name = f"{parsed_inputs["str_int"].name} number smaller 20" # I modify the string here to make sure the condition in the gate that comes after if respected
+            name = f"{name} number smaller 20" # I modify the string here to make sure the condition in the gate that comes after if respected
 
 
         output = self.contract.output_schema.model_validate({"number": number, "name": name})
