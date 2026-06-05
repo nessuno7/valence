@@ -35,7 +35,7 @@ def build_v1_example() -> GraphDef:
         .add_node("p2",   "v1_proc_2")
         .add_node("m1",   "v1_merger")
         .add_node("p1",   "v1_proc_1")
-        .add_node("g1",   "v1_gate")
+        .add_node("g1",   "v1_gate", config={"condition": 20})
         .add_node("sink", "v1_sink")
 
         .add_edge("t2", "default", "p2", "default")

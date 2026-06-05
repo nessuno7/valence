@@ -12,6 +12,8 @@ async def run_node_activity(node_def: NodeDef, input: dict) -> dict:
 '''
 
 from temporalio import activity, workflow
+from temporalio.exceptions import ApplicationError
+from pydantic import ValidationError
 
 
 '''
@@ -39,9 +41,13 @@ async def node_runner(node_def: NodeDef, input: dict): #input dict should have a
         node_def = NodeDef.model_validate(node_def)
 
     node_class = resolve(node_def.type) # finds the node class that was saved in the registry by calling @register_node()
-    node = node_class() # instantiating a new object of the node class 
-    
-    # TODO
-    # after v1, we will implement user input, and we will have to
-    # merge node_def.config with input
-    return await node.execute(inputs=input)
+    node = node_class() # instantiating a new object of the node class
+
+    try:
+        return await node.execute(inputs=input, configs=node_def.config)
+    except ValidationError as e:
+        # ValidationError is deterministic — retrying won't fix it, so fail immediately
+        raise ApplicationError(
+            f"Node '{node_def.id}' ({node_def.type}): {e}",
+            non_retryable=True,
+        ) from e

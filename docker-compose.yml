@@ -48,7 +48,7 @@ services:
       TEMPORAL_PORT:      ${TEMPORAL_PORT}
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE}
       # Application SQLite DB
-      DATABASE_URL:       sqlite+aiosqlite:////app/data/app.db
+      DATABASE_URL:       ${DATABASE_URL}
       # FastAPI
       APP_ENV:  ${APP_ENV}
       APP_HOST: "0.0.0.0"

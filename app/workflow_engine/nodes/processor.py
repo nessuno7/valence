@@ -21,7 +21,7 @@ class BaseProcessorNode(BaseNode):
 class v1Processor1(BaseProcessorNode):
     contract = v1_processor_str_int_cntr
 
-    async def execute(self, inputs):
+    async def execute(self, inputs, configs=None):
 
         parsed_inputs = self.parse_inputs(inputs)
 
@@ -36,7 +36,7 @@ class v1Processor1(BaseProcessorNode):
 class v1Processor2(BaseProcessorNode):
     contract = v1_processor_int_list_cntr
 
-    async def execute(self, inputs):
+    async def execute(self, inputs, configs=None):
 
         parsed_inputs = self.parse_inputs(inputs)
 

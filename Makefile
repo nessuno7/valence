@@ -12,7 +12,7 @@ APP_SERVICE    := app
 TEMPORAL_SVC   := temporal
 PYTHON         := python3
 APP_MODULE     := app.main:app
-SQLITE_DB      := data/app.db
+SQLITE_DB      := data/workflows.db
 
 # ── Virtualenv config ───────────────────────────────────────────────
 VENV           := .venv
@@ -126,10 +126,16 @@ temporal-status: ## Show Temporal cluster health
 # ══════════════════════════════════════════════════════════════════
 
 db-shell: ## Open an interactive SQLite shell on the app database
-	$(COMPOSE) exec $(APP_SERVICE) \
-	  python3 -c "import sqlite3, os; \
-	    db=os.getenv('DATABASE_URL','').replace('sqlite+aiosqlite:///',''); \
-	    print(f'Opening {db}'); import subprocess; subprocess.run(['sqlite3',db])"
+	$(COMPOSE) exec -it $(APP_SERVICE) python3 -c "\
+import sqlite3, os, re; \
+url = os.getenv('DATABASE_URL',''); \
+db = re.sub(r'^sqlite:////', '/', re.sub(r'^sqlite:///./', '', url)); \
+print(f'Connected to {db}'); \
+con = sqlite3.connect(db); \
+con.isolation_level = None; \
+import code; code.interact(local={'db': con, 'sql': lambda q: [print(r) for r in con.execute(q)]})"
+
+# for use there are buil in commands like  sql("SELECT * FROM graph_definitions;") or db.close()
 
 db-reset: ## ⚠ Delete and recreate the application SQLite database
 	@echo "WARNING: this will delete all application data."; \

@@ -42,8 +42,14 @@ class BaseNode(ABC):
             for port, schema in self.contract.input_ports.items()
         }
     
+    def parse_config(self, raw_config: dict | None) -> dict:
+        if not None:
+            return self.contract.config_schema.model_validate(raw_config)
+        else:
+            return {}
+    
     @abstractmethod
-    async def execute(self, inputs: dict) -> dict:
+    async def execute(self, inputs: dict, configs: dict | None) -> dict:
         # check that output follows the structure of output schema 
         ...
         

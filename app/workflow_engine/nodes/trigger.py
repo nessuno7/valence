@@ -22,7 +22,7 @@ class BaseTriggerNode(BaseNode):
 class v1Trigger1(BaseTriggerNode):
     contract = v1_trigger_str_int_cntr
 
-    async def execute(self, inputs={}): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
         number = 10
         name = "nicola"
         output = self.contract.output_schema.model_validate({"number": number, "name": name})
@@ -33,7 +33,7 @@ class v1Trigger1(BaseTriggerNode):
 class v1Trigger2(BaseTriggerNode):
     contract = v1_trigger_int_list_cntr
 
-    async def execute(self, inputs={}): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
         
         output = self.contract.output_schema.model_validate({"items": [1,2,3]})
 

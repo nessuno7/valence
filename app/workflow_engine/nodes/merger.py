@@ -22,7 +22,7 @@ class BaseMergerNode(BaseNode):
 class v1Merger(BaseMergerNode):
     contract = v1_merger_cntr
 
-    async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs, configs=None):
         
         parsed_inputs = self.parse_inputs(inputs)
      

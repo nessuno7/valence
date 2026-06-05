@@ -1,0 +1,39 @@
+from sqlalchemy.orm import Session
+from app.db.models import WorkflowRun
+
+
+def save_run(db: Session, *, workflow_id: str, user_id: str, graph_id: str) -> WorkflowRun:
+    run = WorkflowRun(workflow_id=workflow_id, user_id=user_id, graph_id=graph_id)
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+def get_run(db: Session, *, user_id: str, workflow_id: str) -> WorkflowRun | None:
+    return (
+        db.query(WorkflowRun)
+        .filter_by(workflow_id=workflow_id, user_id=user_id)
+        .first()
+    )
+
+
+def list_runs_for_graph(db: Session, *, user_id: str, graph_id: str) -> list[WorkflowRun]:
+    return (
+        db.query(WorkflowRun)
+        .filter_by(user_id=user_id, graph_id=graph_id)
+        .all()
+    )
+
+
+def list_runs_for_user(db: Session, *, user_id: str) -> list[WorkflowRun]:
+    return db.query(WorkflowRun).filter_by(user_id=user_id).all()
+
+
+def delete_run(db: Session, *, user_id: str, workflow_id: str) -> bool:
+    run = get_run(db, user_id=user_id, workflow_id=workflow_id)
+    if run is None:
+        return False
+    db.delete(run)
+    db.commit()
+    return True

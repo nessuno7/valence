@@ -28,6 +28,7 @@ class NodeContract(BaseModel):
     input_ports: dict[str, type[BaseModel]]
     output_schema: type[BaseModel]
     output_slots: list[str] = ["default"]
+    config_schema: type[BaseModel] | None = None # default is None
 
 
 

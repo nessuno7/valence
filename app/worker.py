@@ -8,7 +8,7 @@ with workflow.unsafe.imports_passed_through():
     from workflows.demo_workflow import SayHelloWorkflow
     from workflows.activities import greet, increment
 
-# Cretae interceptor to see what task the Worker is doing at the moment
+# Create interceptor to see what task the Worker is doing at the moment
 
 
 async def main():

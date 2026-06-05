@@ -26,11 +26,11 @@
 
 6- (DONE) workflow parallelization?
 
-7- stores the worflow and activities (in a json config?)
+7- (DONE) stores the worflow and activities (in a json config?)
     - settng up the db (SQLite first, Postgres later)
     - WorkFlowCreator and ActivityCreator serialization
 
-8- user input node
+8- (DONE) user input node, in reality it is just config
 
 extra: implement logs through langfuse / connessioni tramite websocket 
 
@@ -47,4 +47,8 @@ for every task create an  md file with the prompt conatining the isntruction use
 add a file explaining wha t the tool does
 
 Playwright for test simulation, then check with playwright
+
+
+IMPORTANT TODO LATER:
+    when checking through graph builder if graph works -> rturn erro message saying where it is wrong
 

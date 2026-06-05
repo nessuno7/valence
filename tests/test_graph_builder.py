@@ -24,6 +24,11 @@ skip_if_offline = pytest.mark.skipif(
 )
 
 
+def _has_error(errors: list[str], keyword: str) -> bool:
+    """Returns True if any error message contains the keyword."""
+    return any(keyword in e for e in errors)
+
+
 def test_invalid_input_port():
     # edge connects to a port name that doesn't exist on the destination node
     builder = (
@@ -33,6 +38,8 @@ def test_invalid_input_port():
         .add_edge("t1", "default", "p1", "wrong_port")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "wrong_port"), f"Expected 'wrong_port' in errors: {errors}"
 
 
 def test_schema_mismatch_inbound():
@@ -45,6 +52,9 @@ def test_schema_mismatch_inbound():
         .add_edge("t2", "default", "p1", "default")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
+    assert _has_error(errors, "IntListData"), f"Expected 'IntListData' in errors: {errors}"
 
 
 def test_invalid_output_slot():
@@ -56,6 +66,8 @@ def test_invalid_output_slot():
         .add_edge("t1", "bad_slot", "sink", "default")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "bad_slot"), f"Expected 'bad_slot' in errors: {errors}"
 
 
 def test_schema_mismatch_outbound():
@@ -68,6 +80,9 @@ def test_schema_mismatch_outbound():
         .add_edge("t2", "default", "p1", "default")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
+    assert _has_error(errors, "IntListData"), f"Expected 'IntListData' in errors: {errors}"
 
 
 def test_too_few_inputs():
@@ -79,6 +94,8 @@ def test_too_few_inputs():
         .add_edge("t1", "default", "m1", "str_int")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "int_list"), f"Expected 'int_list' (unconnected port) in errors: {errors}"
 
 
 def test_too_few_outputs():
@@ -86,18 +103,22 @@ def test_too_few_outputs():
     builder = (
         GraphBuilder("test_too_few_outputs")
         .add_node("t1", "v1_trigger_1")
-        .add_node("g1", "v1_gate")
+        .add_node("g1", "v1_gate", config={"condition": 20})
         .add_node("sink", "v1_sink")
         .add_edge("t1", "default", "g1", "default")
         .add_edge("g1", "geq", "sink", "default")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "les"), f"Expected 'les' (unconnected slot) in errors: {errors}"
 
 
 def test_no_trigger():
     # empty graph — loop never runs, t stays False
     builder = GraphBuilder("test_no_trigger")
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "No trigger node found"), f"Expected trigger error in: {errors}"
 
 
 def test_no_sink():
@@ -110,6 +131,26 @@ def test_no_sink():
         .add_edge("p1", "default", "p1", "default")
     )
     assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "No sink node found"), f"Expected sink error in: {errors}"
+
+
+def test_config_invalid():
+    # gate node present but config is missing the required 'condition' field
+    builder = (
+        GraphBuilder("test_config_invalid")
+        .add_node("t1",   "v1_trigger_1")
+        .add_node("g1",   "v1_gate", config={})   # condition missing
+        .add_node("sink", "v1_sink")
+        .add_edge("t1", "default", "g1",   "default")
+        .add_edge("g1", "geq",    "sink",  "default")
+        .add_edge("g1", "les",    "sink",  "default")
+    )
+    assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "config invalid"), f"Expected config error in: {errors}"
+    assert _has_error(errors, "g1"), f"Expected node id 'g1' in config error: {errors}"
+
 
 def test_good_graph():
     builder = (
@@ -120,30 +161,21 @@ def test_good_graph():
         .add_node("p2",   "v1_proc_2")
         .add_node("m1",   "v1_merger")
         .add_node("p1",   "v1_proc_1")
-        .add_node("g1",   "v1_gate")
+        .add_node("g1",   "v1_gate", config={"condition": 20})
         .add_node("sink", "v1_sink")
 
-        # t2 → p2 (list doubling)
         .add_edge("t2", "default", "p2", "default")
-
-        # t1 → merger str_int port
         .add_edge("t1", "default", "m1", "str_int")
-
-        # p2 → merger int_list port
         .add_edge("p2", "default", "m1", "int_list")
-
-        # merger → preproc_1
         .add_edge("m1", "default", "p1", "default")
-
-        # preproc_1 → gate
         .add_edge("p1", "default", "g1", "default")
-
-        # gate → sink (both branches map to same "default" port, only one fires at runtime)
         .add_edge("g1", "geq", "sink", "default")
         .add_edge("g1", "les", "sink", "default")
     )
 
     assert builder.validate() is True
+    assert builder.validate_with_errors() == [], \
+        f"Expected no errors for valid graph: {builder.validate_with_errors()}"
 
 
 @skip_if_offline

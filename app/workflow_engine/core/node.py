@@ -11,5 +11,5 @@ class NodeDef:
 
 class NodeDef(BaseModel):
     id: str
-    type: str  
-    # config: dict user configurations : will be implemneted in v2 of the workflow 
+    type: str
+    config: dict = {} # user configurations, deafult to {} 

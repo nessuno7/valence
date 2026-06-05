@@ -19,7 +19,6 @@ v1_trigger_int_list_cntr = NodeContract(
 )
 
 
-
 # processor 1: str+int in -> str+int out
 v1_processor_str_int_cntr = NodeContract(
     input_ports={"default": TriggerOutput}, #if there is only one input poert call it defualt as well
@@ -32,11 +31,15 @@ v1_processor_int_list_cntr = NodeContract(
     output_schema=IntListData,
 )
 
+class IntGateCondition(BaseModel):
+    condition: int
+
 # gate: str+int in -> str+int out, two slots
 v1_gate_cntr = NodeContract(
     input_ports={"default": TriggerOutput},
     output_schema=TriggerOutput,
     output_slots=["geq", "les"],
+    config_schema=IntGateCondition
 )
 
 # merger: str+int + int list in -> str+int out

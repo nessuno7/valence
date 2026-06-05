@@ -23,14 +23,14 @@ class BaseGateNode(BaseNode):
 class v1Gate(BaseGateNode):
     contract = v1_gate_cntr
 
-    async def execute(self, inputs): # inputs by default is an empty dict because trigger has no inputs
-        
+    async def execute(self, inputs, configs): # configs here is not none
+        parsed_configs = self.parse_config(raw_config=configs)
         parsed_inputs = self.parse_inputs(inputs)
      
         number = parsed_inputs["default"].number
         name = parsed_inputs["default"].name
 
-        if number > 20:
+        if number > parsed_configs.condition:
             output_slot = "geq"
         else:
             output_slot = "les"

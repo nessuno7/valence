@@ -7,6 +7,7 @@ from datetime import timedelta
 import asyncio
 
 from temporalio.exceptions import ActivityError, CancelledError
+from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
     from ..core.graph import GraphDef
@@ -47,11 +48,13 @@ class GrapExecutor:
         if self._finished:
             return "COMPLETED"
         elif self._force_paused:
-            return f"FORCE PAUSED, {self._completed_tasks} tasks completed\nPending tasks cancelled: {self._number_pending}"
+            return f"FORCE PAUSED — {self._completed_tasks} tasks completed, {self._number_pending} cancelled"
         elif self._soft_paused:
-            return f"SOFT PAUSED, {self._completed_tasks} tasks completed\nPending tasks waiting: {self._number_pending}"
+            if self._number_pending > 0:
+                return f"SOFT PAUSING — waiting for {self._number_pending} in-flight task(s) to finish"
+            return f"SOFT PAUSED — {self._completed_tasks} tasks completed"
         else:
-            return f"RUNNING {self._number_pending} tasks, {self._completed_tasks} completed"
+            return f"RUNNING — {self._number_pending} in flight, {self._completed_tasks} completed"
 
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
@@ -91,6 +94,7 @@ class GrapExecutor:
                             node_runner,
                             args=[node_def, inputs[node_def.id]],
                             start_to_close_timeout=timedelta(seconds=30),
+                            retry_policy=RetryPolicy(maximum_attempts=3),
                         )
                     )
                     pending[task] = node_def # all started tasks are saved in pending
@@ -123,16 +127,25 @@ class GrapExecutor:
                 await workflow.wait_condition(lambda: not self._force_paused)
             else:
                 pause_task.cancel()
-                self._completed_tasks = self._completed_tasks + len(done)
-            
-            await asyncio.sleep(2)
-            
+                try:
+                    await pause_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+            await workflow.sleep(timedelta(seconds=2))
+
             for task in done:
                 try:
                     node_def = pending.pop(task)
                 except KeyError:
                     continue
-                output = task.result()
+                try:
+                    output = task.result()
+                except ActivityError as e:
+                    workflow.logger.error(f"node {node_def.id} failed after retries: {e}")
+                    self._finished = True
+                    return {"error": str(e), "failed_node": node_def.id}
+                self._completed_tasks += 1
 
                 next_node_ids = graph_def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
                 for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output
