@@ -1,8 +1,80 @@
-import type { CSSProperties } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { CATEGORY_COLORS, getSpec } from "./catalog";
+import { CATEGORY_COLORS, getSpec, type NodeSpec, type Port } from "./catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
+
+// Per-port hover tooltip — rendered as a styled div child of the Handle.
+// `side` controls which way the pill grows (left for inputs, right for outputs).
+function PortTooltip({ port, side }: { port: Port; side: "left" | "right" }) {
+  return (
+    <div className={`port-tooltip port-tooltip-${side}`}>
+      <div className="node-tooltip-portname">{port.name}</div>
+      {port.fields.length === 0 ? (
+        <span className="port-tooltip-empty">(empty)</span>
+      ) : (
+        <ul className="port-tooltip-list">
+          {port.fields.map((f) => (
+            <li key={f.name}>
+              {f.name}: <code>{f.type}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Node-body hover tooltip — same dark-pill style as PortTooltip, but
+// renders the full Inputs/Outputs schema with port names + fields.
+function NodeTooltip({ spec }: { spec: NodeSpec }) {
+  return (
+    <div className="node-tooltip">
+      <div className="node-tooltip-heading">Inputs</div>
+      {spec.inputs.length === 0 ? (
+        <span className="port-tooltip-empty">—</span>
+      ) : (
+        spec.inputs.map((p) => (
+          <div key={`nti-${p.name}`} className="node-tooltip-port">
+            <div className="node-tooltip-portname">{p.name}</div>
+            {p.fields.length === 0 ? (
+              <span className="port-tooltip-empty">(empty)</span>
+            ) : (
+              <ul className="port-tooltip-list">
+                {p.fields.map((f) => (
+                  <li key={f.name}>
+                    {f.name}: <code>{f.type}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))
+      )}
+
+      <div className="node-tooltip-heading" style={{ marginTop: 6 }}>Outputs</div>
+      {spec.outputs.length === 0 ? (
+        <span className="port-tooltip-empty">—</span>
+      ) : (
+        spec.outputs.map((p) => (
+          <div key={`nto-${p.name}`} className="node-tooltip-port">
+            <div className="node-tooltip-portname">{p.name}</div>
+            {p.fields.length === 0 ? (
+              <span className="port-tooltip-empty">(empty)</span>
+            ) : (
+              <ul className="port-tooltip-list">
+                {p.fields.map((f) => (
+                  <li key={f.name}>
+                    {f.name}: <code>{f.type}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
 
 // One spec-driven component covers all categories — the only differences are
 // which handles to render. Handle ids MUST equal the backend port/slot names
@@ -86,35 +158,35 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
         {spec.type}
       </div>
 
-      {spec.inputs.map((port, i) => {
-        const top = inset(i, spec.inputs.length);
-        return (
-          <Handle
-            key={`in-${port}`}
-            id={port}
-            type="target"
-            position={Position.Left}
-            style={{ top, background: "#374151" }}
-          >
-            <span style={labelLeft}>{port}</span>
-          </Handle>
-        );
-      })}
+      <NodeTooltip spec={spec} />
 
-      {spec.outputs.map((slot, i) => {
-        const top = inset(i, spec.outputs.length);
-        return (
-          <Handle
-            key={`out-${slot}`}
-            id={slot}
-            type="source"
-            position={Position.Right}
-            style={{ top, background: "#374151" }}
-          >
-            <span style={labelRight}>{slot}</span>
-          </Handle>
-        );
-      })}
+      {/* Handles only — port/slot names are shown via styled hover tooltips
+          (PortTooltip) rather than inline labels, so they don't overlap the
+          node title. Handle id still equals the port/slot name so edge
+          serialization works unchanged. */}
+      {spec.inputs.map((port, i) => (
+        <Handle
+          key={`in-${port.name}`}
+          id={port.name}
+          type="target"
+          position={Position.Left}
+          style={{ top: inset(i, spec.inputs.length), background: "#374151" }}
+        >
+          <PortTooltip port={port} side="left" />
+        </Handle>
+      ))}
+
+      {spec.outputs.map((slot, i) => (
+        <Handle
+          key={`out-${slot.name}`}
+          id={slot.name}
+          type="source"
+          position={Position.Right}
+          style={{ top: inset(i, spec.outputs.length), background: "#374151" }}
+        >
+          <PortTooltip port={slot} side="right" />
+        </Handle>
+      ))}
     </div>
   );
 }
@@ -125,25 +197,3 @@ function inset(i: number, n: number): string {
   const step = 100 / (n + 1);
   return `${step * (i + 1)}%`;
 }
-
-const labelLeft: CSSProperties = {
-  position: "absolute",
-  left: 10,
-  top: -7,
-  fontSize: 10,
-  color: "#374151",
-  background: "white",
-  padding: "0 3px",
-  pointerEvents: "none",
-};
-
-const labelRight: CSSProperties = {
-  position: "absolute",
-  right: 10,
-  top: -7,
-  fontSize: 10,
-  color: "#374151",
-  background: "white",
-  padding: "0 3px",
-  pointerEvents: "none",
-};

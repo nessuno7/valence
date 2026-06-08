@@ -25,3 +25,9 @@ env/
 data/*.db
 data/*.sqlite
 data/*.sqlite3
+
+# Claude Code local state
+.claude/
+
+# Playwright MCP artifacts (snapshots, console logs, screenshots)
+.playwright-mcp/

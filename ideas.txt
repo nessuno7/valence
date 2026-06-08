@@ -52,3 +52,9 @@ Playwright for test simulation, then check with playwright
 IMPORTANT TODO LATER:
     when checking through graph builder if graph works -> rturn erro message saying where it is wrong
 
+
+BUGS IN UI:
+- hard to understand the types of ports and slots types (show pors/slot name and list of types)
+- issues with loading graph: loaded graph is invalid even if it should be valid.
+- no possbilty of pausing graph (I would like it to have currntly running takss with a blue hue, aleady run tasks with a green and filed tasks with red)
+- Phase cmpleted whle its not along with no update of which tasks are completed or not

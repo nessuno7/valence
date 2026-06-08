@@ -29,7 +29,8 @@ export default function Palette() {
             >
               <div className="palette-card-title">{spec.label}</div>
               <div className="palette-card-meta">
-                in: {spec.inputs.join(", ") || "—"} · out: {spec.outputs.join(", ") || "—"}
+                in: {spec.inputs.map((p) => p.name).join(", ") || "—"} · out:{" "}
+                {spec.outputs.map((p) => p.name).join(", ") || "—"}
               </div>
             </button>
           ))}

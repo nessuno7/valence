@@ -137,7 +137,10 @@ export default function RunControls() {
         )}
         {run.completedTasks !== null && (
           <div>
-            <strong>Completed:</strong> {run.completedTasks} / {total}
+            <strong>Completed:</strong> {run.completedTasks}
+            <span className="muted small">
+              {" "}(graph has {total} {total === 1 ? "node" : "nodes"}; branches may skip some)
+            </span>
           </div>
         )}
         {run.error && <div className="error-banner">{run.error}</div>}

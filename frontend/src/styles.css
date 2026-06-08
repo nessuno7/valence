@@ -137,6 +137,42 @@ button.danger { background: var(--danger); border-color: var(--danger); }
 }
 .ports-title { font-weight: 700; color: var(--muted); text-transform: uppercase; font-size: 10px; }
 
+/* ── port schema block (right panel, on node-select) ─────────────── */
+.ports-block {
+  padding: 8px;
+  background: #f9fafb;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.port-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding-left: 0;
+}
+.port-list > li { margin-bottom: 6px; }
+.port-list > li:last-child { margin-bottom: 0; }
+.port-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.port-fields {
+  list-style: none;
+  margin: 2px 0 0;
+  padding-left: 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.port-fields > li::before {
+  content: "– ";
+  color: var(--muted);
+}
+.port-fields code {
+  font-size: 11px;
+  color: var(--text);
+}
+/* ── end port schema block ──────────────────────────────────────── */
+
 .config-form { margin-top: 8px; }
 
 .run-status { margin-top: 8px; padding: 8px; background: #f9fafb; border-radius: 4px; }
@@ -197,3 +233,93 @@ button.danger { background: var(--danger); border-color: var(--danger); }
 /* React Flow custom node body */
 .pn { font-family: inherit; }
 .pn-unknown { padding: 8px; border: 2px dashed var(--danger); color: var(--danger); }
+
+/* ── Hover tooltips: port (handle) + node body ──────────────────── */
+
+/* Lift any hovered node above its siblings so its tooltips aren't
+   clipped/covered by neighbouring nodes or edges in the canvas. */
+.react-flow__node:hover { z-index: 1000 !important; }
+
+/* Shared pill look for port- and node-tooltips. */
+.port-tooltip,
+.node-tooltip {
+  display: none;
+  position: absolute;
+  background: #1f2937;
+  color: #f9fafb;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  z-index: 9999;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+/* ── port (handle) tooltip ─────────────────────────────────────── */
+.port-tooltip {
+  white-space: nowrap;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.port-tooltip-left  { right: 14px; }
+.port-tooltip-right { left:  14px; }
+.react-flow__handle:hover .port-tooltip { display: block; }
+
+/* ── node-body tooltip ─────────────────────────────────────────── */
+.node-tooltip {
+  top: 100%;
+  left: 50%;
+  transform: translate(-50%, 8px);
+  min-width: 180px;
+  text-align: left;
+}
+/* Show on node hover, but suppress when a handle is being hovered so the
+   port-tooltip doesn't fight with the bigger node-tooltip. */
+.pn:hover > .node-tooltip { display: block; }
+.pn:has(.react-flow__handle:hover) > .node-tooltip { display: none; }
+
+.node-tooltip-heading {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #9ca3af;
+  margin-bottom: 2px;
+}
+.node-tooltip-port { margin-bottom: 4px; }
+.node-tooltip-port:last-child { margin-bottom: 0; }
+.node-tooltip-portname {
+  font-weight: 600;
+  color: #e5e7eb;
+  font-size: 11px;
+}
+
+/* ── shared list/empty/code styling ────────────────────────────── */
+.port-tooltip-list {
+  list-style: none;
+  margin: 0;
+  padding-left: 8px;
+}
+.port-tooltip-list li {
+  position: relative;
+  padding-left: 10px;
+}
+.port-tooltip-list li::before {
+  content: "-";
+  position: absolute;
+  left: 0;
+  color: #9ca3af;
+}
+.port-tooltip code,
+.node-tooltip code {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: #fbbf24;
+  font-size: 11px;
+}
+.port-tooltip-empty {
+  font-style: italic;
+  color: #9ca3af;
+  padding-left: 8px;
+}
+/* ── end tooltips ──────────────────────────────────────────────── */

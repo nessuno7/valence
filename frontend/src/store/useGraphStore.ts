@@ -87,11 +87,19 @@ function nextNodeId(prefix: string): string {
 function mapPhase(raw: string | null): RunPhase {
   if (!raw) return "idle";
   const s = raw.toLowerCase();
-  if (s.includes("complete") || s === "done") return "completed";
-  if (s.includes("fail") || s.includes("error")) return "failed";
-  if (s.includes("cancel")) return "cancelled";
-  if (s.includes("pause")) return "paused";
-  if (s.includes("run") || s === "started" || s.includes("active")) return "running";
+  // Match on the *prefix* of the backend status, not substring — the
+  // backend's RUNNING/PAUSED strings carry counters like "0 completed"
+  // that would falsely trigger a substring "complete" check. Order
+  // matters: PAUSED must be tested before RUNNING/COMPLETED.
+  // PAUSED states from the backend: "SOFT PAUSED", "SOFT PAUSING" (transitional
+  // while waiting for in-flight tasks to drain), "FORCE PAUSED". All three map
+  // to phase=paused for the UI so the Resume button activates immediately on
+  // pause, not only after the pause has fully settled.
+  if (/^(soft|force) paus(ed|ing)\b/.test(s) || s.startsWith("paus")) return "paused";
+  if (s.startsWith("running") || s === "started" || s === "active") return "running";
+  if (s.startsWith("cancel")) return "cancelled";
+  if (s.startsWith("fail") || s.startsWith("error")) return "failed";
+  if (s.startsWith("completed") || s === "done") return "completed";
   return "running";
 }
 

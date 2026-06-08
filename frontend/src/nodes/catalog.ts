@@ -8,13 +8,27 @@ export type ConfigField =
   | { kind: "float"; name: string; label: string; default?: number }
   | { kind: "string"; name: string; label: string; default?: string };
 
+// Each port carries a schema = the shape of the payload that flows through it.
+// Mirrors the backend's input_ports/output_schema Pydantic models in
+// app/workflow_engine/schemas/common_contracts.py.
+export type SchemaField = { name: string; type: string };
+export type Port = { name: string; fields: SchemaField[] };
+
+// Reusable schema shapes (one definition, referenced from many ports).
+const TriggerOutput: SchemaField[] = [
+  { name: "number", type: "int" },
+  { name: "name", type: "str" },
+];
+const IntListData: SchemaField[] = [{ name: "items", type: "list[int]" }];
+const SinkOutput: SchemaField[] = [];
+
 export type NodeSpec = {
   type: string;             // backend type string (e.g. "v1_trigger_1")
   category: Category;
   label: string;            // shown in palette / on node
   description: string;
-  inputs: string[];         // input port names, in display order
-  outputs: string[];        // output slot names, in display order
+  inputs: Port[];           // input ports, in display order
+  outputs: Port[];          // output slots, in display order
   configFields: ConfigField[];
 };
 
@@ -25,7 +39,7 @@ export const NODE_CATALOG: NodeSpec[] = [
     label: "Trigger: str+int",
     description: "Emits { number, name }.",
     inputs: [],
-    outputs: ["default"],
+    outputs: [{ name: "default", fields: TriggerOutput }],
     configFields: [],
   },
   {
@@ -34,7 +48,7 @@ export const NODE_CATALOG: NodeSpec[] = [
     label: "Trigger: int-list",
     description: "Emits { items: int[] }.",
     inputs: [],
-    outputs: ["default"],
+    outputs: [{ name: "default", fields: IntListData }],
     configFields: [],
   },
   {
@@ -42,8 +56,8 @@ export const NODE_CATALOG: NodeSpec[] = [
     category: "processor",
     label: "Processor: str+int",
     description: "Doubles number, prefixes name.",
-    inputs: ["default"],
-    outputs: ["default"],
+    inputs: [{ name: "default", fields: TriggerOutput }],
+    outputs: [{ name: "default", fields: TriggerOutput }],
     configFields: [],
   },
   {
@@ -51,8 +65,8 @@ export const NODE_CATALOG: NodeSpec[] = [
     category: "processor",
     label: "Processor: int-list",
     description: "Doubles every item.",
-    inputs: ["default"],
-    outputs: ["default"],
+    inputs: [{ name: "default", fields: IntListData }],
+    outputs: [{ name: "default", fields: IntListData }],
     configFields: [],
   },
   {
@@ -60,8 +74,11 @@ export const NODE_CATALOG: NodeSpec[] = [
     category: "gate",
     label: "Gate",
     description: "Routes to 'geq' if number > condition else 'les'.",
-    inputs: ["default"],
-    outputs: ["geq", "les"],
+    inputs: [{ name: "default", fields: TriggerOutput }],
+    outputs: [
+      { name: "geq", fields: TriggerOutput },
+      { name: "les", fields: TriggerOutput },
+    ],
     configFields: [
       { kind: "int", name: "condition", label: "Condition (threshold)", default: 0 },
     ],
@@ -71,8 +88,11 @@ export const NODE_CATALOG: NodeSpec[] = [
     category: "merger",
     label: "Merger",
     description: "Merges str+int and int-list streams.",
-    inputs: ["str_int", "int_list"],
-    outputs: ["default"],
+    inputs: [
+      { name: "str_int", fields: TriggerOutput },
+      { name: "int_list", fields: IntListData },
+    ],
+    outputs: [{ name: "default", fields: TriggerOutput }],
     configFields: [],
   },
   {
@@ -80,7 +100,7 @@ export const NODE_CATALOG: NodeSpec[] = [
     category: "sink",
     label: "Sink",
     description: "Terminal node — prints to backend stdout.",
-    inputs: ["default"],
+    inputs: [{ name: "default", fields: TriggerOutput }],
     outputs: [],
     configFields: [],
   },

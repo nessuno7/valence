@@ -23,16 +23,57 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
       </div>
       <p className="small">{spec.description}</p>
 
-      <div className="ports-row">
-        <div>
-          <div className="ports-title">Inputs</div>
-          <div>{spec.inputs.length === 0 ? <em className="muted">none</em> : spec.inputs.join(", ")}</div>
-        </div>
-        <div>
-          <div className="ports-title">Outputs</div>
-          <div>{spec.outputs.length === 0 ? <em className="muted">none</em> : spec.outputs.join(", ")}</div>
-        </div>
+      {/* ── port schemas: each port name with its field/type breakdown ── */}
+      <div className="ports-block">
+        <div className="ports-title">Inputs</div>
+        {spec.inputs.length === 0 ? (
+          <em className="muted small">none</em>
+        ) : (
+          <ul className="port-list">
+            {spec.inputs.map((p) => (
+              <li key={`in-${p.name}`}>
+                <span className="port-name">{p.name}</span>
+                {p.fields.length === 0 ? (
+                  <em className="muted small"> (empty)</em>
+                ) : (
+                  <ul className="port-fields">
+                    {p.fields.map((f) => (
+                      <li key={f.name}>
+                        {f.name}: <code>{f.type}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="ports-title" style={{ marginTop: 8 }}>Outputs</div>
+        {spec.outputs.length === 0 ? (
+          <em className="muted small">none</em>
+        ) : (
+          <ul className="port-list">
+            {spec.outputs.map((p) => (
+              <li key={`out-${p.name}`}>
+                <span className="port-name">{p.name}</span>
+                {p.fields.length === 0 ? (
+                  <em className="muted small"> (empty)</em>
+                ) : (
+                  <ul className="port-fields">
+                    {p.fields.map((f) => (
+                      <li key={f.name}>
+                        {f.name}: <code>{f.type}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
+      {/* ── end port schemas ───────────────────────────────────────── */}
 
       {spec.configFields.length === 0 ? (
         <p className="muted small">This node has no configuration.</p>
