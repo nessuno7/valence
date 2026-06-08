@@ -32,6 +32,27 @@
 
 8- (DONE) user input node, in reality it is just config
 
+BUGS IN UI (ALL FIXED):
+- hard to understand the types of ports and slots types (show pors/slot name and list of types)
+- issues with loading graph: loaded graph is invalid even if it should be valid.
+- no possbilty of pausing graph (I would like it to have currntly running takss with a blue hue, aleady run tasks with a green and filed tasks with red)
+- Phase cmpleted whle its not along with no update of which tasks are completed or not
+
+
+9- implement file processor:
+    excel
+    launch workflow on every file in a folder
+    check file format (ont .xls), and content (one rule for content eg one columns called "...")
+    subworkflows ()
+    loop
+    cartella, loop su file o file testo e upload tutti i file 
+
+10- caso reale:
+    group by (on similarities of business names) normalize with right legal name
+    case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
+
+
+
 extra: implement logs through langfuse / connessioni tramite websocket 
 
 (UNIVERSAL LOG) Opentelemtry: natively supported by temporal
@@ -48,13 +69,11 @@ add a file explaining wha t the tool does
 
 Playwright for test simulation, then check with playwright
 
-
 IMPORTANT TODO LATER:
     when checking through graph builder if graph works -> rturn erro message saying where it is wrong
 
 
-BUGS IN UI:
-- hard to understand the types of ports and slots types (show pors/slot name and list of types)
-- issues with loading graph: loaded graph is invalid even if it should be valid.
-- no possbilty of pausing graph (I would like it to have currntly running takss with a blue hue, aleady run tasks with a green and filed tasks with red)
-- Phase cmpleted whle its not along with no update of which tasks are completed or not
+
+
+
+

@@ -24,6 +24,8 @@ class GrapExecutor:
         self._finished = False
         self._completed_tasks = 0
         self._number_pending = 0
+        self._pending_node_ids: set[str] = set() # list of pending node ids 
+        self._completed_node_ids: set[str] = set() # list of completed node ids 
     
 
     @workflow.query
@@ -45,16 +47,34 @@ class GrapExecutor:
     
     @workflow.query
     def status(self):
+        # Structured response: `phase` is the machine-readable state (consumed
+        # by the API/frontend state machine), `message` is the human string
+        # (shown in the UI). `pending`/`completed` are exposed directly so
+        # callers don't have to parse them out of the message.
         if self._finished:
-            return "COMPLETED"
+            phase, message = "completed", "COMPLETED"
         elif self._force_paused:
-            return f"FORCE PAUSED — {self._completed_tasks} tasks completed, {self._number_pending} cancelled"
+            phase = "force_paused"
+            message = f"FORCE PAUSED — {self._completed_tasks} tasks completed, {self._number_pending} cancelled"
+        elif self._soft_paused and self._number_pending > 0:
+            phase = "soft_pausing"
+            message = f"SOFT PAUSING — waiting for {self._number_pending} in-flight task(s) to finish"
         elif self._soft_paused:
-            if self._number_pending > 0:
-                return f"SOFT PAUSING — waiting for {self._number_pending} in-flight task(s) to finish"
-            return f"SOFT PAUSED — {self._completed_tasks} tasks completed"
+            phase = "soft_paused"
+            message = f"SOFT PAUSED — {self._completed_tasks} tasks completed"
         else:
-            return f"RUNNING — {self._number_pending} in flight, {self._completed_tasks} completed"
+            phase = "running"
+            message = f"RUNNING — {self._number_pending} in flight, {self._completed_tasks} completed"
+        return {
+            "phase": phase,
+            "pending": self._number_pending,
+            "completed": self._completed_tasks,
+            # Per-node id lists for the canvas tinting (sorted so JSON output
+            # is deterministic; sets aren't JSON-serializable directly).
+            "pending_nodes": sorted(self._pending_node_ids),
+            "completed_nodes": sorted(self._completed_node_ids),
+            "message": message,
+        }
 
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
@@ -83,6 +103,9 @@ class GrapExecutor:
         # 5- loop as long as there are ready or pending tasks
 
         while ready or pending: # check that there ar some tasks running or waiting to run
+            # Keep _number_pending update before any await so status queries correct number
+            self._number_pending = len(pending)
+
             # soft pause: wait for all in-flight tasks to finish before holding
             if self._soft_paused and not pending:
                 await workflow.wait_condition(lambda: not self._soft_paused)
@@ -98,14 +121,15 @@ class GrapExecutor:
                         )
                     )
                     pending[task] = node_def # all started tasks are saved in pending
+                    self._pending_node_ids.add(node_def.id)
                     # TODO
                     # consider deleting the input after node is executed, its output will be saved to DB
                     # this is needed for UI
+                ready = []
 
             self._number_pending = len(pending)
-            ready = []
 
-            # race pending tasks against force_pause signal
+            # wait until either a task finishes or force puased is triggered
             pause_task = asyncio.ensure_future(workflow.wait_condition(lambda: self._force_paused))
             done, _ = await workflow.wait(
                 [*pending.keys(), pause_task],
@@ -122,7 +146,10 @@ class GrapExecutor:
                     except ActivityError as e:
                         if not isinstance(e.__cause__, CancelledError):
                             raise
-                    ready.append(pending[task])
+                    cancelled_node = pending[task]
+                    ready.append(cancelled_node)
+                    # Cancelled-during-force-pause: remove from pending as they are non running anymore, add to ready so tha they run next batch
+                    self._pending_node_ids.discard(cancelled_node.id)
                 pending.clear()
                 await workflow.wait_condition(lambda: not self._force_paused)
             else:
@@ -136,7 +163,7 @@ class GrapExecutor:
 
             for task in done:
                 try:
-                    node_def = pending.pop(task)
+                    node_def = pending.pop(task) # in case node has already been popped from pending
                 except KeyError:
                     continue
                 try:
@@ -144,8 +171,12 @@ class GrapExecutor:
                 except ActivityError as e:
                     workflow.logger.error(f"node {node_def.id} failed after retries: {e}")
                     self._finished = True
+                    # Activity has failed: TODO stronger error porpagation to frontend to implement 
+                    self._pending_node_ids.discard(node_def.id)
                     return {"error": str(e), "failed_node": node_def.id}
                 self._completed_tasks += 1
+                self._pending_node_ids.discard(node_def.id)
+                self._completed_node_ids.add(node_def.id)
 
                 next_node_ids = graph_def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
                 for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output

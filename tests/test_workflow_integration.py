@@ -37,20 +37,26 @@ def _start_run(graph_id: str) -> str:
     return r.json()["workflow_id"]
 
 
-def _get_status(workflow_id: str) -> str:
+def _get_status(workflow_id: str) -> dict:
+    # Endpoint now returns {phase, pending, completed, message}
     r = httpx.get(f"{BASE_URL}/runs/{workflow_id}/status", timeout=10)
     assert r.status_code == 200, r.text
-    return r.json()["status"]
+    return r.json()
 
 
-def _poll_for_status(workflow_id: str, expected: str, timeout: int = POLL_TIMEOUT) -> str:
+def _poll_for_status(workflow_id: str, expected: str, timeout: int = POLL_TIMEOUT) -> dict:
+    # `expected` is matched against the human-readable `message` field — keeps
+    # existing call sites ("RUNNING", "SOFT PAUS", "FORCE PAUSED", "COMPLETED")
+    # working without changes.
     deadline = time.time() + timeout
     while time.time() < deadline:
         status = _get_status(workflow_id)
-        if expected in status:
+        if expected in status["message"]:
             return status
         time.sleep(POLL_INTERVAL)
-    pytest.fail(f"Timed out waiting for '{expected}', last status: {_get_status(workflow_id)}")
+    pytest.fail(
+        f"Timed out waiting for '{expected}', last status: {_get_status(workflow_id)['message']}"
+    )
 
 
 @skip_if_offline
@@ -58,7 +64,7 @@ def test_workflow_starts_and_reports_running():
     graph_id = _create_graph()
     workflow_id = _start_run(graph_id)
     status = _poll_for_status(workflow_id, "RUNNING")
-    assert "RUNNING" in status
+    assert "RUNNING" in status["message"]
 
 
 @skip_if_offline
@@ -72,7 +78,7 @@ def test_force_pause_changes_status():
         assert r.status_code == 200
 
         status = _poll_for_status(workflow_id, "FORCE PAUSED")
-        assert "FORCE PAUSED" in status
+        assert "FORCE PAUSED" in status["message"]
     finally:
         httpx.post(f"{BASE_URL}/runs/{workflow_id}/cancel", timeout=10)
 
@@ -88,7 +94,7 @@ def test_soft_pause_changes_status():
         assert r.status_code == 200
 
         status = _poll_for_status(workflow_id, "SOFT PAUS")
-        assert "SOFT PAUS" in status
+        assert "SOFT PAUS" in status["message"]
     finally:
         httpx.post(f"{BASE_URL}/runs/{workflow_id}/cancel", timeout=10)
 
@@ -106,7 +112,7 @@ def test_resume_after_force_pause():
     assert r.status_code == 200
 
     status = _poll_for_status(workflow_id, "RUNNING")
-    assert "RUNNING" in status
+    assert "RUNNING" in status["message"]
 
 
 @skip_if_offline

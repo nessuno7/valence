@@ -105,6 +105,17 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
   const isInvalid = useGraphStore((s) => parseInvalidNodeIds(s.validationErrors).has(id));
   // ── end validation marker ─────────────────────────────────────
 
+  // ── live-run tint ─────────────────────────────────────────────
+  // Drives the node background colour from the polled status:
+  //   pending  -> soft blue
+  //   completed -> soft green
+  // Cleared automatically when "Clear status" calls resetRun() (both
+  // arrays go back to []).
+  const isPendingRun   = useGraphStore((s) => s.run.pendingNodeIds.includes(id));
+  const isCompletedRun = useGraphStore((s) => s.run.completedNodeIds.includes(id));
+  const runBg = isPendingRun ? "#dbeafe" : isCompletedRun ? "#dcfce7" : "white";
+  // ── end live-run tint ─────────────────────────────────────────
+
   if (!spec) {
     return (
       <div className="pn pn-unknown">
@@ -126,7 +137,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
       style={{
         border: `${borderWidth}px solid ${borderColor}`,
         borderRadius: 8,
-        background: "white",
+        background: runBg,
         minWidth: 180,
         padding: "8px 10px",
         boxShadow: isInvalid

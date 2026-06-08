@@ -31,3 +31,5 @@ data/*.sqlite3
 
 # Playwright MCP artifacts (snapshots, console logs, screenshots)
 .playwright-mcp/
+
+errorfix-notes.txt

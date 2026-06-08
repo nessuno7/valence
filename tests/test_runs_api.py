@@ -99,8 +99,10 @@ def test_get_run_returns_status(client):
     assert r.status_code == 200
     body = r.json()
     assert body["workflow_id"] == workflow_id
+    # `status` is now the structured dict from executor.status()
     assert "status" in body
-    assert "completed_tasks" in body
+    status = body["status"]
+    assert {"phase", "pending", "completed", "message"} <= status.keys()
 
 
 # ── status ───────────────────────────────────────────────────────────
@@ -115,8 +117,9 @@ def test_get_status_returns_temporal_status(client):
     workflow_id = _start_run(client, graph_id)
     r = client.get(f"/runs/{workflow_id}/status")
     assert r.status_code == 200
-    assert "status" in r.json()
-    assert "completed_tasks" in r.json()
+    body = r.json()
+    # /status now returns the structured dict directly.
+    assert {"phase", "pending", "completed", "message"} <= body.keys()
 
 
 # ── signals ──────────────────────────────────────────────────────────

@@ -44,7 +44,15 @@ def mock_temporal():
 
     async def _query(q, **kw):
         if q == GrapExecutor.status:
-            return "RUNNING — 0 in flight, 0 completed"
+            # Mirror the new structured shape from executor.status()
+            return {
+                "phase": "running",
+                "pending": 0,
+                "completed": 0,
+                "pending_nodes": [],
+                "completed_nodes": [],
+                "message": "RUNNING — 0 in flight, 0 completed",
+            }
         return 0
 
     mock_handle.query = _query

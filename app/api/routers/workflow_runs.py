@@ -37,19 +37,19 @@ async def _check_worker_running(client) -> bool:
     return len(resp.pollers) > 0
 
 
-async def _query_status(handle) -> tuple[str, int]:
+async def _query_status(handle) -> dict | None:
+    # status() now returns {phase, pending, completed, message} — single
+    # round trip, no need for the separate completed_tasks query.
     try:
-        status = await handle.query(GrapExecutor.status, rpc_timeout=timedelta(seconds=5))
-        completed = await handle.query(GrapExecutor.completed_tasks, rpc_timeout=timedelta(seconds=5))
-        return status, completed
+        return await handle.query(GrapExecutor.status, rpc_timeout=timedelta(seconds=5))
     except RPCError as e:
         if e.status == RPCStatusCode.DEADLINE_EXCEEDED:
-            return None, None
+            return None
         raise
 
 
-async def _resolve_query(handle, client):
-    status, completed = await _query_status(handle)
+async def _resolve_query(handle, client) -> dict:
+    status = await _query_status(handle)
     if status is None:
         worker_up = await _check_worker_running(client)
         detail = (
@@ -58,7 +58,7 @@ async def _resolve_query(handle, client):
             else "Query timed out — workflow may be stuck"
         )
         raise HTTPException(status_code=503, detail=detail)
-    return status, completed
+    return status
 
 
 # --- trigger a run ---
@@ -108,8 +108,8 @@ async def get_run_status(workflow_id: str, request: Request, db: Session = Depen
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
-    status, completed = await _resolve_query(handle, client)
-    return {"status": status, "completed_tasks": completed}
+    return await _resolve_query(handle, client)
+    # → {phase, pending, completed, pending_nodes, completed_nodes, message}
 
 
 # --- get Temporal event history ---
@@ -132,8 +132,12 @@ async def get_run(workflow_id: str, request: Request, db: Session = Depends(get_
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
-    status, completed = await _resolve_query(handle, client)
-    return {"workflow_id": run.workflow_id, "graph_id": run.graph_id, "status": status, "completed_tasks": completed}
+    status = await _resolve_query(handle, client)
+    return {
+        "workflow_id": run.workflow_id,
+        "graph_id": run.graph_id,
+        "status": status,        # dict: {phase, pending, completed, message}
+    }
 
 
 # --- pause (soft) ---

@@ -72,8 +72,51 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   font: inherit;
 }
 .palette-card:hover { background: #f3f4f6; }
-.palette-card-title { font-weight: 600; font-size: 13px; }
-.palette-card-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+/* Backend type id (e.g. v1_gate) shown at the top of each card. */
+.palette-card-type {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.palette-card-title {
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.25;
+  margin-bottom: 2px;
+}
+
+/* ── per-card schema breakdown (Inputs / Outputs) ─────────────── */
+.palette-ports { margin-top: 3px; }
+.palette-ports-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+}
+.palette-port {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  padding-left: 4px;
+}
+.palette-port-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.palette-port-fields {
+  color: var(--muted);
+}
+.palette-port-fields code {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text);
+}
+/* ── end palette schema breakdown ─────────────────────────────── */
 
 /* Canvas */
 .canvas { min-width: 0; min-height: 0; background: #fafbfc; }

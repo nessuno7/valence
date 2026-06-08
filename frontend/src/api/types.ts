@@ -52,7 +52,21 @@ export type RunStartResponse = {
   graph_id: string;
 };
 
+// Backend phase enum — machine-readable workflow state. Stay in sync with
+// GrapExecutor.status() in app/workflow_engine/engine/executor.py.
+export type RunPhaseBackend =
+  | "running"
+  | "soft_pausing"
+  | "soft_paused"
+  | "force_paused"
+  | "completed"
+  | "failed";
+
 export type RunStatus = {
-  status: string | null;
-  completed_tasks: number | null;
+  phase: RunPhaseBackend;
+  pending: number;
+  completed: number;
+  pending_nodes: string[];   // node IDs currently in flight  (blue tint)
+  completed_nodes: string[]; // node IDs that finished successfully (green tint)
+  message: string;
 };

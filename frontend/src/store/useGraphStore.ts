@@ -9,7 +9,7 @@ import {
   type Connection,
   addEdge,
 } from "@xyflow/react";
-import type { EdgeDef, GraphPayload, NodeDef } from "../api/types";
+import type { EdgeDef, GraphPayload, NodeDef, RunPhaseBackend } from "../api/types";
 import { getSpec } from "../nodes/catalog";
 import type { PipelineNodeData } from "../nodes";
 
@@ -21,16 +21,23 @@ type RunPhase = "idle" | "running" | "completed" | "failed" | "paused" | "cancel
 export type RunState = {
   workflowId: string | null;
   phase: RunPhase;
-  rawStatus: string | null;
+  message: string | null;
   completedTasks: number | null;
+  pendingTasks: number | null;
+  // Per-node id lists for canvas tinting. Empty arrays = no tint (white).
+  pendingNodeIds: string[];
+  completedNodeIds: string[];
   error: string | null;
 };
 
 const initialRun: RunState = {
   workflowId: null,
   phase: "idle",
-  rawStatus: null,
+  message: null,
   completedTasks: null,
+  pendingTasks: null,
+  pendingNodeIds: [],
+  completedNodeIds: [],
   error: null,
 };
 
@@ -70,7 +77,14 @@ type StoreState = {
 
   // run state
   setRunStarted: (workflowId: string) => void;
-  setRunStatus: (rawStatus: string | null, completed: number | null) => void;
+  setRunStatus: (
+    phase: RunPhaseBackend,
+    message: string,
+    completed: number,
+    pending: number,
+    pendingNodes: string[],
+    completedNodes: string[],
+  ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;
 
@@ -84,23 +98,18 @@ function nextNodeId(prefix: string): string {
   return `${prefix}_${nodeCounter}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function mapPhase(raw: string | null): RunPhase {
-  if (!raw) return "idle";
-  const s = raw.toLowerCase();
-  // Match on the *prefix* of the backend status, not substring — the
-  // backend's RUNNING/PAUSED strings carry counters like "0 completed"
-  // that would falsely trigger a substring "complete" check. Order
-  // matters: PAUSED must be tested before RUNNING/COMPLETED.
-  // PAUSED states from the backend: "SOFT PAUSED", "SOFT PAUSING" (transitional
-  // while waiting for in-flight tasks to drain), "FORCE PAUSED". All three map
-  // to phase=paused for the UI so the Resume button activates immediately on
-  // pause, not only after the pause has fully settled.
-  if (/^(soft|force) paus(ed|ing)\b/.test(s) || s.startsWith("paus")) return "paused";
-  if (s.startsWith("running") || s === "started" || s === "active") return "running";
-  if (s.startsWith("cancel")) return "cancelled";
-  if (s.startsWith("fail") || s.startsWith("error")) return "failed";
-  if (s.startsWith("completed") || s === "done") return "completed";
-  return "running";
+// Map the backend's structured phase enum to the UI's coarser phase enum.
+// The UI collapses soft_paused / soft_pausing / force_paused into a single
+// "paused" so the Resume button activates immediately on pause.
+function mapPhase(backendPhase: RunPhaseBackend): RunPhase {
+  switch (backendPhase) {
+    case "running":       return "running";
+    case "soft_pausing":
+    case "soft_paused":
+    case "force_paused":  return "paused";
+    case "completed":     return "completed";
+    case "failed":        return "failed";
+  }
 }
 
 export const useGraphStore = create<StoreState>((set, get) => ({
@@ -191,16 +200,28 @@ export const useGraphStore = create<StoreState>((set, get) => ({
 
   setRunStarted: (workflowId) =>
     set({
-      run: { workflowId, phase: "running", rawStatus: "started", completedTasks: 0, error: null },
+      run: {
+        workflowId,
+        phase: "running",
+        message: "started",
+        completedTasks: 0,
+        pendingTasks: 0,
+        pendingNodeIds: [],
+        completedNodeIds: [],
+        error: null,
+      },
     }),
 
-  setRunStatus: (rawStatus, completed) =>
+  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes) =>
     set((s) => ({
       run: {
         ...s.run,
-        rawStatus,
+        phase: mapPhase(phase),
+        message,
         completedTasks: completed,
-        phase: mapPhase(rawStatus),
+        pendingTasks: pending,
+        pendingNodeIds: pendingNodes,
+        completedNodeIds: completedNodes,
         error: null,
       },
     })),

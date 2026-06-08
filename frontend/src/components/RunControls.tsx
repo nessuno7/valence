@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   cancelRun,
+  forcePauseRun,
   getRunStatus,
   pauseRun,
   resumeRun,
@@ -30,7 +31,7 @@ export default function RunControls() {
     const tick = async () => {
       try {
         const s = await getRunStatus(run.workflowId!);
-        setRunStatus(s.status, s.completed_tasks);
+        setRunStatus(s.phase, s.message, s.completed, s.pending, s.pending_nodes, s.completed_nodes);
       } catch (err) {
         setRunError(toApiError(err).message);
       }
@@ -66,6 +67,14 @@ export default function RunControls() {
     if (!run.workflowId) return;
     try {
       await pauseRun(run.workflowId);
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    }
+  };
+  const handleForcePause = async () => {
+    if (!run.workflowId) return;
+    try {
+      await forcePauseRun(run.workflowId);
     } catch (err) {
       setApiError(toApiError(err).message);
     }
@@ -115,6 +124,16 @@ export default function RunControls() {
           <button onClick={handlePause} disabled={run.phase !== "running"}>
             ⏸ Pause
           </button>
+          {/* Force pause: cancels in-flight activities immediately and parks
+              until resume. Enabled while running OR while a soft pause is
+              stuck draining, so users can escalate. */}
+          <button
+            onClick={handleForcePause}
+            disabled={run.phase !== "running" && run.phase !== "paused"}
+            style={{ background: "#d97706", borderColor: "#d97706" }}
+          >
+            ⏯ Force pause
+          </button>
           <button onClick={handleResume} disabled={run.phase !== "paused"}>
             ▶ Resume
           </button>
@@ -129,8 +148,8 @@ export default function RunControls() {
           <strong>Phase:</strong>{" "}
           <span style={{ color: phaseColor[run.phase], fontWeight: 600 }}>{run.phase}</span>
         </div>
-        {run.rawStatus && (
-          <div className="small muted">backend status: {run.rawStatus}</div>
+        {run.message && (
+          <div className="small muted">backend status: {run.message}</div>
         )}
         {run.workflowId && (
           <div className="small muted">workflow_id: <code>{run.workflowId}</code></div>
