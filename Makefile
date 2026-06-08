@@ -31,7 +31,9 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         test test-cov lint format typecheck \
         venv venv-install venv-test venv-test-cov venv-run venv-shell venv-clean \
         clean clean-volumes prune \
-        open-ui open-api
+        open-ui open-api \
+        frontend-dev frontend-install frontend-build frontend-up frontend-down \
+        frontend-logs frontend-shell open-frontend
 
 # ── Help ────────────────────────────────────────────────────────────
 help:   ## Show this help message
@@ -224,3 +226,38 @@ clean-volumes: ## ⚠ Remove Docker volumes (deletes ALL persisted data)
 
 prune:  ## ⚠ Docker system prune — removes unused images, networks, caches
 	docker system prune -f
+
+
+# ══════════════════════════════════════════════════════════════════
+#  FRONTEND  (Vite + React + TypeScript)
+# ══════════════════════════════════════════════════════════════════
+
+FRONTEND_DIR     := frontend
+FRONTEND_SERVICE := frontend
+
+frontend-install: ## Install frontend npm dependencies on the host
+	cd $(FRONTEND_DIR) && npm install
+
+frontend-dev: ## Run the Vite dev server on the HOST (talks to dockerized API)
+	cd $(FRONTEND_DIR) && VITE_API_URL=http://localhost:$(APP_PORT) npm run dev
+
+frontend-build: ## Build the frontend for production
+	cd $(FRONTEND_DIR) && npm run build
+
+frontend-up: ## Start the frontend container (dockerized Vite dev server)
+	$(COMPOSE) up -d $(FRONTEND_SERVICE)
+
+frontend-down: ## Stop the frontend container only
+	$(COMPOSE) stop $(FRONTEND_SERVICE)
+
+frontend-logs: ## Tail logs from the frontend container
+	$(COMPOSE) logs -f $(FRONTEND_SERVICE)
+
+frontend-shell: ## Open a shell inside the frontend container
+	$(COMPOSE) exec $(FRONTEND_SERVICE) sh
+
+open-frontend: ## Open the frontend in the default browser
+	@echo "Opening frontend at http://localhost:5173 ..."
+	@python3 -m webbrowser http://localhost:5173 2>/dev/null || \
+	  xdg-open http://localhost:5173 2>/dev/null || \
+	  open     http://localhost:5173 2>/dev/null || true

@@ -1,0 +1,80 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - heading "AI Pipeline — Graph Builder" [level=1] [ref=e5]
+  - generic [ref=e6]:
+    - complementary [ref=e7]:
+      - heading "Nodes" [level=2] [ref=e8]
+      - generic [ref=e9]:
+        - generic [ref=e10]: trigger
+        - 'button "Trigger: str+int in: — · out: default" [ref=e11] [cursor=pointer]':
+          - generic [ref=e12]: "Trigger: str+int"
+          - generic [ref=e13]: "in: — · out: default"
+        - 'button "Trigger: int-list in: — · out: default" [ref=e14] [cursor=pointer]':
+          - generic [ref=e15]: "Trigger: int-list"
+          - generic [ref=e16]: "in: — · out: default"
+      - generic [ref=e17]:
+        - generic [ref=e18]: processor
+        - 'button "Processor: str+int in: default · out: default" [ref=e19] [cursor=pointer]':
+          - generic [ref=e20]: "Processor: str+int"
+          - generic [ref=e21]: "in: default · out: default"
+        - 'button "Processor: int-list in: default · out: default" [ref=e22] [cursor=pointer]':
+          - generic [ref=e23]: "Processor: int-list"
+          - generic [ref=e24]: "in: default · out: default"
+      - generic [ref=e25]:
+        - generic [ref=e26]: gate
+        - 'button "Gate in: default · out: geq, les" [ref=e27] [cursor=pointer]':
+          - generic [ref=e28]: Gate
+          - generic [ref=e29]: "in: default · out: geq, les"
+      - generic [ref=e30]:
+        - generic [ref=e31]: merger
+        - 'button "Merger in: str_int, int_list · out: default" [ref=e32] [cursor=pointer]':
+          - generic [ref=e33]: Merger
+          - generic [ref=e34]: "in: str_int, int_list · out: default"
+      - generic [ref=e35]:
+        - generic [ref=e36]: sink
+        - 'button "Sink in: default · out: —" [ref=e37] [cursor=pointer]':
+          - generic [ref=e38]: Sink
+          - generic [ref=e39]: "in: default · out: —"
+    - application [ref=e41]:
+      - img
+      - img "Mini Map" [ref=e45]
+      - generic "Control Panel" [ref=e46]:
+        - button "Zoom In" [ref=e47] [cursor=pointer]:
+          - img [ref=e48]
+        - button "Zoom Out" [ref=e50] [cursor=pointer]:
+          - img [ref=e51]
+        - button "Fit View" [ref=e53] [cursor=pointer]:
+          - img [ref=e54]
+        - button "Toggle Interactivity" [ref=e56] [cursor=pointer]:
+          - img [ref=e57]
+      - link "React Flow attribution" [ref=e60] [cursor=pointer]:
+        - /url: https://reactflow.dev
+        - text: React Flow
+    - complementary [ref=e62]:
+      - generic [ref=e63]:
+        - heading "Graph" [level=3] [ref=e64]
+        - generic [ref=e65]:
+          - generic [ref=e66]: Name
+          - textbox "Name" [ref=e67]:
+            - /placeholder: my-graph
+        - generic [ref=e68]: Unsaved — Save will create a new graph.
+        - generic [ref=e69]:
+          - button "Save graph" [ref=e70] [cursor=pointer]
+          - button "New" [ref=e71] [cursor=pointer]
+        - separator [ref=e72]
+        - generic [ref=e73]:
+          - generic [ref=e74]: Load existing
+          - combobox "Load existing" [ref=e75]:
+            - option "— select a graph —" [selected]
+        - generic [ref=e76]:
+          - button "Load" [disabled] [ref=e77]
+          - button "Refresh list" [ref=e78] [cursor=pointer]
+      - separator [ref=e79]
+      - generic [ref=e80]:
+        - heading "Run" [level=3] [ref=e81]
+        - generic [ref=e82]:
+          - button "▶ Run" [disabled] [ref=e83]
+          - button "Clear status" [disabled] [ref=e84]
+        - generic [ref=e86]:
+          - strong [ref=e87]: "Phase:"
+          - text: idle

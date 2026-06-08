@@ -44,7 +44,6 @@ class GraphBuilder:
 
     def build(self) -> GraphDef:
         return GraphDef(
-            name=self.name,
             nodes=self._nodes,
             edges=self._edges,
         )

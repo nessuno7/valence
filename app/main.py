@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.service import RPCError, RPCStatusCode
@@ -28,13 +29,26 @@ async def lifespan(app: FastAPI):
         data_converter=pydantic_data_converter,
     )
     app.state.temporal = client
-    try:
-        yield
-    finally:
-        await client.close()
+    # Temporal Python SDK's Client has no public close(); gRPC channel is
+    # released on GC at process exit, so no explicit teardown is needed.
+    yield
 
 
 app = FastAPI(lifespan=lifespan)
+
+#############################   CORS
+# Allow the Vite frontend (dev server on :5173) to call this API from the
+# browser. Without this the browser blocks cross-origin XHR/fetch with no
+# Access-Control-Allow-Origin header on the response.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+#############################   END CORS
+
 app.include_router(graphs_router)
 app.include_router(runs_router)
 

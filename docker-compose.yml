@@ -65,9 +65,30 @@ services:
       - .:/app                  # mount source for hot-reload
       - app_sqlite:/app/data    # persist application SQLite DB
 
+  # ── Frontend (Vite dev server) ─────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ai-pipeline-frontend
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      # Vite reads VITE_* at build/dev time. The browser talks to the host port
+      # the app container publishes, so use localhost from the user's POV.
+      VITE_API_URL: "http://localhost:${APP_PORT}"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+
 # ── Named volumes ───────────────────────────────────────────────
 volumes:
   temporal_sqlite:   # Temporal's internal SQLite database
     driver: local
   app_sqlite:        # Application-level SQLite database
+    driver: local
+  frontend_node_modules:  # keep container-installed node_modules off the host
     driver: local
