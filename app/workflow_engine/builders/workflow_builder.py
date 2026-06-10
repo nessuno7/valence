@@ -20,6 +20,7 @@ from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode
 from ..nodes.sink import BaseSinkNode
+from ..nodes.user import BaseUserNode
 from ..nodes.registry import resolve
 from pydantic import ValidationError
 from ..core.graph_meta import GraphMeta
@@ -75,7 +76,7 @@ class GraphBuilder:
             output_slots         = contract.output_slots
             output_schema        = contract.output_schema
 
-            if contract.config_schema is not None:
+            if contract.config_schema is not None and not issubclass(resolve(node_def.type), BaseUserNode): # if it is user no need to check for config because it will not be there
                 try:
                     contract.config_schema.model_validate(node_def.config)
                 except ValidationError as e:

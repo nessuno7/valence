@@ -15,6 +15,7 @@ from app.workflow_engine.engine.executor import GrapExecutor
 from app.db.session import create_tables
 from app.api.routers.graphs import router as graphs_router
 from app.api.routers.workflow_runs import router as runs_router
+from app.api.routers.node_types import router as node_types_router
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -51,6 +52,7 @@ app.add_middleware(
 
 app.include_router(graphs_router)
 app.include_router(runs_router)
+app.include_router(node_types_router)
 
 
 @app.get("/health")

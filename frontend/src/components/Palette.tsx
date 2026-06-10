@@ -1,8 +1,7 @@
 import {
-  CATEGORY_COLORS,
+  categoryColor,
   CATEGORY_ORDER,
   NODE_CATALOG,
-  type Category,
   type Port,
 } from "../nodes/catalog";
 import { useGraphStore } from "../store/useGraphStore";
@@ -46,7 +45,7 @@ export default function Palette() {
         <section key={cat} className="palette-section">
           <header
             className="palette-header"
-            style={{ color: CATEGORY_COLORS[cat as Category] }}
+            style={{ color: categoryColor(cat) }}
           >
             {cat}
           </header>
@@ -60,7 +59,7 @@ export default function Palette() {
                 const jitter = () => Math.round(Math.random() * 120);
                 addNodeOfType(spec.type, { x: 80 + jitter(), y: 80 + jitter() });
               }}
-              style={{ borderColor: CATEGORY_COLORS[cat as Category] }}
+              style={{ borderColor: categoryColor(cat) }}
             >
               <div className="palette-card-type">{spec.type}</div>
               <div className="palette-card-title">{spec.label}</div>

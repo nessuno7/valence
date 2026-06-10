@@ -13,11 +13,13 @@ from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
 
 class BaseSinkNode(BaseNode):
-    ...
+    category = "sink"
 
 @register_node("v1_sink")
 class v1Sink(BaseSinkNode):
     contract = v1_sink_cntr
+    label = "Sink"
+    description = "Terminal node — prints to backend stdout."
     
     async def execute(self, inputs, configs=None):
         

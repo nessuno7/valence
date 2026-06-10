@@ -13,3 +13,6 @@ class NodeDef(BaseModel):
     id: str
     type: str
     config: dict = {} # user configurations, deafult to {} 
+
+    def update_config(self, new_config):
+        self.config = new_config

@@ -401,3 +401,46 @@ button.danger { background: var(--danger); border-color: var(--danger); }
   padding-left: 8px;
 }
 /* ── end tooltips ──────────────────────────────────────────────── */
+
+/* ── user-input modal ──────────────────────────────────────────── */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+}
+.modal-card {
+  background: white;
+  border-radius: 12px;
+  padding: 20px 22px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+.modal-title { margin: 0 0 8px; }
+.modal-incoming {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: #f3f4f6;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.modal-incoming-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.modal-incoming-body {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+/* ── end user-input modal ──────────────────────────────────────── */

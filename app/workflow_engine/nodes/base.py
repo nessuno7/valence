@@ -22,7 +22,16 @@ class Node(ABC):
 class BaseNode(ABC):
     contract: NodeContract
 
-    # def validate_inputs(self, raw_inputs) -> bool: not neede going directly wit parse_inputs and error handling 
+    # ── UI catalog metadata (surfaced as JSON via GET /node-types) ──
+    # The frontend palette is built from these — no hand-maintained mirror.
+    # `category` is normally set once on the Base*Node; concrete nodes set the
+    # rest. Defaults keep introspection safe for nodes that omit them.
+    category: str = "other"            # palette grouping (e.g. "trigger")
+    label: str = ""                    # human title; falls back to type string
+    description: str = ""              # one-line summary
+    config_labels: dict[str, str] = {} # config field name -> nicer label
+
+    # def validate_inputs(self, raw_inputs) -> bool: not neede going directly wit parse_inputs and error handling
     
     def get_input_ports(self) -> list[str]:
         return self.contract.input_ports.keys()
@@ -35,6 +44,9 @@ class BaseNode(ABC):
     
     def get_output_schema(self) -> type[BaseModel]:
         return self.contract.output_schema
+    
+    def get_config_schema(self) -> type[BaseModel]:
+        return self.contract.config_schema
 
     def parse_inputs(self, raw_inputs: dict) -> dict:
         return {

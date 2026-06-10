@@ -29,6 +29,10 @@ class BaseLoopNode(BaseNode, Generic[T]):
 @register_node("v1_loop")
 class v1Loop(BaseLoopNode[IntListData]):
     contract = v1_loop_cntr
+    category = "loop"
+    label = "Loop: int-list"
+    description = "Routes to 'break' when sum(items) > condition or iters > max_iters, else 'continue'."
+    config_labels = {"condition": "Condition (sum threshold)", "max_iters": "Max iterations"}
 
     async def execute(self, inputs: dict, configs:dict, run_count:int =0) -> tuple[int, dict]: # this function shoulnd't modify any input except for run_count
         run_count= run_count+1

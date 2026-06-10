@@ -15,11 +15,13 @@ from pydantic import BaseModel
 from ..schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr
 
 class BaseProcessorNode(BaseNode):
-    ...
+    category = "processor"
 
 @register_node("v1_proc_1")
 class v1Processor1(BaseProcessorNode):
     contract = v1_processor_str_int_cntr
+    label = "Processor: str+int"
+    description = "Doubles number, prefixes name."
 
     async def execute(self, inputs, configs=None):
 
@@ -35,6 +37,8 @@ class v1Processor1(BaseProcessorNode):
 @register_node("v1_proc_2")
 class v1Processor2(BaseProcessorNode):
     contract = v1_processor_int_list_cntr
+    label = "Processor: int-list"
+    description = "Doubles every item."
 
     async def execute(self, inputs, configs=None):
 

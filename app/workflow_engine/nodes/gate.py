@@ -17,11 +17,14 @@ from ..schemas.common_contracts import v1_gate_cntr
 
 
 class BaseGateNode(BaseNode):
-    ...
+    category = "gate"
 
 @register_node("v1_gate")
 class v1Gate(BaseGateNode):
     contract = v1_gate_cntr
+    label = "Gate"
+    description = "Routes to 'geq' if number > condition else 'les'."
+    config_labels = {"condition": "Condition (threshold)"}
 
     async def execute(self, inputs, configs): # configs here is not none
         parsed_configs = self.parse_config(raw_config=configs)

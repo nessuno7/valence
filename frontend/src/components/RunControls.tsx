@@ -32,7 +32,15 @@ export default function RunControls() {
     const tick = async () => {
       try {
         const s = await getRunStatus(run.workflowId!);
-        setRunStatus(s.phase, s.message, s.completed, s.pending, s.pending_nodes, s.completed_nodes);
+        setRunStatus(
+          s.phase,
+          s.message,
+          s.completed,
+          s.pending,
+          s.pending_nodes,
+          s.completed_nodes,
+          s.awaiting_input ?? {},
+        );
       } catch (err) {
         setRunError(toApiError(err).message);
       }

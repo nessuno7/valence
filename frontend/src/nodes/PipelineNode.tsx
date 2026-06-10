@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from "@xyflow/react";
-import { CATEGORY_COLORS, getSpec, type NodeSpec, type Port } from "./catalog";
+import { categoryColor, getSpec, type NodeSpec, type Port } from "./catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
 
@@ -136,7 +136,16 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
   // arrays go back to []).
   const isPendingRun   = useGraphStore((s) => s.run.pendingNodeIds.includes(id));
   const isCompletedRun = useGraphStore((s) => s.run.completedNodeIds.includes(id));
-  const runBg = isPendingRun ? "#dbeafe" : isCompletedRun ? "#dcfce7" : "white";
+  // Awaiting user input → grey, and it wins over the blue "pending" tint
+  // (an awaiting node is technically still in-flight / pending).
+  const isAwaitingInput = useGraphStore((s) => id in s.run.awaitingInput);
+  const runBg = isAwaitingInput
+    ? "#e5e7eb"
+    : isPendingRun
+      ? "#dbeafe"
+      : isCompletedRun
+        ? "#dcfce7"
+        : "white";
   // ── end live-run tint ─────────────────────────────────────────
 
   if (!spec) {
@@ -151,7 +160,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
     ? "#dc2626"
     : data.runTint
       ? TINT[data.runTint]
-      : CATEGORY_COLORS[spec.category];
+      : categoryColor(spec.category);
   const borderWidth = selected ? 3 : isInvalid ? 3 : 2;
 
   return (
@@ -174,7 +183,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
           fontSize: 11,
           textTransform: "uppercase",
           letterSpacing: 0.4,
-          color: CATEGORY_COLORS[spec.category],
+          color: categoryColor(spec.category),
           fontWeight: 700,
           display: "flex",
           alignItems: "center",

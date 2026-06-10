@@ -1,7 +1,7 @@
 # trigger, pause, resume, status
 import uuid
 from datetime import timedelta
-
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
@@ -178,3 +178,39 @@ async def cancel_run(workflow_id: str, request: Request, db: Session = Depends(g
 
     await _get_client(request).get_workflow_handle(workflow_id).cancel()
     return {"cancelled": True}
+
+
+# --- user input ---
+class ProvideInputBody(BaseModel):
+    node_id: str
+    value: dict        # the user's input == the node's runtime config, e.g. {"number": 7, "name": "x"} or {"condition": 3}
+
+@router.post("/{workflow_id}/input")
+async def provide_input(
+    workflow_id: str,
+    body: ProvideInputBody,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    # 1. same ownership/existence check as every other run endpoint
+    if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    client = _get_client(request)
+    handle = client.get_workflow_handle(workflow_id)
+
+    # 2. enforce "only when the node is actually asking" — query live status first.
+    #    _resolve_query already handles worker-down (503) / query timeout for you.
+    
+    status = await _resolve_query(handle, client)
+    awaiting = status.get("awaiting_input", {})          # {node_id: incoming_payload}
+    if body.node_id not in awaiting:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Node '{body.node_id}' is not awaiting input "
+                   f"(currently asking: {list(awaiting)})",
+        )
+
+    # 3. deliver the value to the workflow — same signal mechanism as pause/resume
+    await handle.signal(GrapExecutor.provide_input, args=[body.node_id, body.value])
+    return {"provided": True, "node_id": body.node_id}

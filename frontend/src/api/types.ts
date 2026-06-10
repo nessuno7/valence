@@ -69,4 +69,7 @@ export type RunStatus = {
   pending_nodes: string[];   // node IDs currently in flight  (blue tint)
   completed_nodes: string[]; // node IDs that finished successfully (green tint)
   message: string;
+  // node ID -> upstream payload, for user-input nodes currently blocking on
+  // the user. Presence here = "this node is asking for input" (grey tint).
+  awaiting_input: Record<string, Record<string, unknown>>;
 };

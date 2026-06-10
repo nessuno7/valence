@@ -1,5 +1,6 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import Canvas from "./components/Canvas";
+import InputModal from "./components/InputModal";
 import Palette from "./components/Palette";
 import RightPanel from "./components/RightPanel";
 
@@ -16,6 +17,7 @@ export default function App() {
           <RightPanel />
         </div>
       </div>
+      <InputModal />
     </ReactFlowProvider>
   );
 }

@@ -27,6 +27,9 @@ export type RunState = {
   // Per-node id lists for canvas tinting. Empty arrays = no tint (white).
   pendingNodeIds: string[];
   completedNodeIds: string[];
+  // User-input nodes currently blocking on the user: node_id -> the upstream
+  // payload that arrived at the node. Key present = awaiting (grey + clickable).
+  awaitingInput: Record<string, Record<string, unknown>>;
   error: string | null;
 };
 
@@ -38,6 +41,7 @@ const initialRun: RunState = {
   pendingTasks: null,
   pendingNodeIds: [],
   completedNodeIds: [],
+  awaitingInput: {},
   error: null,
 };
 
@@ -59,6 +63,9 @@ type StoreState = {
 
   run: RunState;
 
+  // Which user-input node's form modal is open (null = closed).
+  inputModalNodeId: string | null;
+
   // node/edge mutations
   onNodesChange: (changes: NodeChange<PipelineRFNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<PipelineRFEdge>[]) => void;
@@ -66,6 +73,9 @@ type StoreState = {
 
   addNodeOfType: (nodeType: string, position: { x: number; y: number }) => void;
   setSelectedNode: (id: string | null) => void;
+  // Deselect everything, syncing the React Flow `selected` flags too (so the
+  // canvas re-renders, the same way clicking the empty pane does).
+  clearSelection: () => void;
   updateNodeConfig: (nodeId: string, patch: Record<string, unknown>) => void;
   toggleNodePorts: (nodeId: string) => void;
 
@@ -91,9 +101,14 @@ type StoreState = {
     pending: number,
     pendingNodes: string[],
     completedNodes: string[],
+    awaitingInput: Record<string, Record<string, unknown>>,
   ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;
+
+  // input modal
+  openInputModal: (nodeId: string) => void;
+  closeInputModal: () => void;
 
   // serialization helpers
   toPayload: () => GraphPayload;
@@ -129,6 +144,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   validationErrors: [],
   apiError: null,
   run: initialRun,
+  inputModalNodeId: null,
 
   // Node removals are payload-affecting → dirty. Position/selection/dimension
   // changes are view-only and must NOT flip dirty (or every drag would warn).
@@ -175,6 +191,16 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   },
 
   setSelectedNode: (id) => set({ selectedNodeId: id }),
+
+  clearSelection: () =>
+    set((s) => ({
+      selectedNodeId: null,
+      // New array reference (only for nodes that were selected) so React Flow
+      // re-renders the canvas immediately instead of waiting for the next click.
+      nodes: s.nodes.some((n) => n.selected)
+        ? s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n))
+        : s.nodes,
+    })),
 
   updateNodeConfig: (nodeId, patch) =>
     set((s) => ({
@@ -239,11 +265,12 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         pendingTasks: 0,
         pendingNodeIds: [],
         completedNodeIds: [],
+        awaitingInput: {},
         error: null,
       },
     }),
 
-  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes) =>
+  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes, awaitingInput) =>
     set((s) => ({
       run: {
         ...s.run,
@@ -253,14 +280,23 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         pendingTasks: pending,
         pendingNodeIds: pendingNodes,
         completedNodeIds: completedNodes,
+        awaitingInput,
         error: null,
       },
+      // Auto-close the modal if its node stopped asking (input accepted / run ended).
+      inputModalNodeId:
+        s.inputModalNodeId && s.inputModalNodeId in awaitingInput
+          ? s.inputModalNodeId
+          : null,
     })),
 
   setRunError: (msg) =>
     set((s) => ({ run: { ...s.run, error: msg } })),
 
-  resetRun: () => set({ run: initialRun }),
+  resetRun: () => set({ run: initialRun, inputModalNodeId: null }),
+
+  openInputModal: (nodeId) => set({ inputModalNodeId: nodeId }),
+  closeInputModal: () => set({ inputModalNodeId: null }),
 
   toPayload: () => {
     const { nodes, edges, graphName } = get();

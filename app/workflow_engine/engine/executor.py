@@ -5,6 +5,7 @@ Main workflow
 from temporalio import workflow
 from datetime import timedelta
 import asyncio
+from pydantic import ValidationError 
 
 from temporalio.exceptions import ActivityError, CancelledError
 from temporalio.common import RetryPolicy
@@ -15,6 +16,7 @@ with workflow.unsafe.imports_passed_through():
     from ..activities.node_runner import node_runner
     from ..nodes.registry import resolve
     from ..nodes.loop import BaseLoopNode
+    from ..nodes.user import BaseUserNode
 
 @workflow.defn
 class GrapExecutor:
@@ -28,7 +30,10 @@ class GrapExecutor:
         self._completed_node_ids: set[str] = set() # list of completed node ids
         self._loop_run_count : dict[str, int] = {} # maps loop node id to its run count
         self._loop_node_ids : set[str] = set()
-    
+        self._user_input_ids: set[str] = set()
+        self._provided_inputs: dict = {}
+        self._awaiting: dict[str, dict] = {} # node_id -> incoming input payload; only present while a node is actively asking
+        self.MAX_ATTEMPTS=3
 
     @workflow.query
     def completed_tasks(self):
@@ -77,16 +82,57 @@ class GrapExecutor:
             "pending_nodes": sorted(nd.id for nd in self._pending.values()),
             "completed_nodes": sorted(self._completed_node_ids),
             "message": message,
+            "awaiting_input": self._awaiting, # {node_id: incoming_payload} for nodes currently awaiting user input
         }
     
     def is_loop_node(self, node_id:str):
         return node_id in self._loop_node_ids
+    
+    def is_input_node(self, node_id:str):
+        return node_id in self._user_input_ids
 
+    
+    # MODIFY THIS   
+    async def _await_input(self, node_def, inputs):
+        tries = 0
+        while tries < self.MAX_ATTEMPTS:
+            tries = tries+1
+            await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
+            config = self._provided_inputs[node_def.id]
+            try:
+                resolve(node_def.type).contract.config_schema.model_validate(config)
+                self._awaiting.pop(node_def.id)
+                
+                break
+            except ValidationError as e:
+                if tries >= self.MAX_ATTEMPTS:
+                    raise e # this will raise a custom error: input deos not follow the type
+        
+        self._provided_inputs.pop(node_def.id) # either way must delete the inputs otherwise in loop does not ask again fro user input (condton await workflow.wait_condition(lambda: node_def.id in self._provided_inputs) always true)
+        node_def.update_config(config) # user input config that has just been appended in provide_input
+
+        return await workflow.execute_activity(
+            node_runner,
+            args=[node_def, inputs.get(node_def.id, {})],  # upstream input for v1_user_multiplier; {} for the trigger
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+        )
+
+    @workflow.signal
+    async def provide_input(self, node_id: str, user_input: dict):
+        if node_id in self._awaiting:
+            self._provided_inputs[node_id] = user_input
+    
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
         self._loop_node_ids : set[str] = {
             l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
             if issubclass(resolve(l_node_def.type), BaseLoopNode)
+        }
+
+        self._user_input_ids : set[str] = {
+            u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
+            if issubclass(resolve(u_node_def.type), BaseUserNode)
         }
 
         for id in self._loop_node_ids:
@@ -110,7 +156,7 @@ class GrapExecutor:
             if self._soft_paused and not self._pending:
                 await workflow.wait_condition(lambda: not self._soft_paused)
 
-            if not self._soft_paused:
+            if not self._soft_paused:   
                 for node_def in ready:
                     if  self.is_loop_node(node_def.id):
                         task = asyncio.create_task(
@@ -118,8 +164,17 @@ class GrapExecutor:
                                 node_runner,
                                 args=[node_def, inputs[node_def.id], self._loop_run_count[node_def.id]],
                                 start_to_close_timeout=timedelta(seconds=30),
-                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                             )
+                        )
+                    # ADD ANOTHER IF is_userinput_node
+                    # CREATE A TASK IN WHICH I GET THE USER INPUT (LOOP AS LONG AS IT FOLLOWS THE FORMAT)
+                    # AFTER USER INPUT HAS BEEN PARSED CORRECTLY I CAN RUN THE TASK
+                    elif self.is_input_node(node_def.id):
+                        self._awaiting[node_def.id] = inputs.get(node_def.id, {})
+                        # _await_input
+                        task = asyncio.create_task(
+                            self._await_input(node_def, inputs)
                         )
                     else:
                         task = asyncio.create_task(
@@ -127,13 +182,11 @@ class GrapExecutor:
                                 node_runner,
                                 args=[node_def, inputs[node_def.id]],
                                 start_to_close_timeout=timedelta(seconds=30),
-                                retry_policy=RetryPolicy(maximum_attempts=3),
+                                retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                             )
                         )
                     self._pending[task] = node_def # all started tasks are saved in pending
-                    # TODO
-                    # consider deleting the input after node is executed, its output will be saved to DB
-                    # this is needed for UI
+
                 ready = []
 
             # wait until either a task finishes or until force puase is triggered

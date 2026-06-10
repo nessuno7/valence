@@ -22,3 +22,9 @@ def resolve(type_name: str) -> type[BaseNode]:
     if type_name not in _registry:
         raise KeyError(f"No node type registered: {type_name}")
     return _registry[type_name]
+
+
+# all registered (type_name -> class) pairs, in registration order.
+# Used by the catalog builder to expose the full node palette to the frontend.
+def all_nodes() -> dict[str, type[BaseNode]]:
+    return dict(_registry)

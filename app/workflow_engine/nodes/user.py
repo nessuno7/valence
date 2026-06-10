@@ -17,14 +17,18 @@ from ..schemas.common_contracts import v1_user_input_trigger, v1_user_input_mult
 from .trigger import BaseTriggerNode
 
 class BaseUserNode(BaseNode):
-    ...
+    category = "user"
 
 @register_node("v1_user_trigger")
-class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger, 
+class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger,
     # inherits from trigger so that it is recognised as valid trigger in graph validation
+    # MRO lists BaseUserNode first → category resolves to "user", not "trigger".
     contract = v1_user_input_trigger
+    label = "User input: str+int"
+    description = "User-supplied { number, name }; acts as a trigger (no inputs)."
+    config_labels = {"number": "Number", "name": "Name"}
 
-    async def execute(self, configs: dict, inputs={}): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs={}, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
         config = self.parse_config(configs)
         number = config.number
         name = config.name
@@ -36,6 +40,9 @@ class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user i
 @register_node("v1_user_multiplier")
 class v1UserProc(BaseUserNode):
     contract = v1_user_input_multiplier
+    label = "User input: int-list ×N"
+    description = "Multiplies every item by the configured multiplier."
+    config_labels = {"condition": "Multiplier"}
 
     async def execute(self, inputs: dict, configs: dict): # inputs by default is an empty dict because trigger has no inputs
         parsed_inputs = self.parse_inputs(inputs)

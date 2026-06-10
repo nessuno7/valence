@@ -16,11 +16,13 @@ from pydantic import BaseModel
 from ..schemas.common_contracts import v1_merger_cntr
 
 class BaseMergerNode(BaseNode):
-    ...
+    category = "merger"
 
 @register_node("v1_merger")
 class v1Merger(BaseMergerNode):
     contract = v1_merger_cntr
+    label = "Merger"
+    description = "Merges str+int and int-list streams."
 
     async def execute(self, inputs, configs=None):
         

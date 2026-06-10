@@ -35,6 +35,12 @@ export function toApiError(err: unknown): ApiErrorShape {
   return { message: err instanceof Error ? err.message : "Unknown error" };
 }
 
+// ── Node catalog ───────────────────────────────────────────────────
+export async function getNodeTypes(): Promise<{ categories: string[]; nodes: unknown[] }> {
+  const r = await http.get("/node-types/");
+  return r.data;
+}
+
 // ── Graphs ─────────────────────────────────────────────────────────
 export async function listGraphs(): Promise<GraphListItem[]> {
   const r = await http.get<GraphListItem[]>("/graphs/");
@@ -85,4 +91,14 @@ export async function resumeRun(workflowId: string): Promise<void> {
 
 export async function cancelRun(workflowId: string): Promise<void> {
   await http.post(`/runs/${workflowId}/cancel`);
+}
+
+// Deliver a user-input node's runtime config to a workflow that's blocking on
+// it. `value` is the node's config payload, e.g. { number, name } or { condition }.
+export async function provideInput(
+  workflowId: string,
+  nodeId: string,
+  value: Record<string, unknown>,
+): Promise<void> {
+  await http.post(`/runs/${workflowId}/input`, { node_id: nodeId, value });
 }
