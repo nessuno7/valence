@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy.orm import Session
 from app.db.models import WorkflowRun
 
@@ -16,6 +18,28 @@ def get_run(db: Session, *, user_id: str, workflow_id: str) -> WorkflowRun | Non
         .filter_by(workflow_id=workflow_id, user_id=user_id)
         .first()
     )
+
+
+def save_terminal_status(
+    db: Session,
+    *,
+    workflow_id: str,
+    status: str,
+    failed_node: str | None = None,
+    error_message: str | None = None,
+) -> WorkflowRun | None:
+    """Cache a run's terminal outcome. Idempotent — callers should only invoke
+    this the first time a closed workflow is observed."""
+    run = db.query(WorkflowRun).filter_by(workflow_id=workflow_id).first()
+    if run is None:
+        return None
+    run.status = status
+    run.failed_node = failed_node
+    run.error_message = error_message
+    run.finished_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(run)
+    return run
 
 
 def list_runs_for_graph(db: Session, *, user_id: str, graph_id: str) -> list[WorkflowRun]:

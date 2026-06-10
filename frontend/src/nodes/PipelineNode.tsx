@@ -139,13 +139,18 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
   // Awaiting user input → grey, and it wins over the blue "pending" tint
   // (an awaiting node is technically still in-flight / pending).
   const isAwaitingInput = useGraphStore((s) => id in s.run.awaitingInput);
-  const runBg = isAwaitingInput
-    ? "#e5e7eb"
-    : isPendingRun
-      ? "#dbeafe"
-      : isCompletedRun
-        ? "#dcfce7"
-        : "white";
+  // The node that failed the run (terminal "failed" payload carries no node
+  // lists, so this is how the culprit stays highlighted).
+  const isFailedRun = useGraphStore((s) => s.run.failedNode === id);
+  const runBg = isFailedRun
+    ? "#fee2e2"
+    : isAwaitingInput
+      ? "#e5e7eb"
+      : isPendingRun
+        ? "#dbeafe"
+        : isCompletedRun
+          ? "#dcfce7"
+          : "white";
   // ── end live-run tint ─────────────────────────────────────────
 
   if (!spec) {

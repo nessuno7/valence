@@ -6,6 +6,7 @@ import {
   pauseRun,
   resumeRun,
   startRun,
+  terminateRun,
   toApiError,
 } from "../api/client";
 import { useGraphStore } from "../store/useGraphStore";
@@ -19,6 +20,7 @@ export default function RunControls() {
   const setRunStatus = useGraphStore((s) => s.setRunStatus);
   const setRunError = useGraphStore((s) => s.setRunError);
   const resetRun = useGraphStore((s) => s.resetRun);
+  const setRunCancelled = useGraphStore((s) => s.setRunCancelled);
   const setApiError = useGraphStore((s) => s.setApiError);
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
 
@@ -40,6 +42,7 @@ export default function RunControls() {
           s.pending_nodes,
           s.completed_nodes,
           s.awaiting_input ?? {},
+          s.failed_node ?? null,
         );
       } catch (err) {
         setRunError(toApiError(err).message);
@@ -96,13 +99,45 @@ export default function RunControls() {
       setApiError(toApiError(err).message);
     }
   };
+  // Cancel (cooperative) and Terminate (forceful) both end the run, then show
+  // it as a gray "cancelled" phase with the node tints cleared.
+  const stillActive = run.phase === "running" || run.phase === "paused";
+
   const handleCancel = async () => {
     if (!run.workflowId) return;
-    try {
-      await cancelRun(run.workflowId);
-    } catch (err) {
-      setApiError(toApiError(err).message);
+    if (stillActive) {
+      try {
+        await cancelRun(run.workflowId);
+      } catch (err) {
+        setApiError(toApiError(err).message);
+      }
     }
+    setRunCancelled();
+  };
+
+  const handleTerminate = async () => {
+    if (!run.workflowId) return;
+    if (stillActive) {
+      try {
+        await terminateRun(run.workflowId);
+      } catch (err) {
+        setApiError(toApiError(err).message);
+      }
+    }
+    setRunCancelled();
+  };
+
+  // Clear status: tear down a still-active workflow on Temporal, then fully
+  // reset the local display back to idle (unlike Cancel/Terminate above).
+  const handleClear = async () => {
+    if (run.workflowId && stillActive) {
+      try {
+        await terminateRun(run.workflowId);
+      } catch (err) {
+        setApiError(toApiError(err).message);
+      }
+    }
+    resetRun();
   };
 
   const active = run.workflowId !== null && run.phase !== "idle";
@@ -130,7 +165,7 @@ export default function RunControls() {
         <button onClick={handleRun} disabled={!loadedGraphId || run.phase === "running"}>
           ▶ Run
         </button>
-        <button className="secondary" onClick={resetRun} disabled={!run.workflowId}>
+        <button className="secondary" onClick={handleClear} disabled={!run.workflowId}>
           Clear status
         </button>
       </div>
@@ -156,6 +191,10 @@ export default function RunControls() {
           <button className="danger" onClick={handleCancel}>
             ■ Cancel
           </button>
+          {/* Forceful kill on Temporal (skips cooperative cancellation). */}
+          <button className="danger" onClick={handleTerminate}>
+            ⨯ Terminate
+          </button>
         </div>
       )}
 
@@ -176,6 +215,15 @@ export default function RunControls() {
             <span className="muted small">
               {" "}(graph has {total} {total === 1 ? "node" : "nodes"}; branches may skip some)
             </span>
+          </div>
+        )}
+        {run.phase === "failed" && (
+          <div className="error-banner">
+            {run.failedNode ? (
+              <>Run failed at node <code>{run.failedNode}</code>{run.message ? `: ${run.message}` : ""}</>
+            ) : (
+              <>Run failed{run.message ? `: ${run.message}` : ""}</>
+            )}
           </div>
         )}
         {run.error && <div className="error-banner">{run.error}</div>}

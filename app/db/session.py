@@ -26,3 +26,10 @@ def get_db():
 
 def create_tables():
     Base.metadata.create_all(bind=engine) #TODO: in production switch to alembic w postgres and start using upgrade and downgrade
+
+def reset_database():
+    # Dev-only: drop every table and recreate from the current models. Used by
+    # `make db-reset` to pick up schema changes (no migrations yet). Destroys
+    # ALL data — graphs and runs alike.
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)

@@ -60,7 +60,10 @@ export type RunPhaseBackend =
   | "soft_paused"
   | "force_paused"
   | "completed"
-  | "failed";
+  | "failed"
+  | "cancelled"
+  | "terminated"
+  | "timed_out";
 
 export type RunStatus = {
   phase: RunPhaseBackend;
@@ -72,4 +75,6 @@ export type RunStatus = {
   // node ID -> upstream payload, for user-input nodes currently blocking on
   // the user. Presence here = "this node is asking for input" (grey tint).
   awaiting_input: Record<string, Record<string, unknown>>;
+  // For a failed run: the node id that raised (from the ApplicationError details).
+  failed_node?: string | null;
 };

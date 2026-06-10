@@ -7,7 +7,7 @@ from datetime import timedelta
 import asyncio
 from pydantic import ValidationError 
 
-from temporalio.exceptions import ActivityError, CancelledError
+from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
@@ -24,7 +24,6 @@ class GrapExecutor:
     def __init__(self):
         self._soft_paused = False
         self._force_paused = False
-        self._finished = False
         self._completed_tasks = 0
         self._pending: dict[asyncio.Task, NodeDef] = {} # running tasks → their node
         self._completed_node_ids: set[str] = set() # list of completed node ids
@@ -58,10 +57,12 @@ class GrapExecutor:
         # by the API/frontend state machine), `message` is the human string
         # (shown in the UI). `pending`/`completed` are exposed directly so
         # callers don't have to parse them out of the message.
+        # Terminal states (completed/failed/cancelled/…) are NOT reported here —
+        # the router derives those from Temporal's execution status (describe()/
+        # result()). This query only describes a *live* workflow, so it only ever
+        # returns running/paused phases.
         n_pending = len(self._pending)
-        if self._finished:
-            phase, message = "completed", "COMPLETED"
-        elif self._force_paused:
+        if self._force_paused:
             phase = "force_paused"
             message = f"FORCE PAUSED — {self._completed_tasks} tasks completed, {n_pending} cancelled"
         elif self._soft_paused and n_pending > 0:
@@ -106,7 +107,12 @@ class GrapExecutor:
                 break
             except ValidationError as e:
                 if tries >= self.MAX_ATTEMPTS:
-                    raise e # this will raise a custom error: input deos not follow the type
+                    raise ApplicationError(
+                        f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
+                        node_def.id, str(e),
+                        type="UserInputInvalid",
+                        non_retryable=True,
+                    ) from e
         
         self._provided_inputs.pop(node_def.id) # either way must delete the inputs otherwise in loop does not ask again fro user input (condton await workflow.wait_condition(lambda: node_def.id in self._provided_inputs) always true)
         node_def.update_config(config) # user input config that has just been appended in provide_input
@@ -196,42 +202,57 @@ class GrapExecutor:
                 return_when=asyncio.FIRST_COMPLETED,
             )
 
+            # force pause error handling
             if pause_task in done:
                 tasks_to_cancel = [t for t in self._pending if t not in done]
                 for task in tasks_to_cancel:
                     task.cancel()
-                for task in tasks_to_cancel:
-                    try:
-                        await task
-                    except ActivityError as e:
-                        if not isinstance(e.__cause__, CancelledError):
-                            raise
-                    cancelled_node = self._pending[task]
-                    ready.append(cancelled_node)
-                    # Cancelled-during-force-pause: remove from pending as they are non running anymore, add to ready so tha they run next batch
+                # Drain the cancelled tasks. With return_exceptions=True, each
+                # child's CancelledError — whether an activity (ActivityError
+                # whose cause is CancelledError) or the _await_input coroutine
+                # (raw asyncio.CancelledError) — comes back as a *result* and is
+                # swallowed here. A cancellation of run() itself (i.e. a
+                # workflow-level cancel) is NOT captured by gather and propagates
+                # out → the workflow ends CANCELED. This is what distinguishes
+                # "we cancelled this child for force-pause" from "we are being
+                # cancelled"; task.cancelled() can't, since we cancelled them.
+                results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+                for task, res in zip(tasks_to_cancel, results):
+                    if isinstance(res, BaseException):
+                        is_cancel = isinstance(res, asyncio.CancelledError) or (
+                            isinstance(res, ActivityError)
+                            and isinstance(res.__cause__, CancelledError)
+                        )
+                        if not is_cancel:
+                            raise res  # genuine failure during the drain → fail the workflow
+                    # Cancelled-during-force-pause: re-queue so it runs next batch after resume.
+                    ready.append(self._pending[task])
                 self._pending.clear()
                 await workflow.wait_condition(lambda: not self._force_paused)
             else:
                 pause_task.cancel()
                 try:
                     await pause_task
-                except (asyncio.CancelledError, Exception):
+                except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
                     pass
 
             await workflow.sleep(timedelta(seconds=2)) # just for easier debugging of paused
 
             for task in done:
-                try:
-                    node_def = self._pending.pop(task) # in case node has already been popped from pending
-                except KeyError:
-                    continue
+                node_def = self._pending.pop(task, None)
+                if node_def is None:
+                    continue # skips whole iteration if key has been popped already
+
                 try:
                     output = task.result()
                 except ActivityError as e:
-                    workflow.logger.error(f"node {node_def.id} failed after retries: {e}")
-                    self._finished = True
-                    # Activity has failed: TODO stronger error porpagation to frontend to implement
-                    return {"error": str(e), "failed_node": node_def.id}
+                    raise ApplicationError(
+                        f"Node '{node_def.id}' failed after retries",
+                        node_def.id, str(e.cause) if e.cause else str(e),
+                        type="NodeExecutionFailed",
+                        non_retryable=True,
+                    ) from e
+                    # to read error: details[0] = node id (→ your failed_node), details[1] = the real underlying message (→ banner text)
                 
                 if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
                     run_count, output = output                      # unpack tuple
@@ -239,8 +260,6 @@ class GrapExecutor:
                     inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
                     # deleted and only the "start" slot remains filled
                     # this allows loop to hot restart from the beginning of the loop
-                
-                # inputs.pop(node_def.id, None) # after sucesfully reading output dta from a cell, clear its output
 
                 self._completed_tasks += 1
                 self._completed_node_ids.add(node_def.id)
@@ -273,7 +292,7 @@ class GrapExecutor:
                             ready.append(next_node_def)
                             self._completed_node_ids.discard(next_node_def.id)
         
-        self._finished = True
-        # TODO
-        # might need final output                
+        # Normal completion: returning marks the workflow COMPLETED on Temporal;
+        # the router reads that terminal status. No in-workflow flag needed.
+        # TODO: might need final output
         return {}

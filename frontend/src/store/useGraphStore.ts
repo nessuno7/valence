@@ -30,6 +30,8 @@ export type RunState = {
   // User-input nodes currently blocking on the user: node_id -> the upstream
   // payload that arrived at the node. Key present = awaiting (grey + clickable).
   awaitingInput: Record<string, Record<string, unknown>>;
+  // For a failed run: the node id that raised (shown in the failure banner).
+  failedNode: string | null;
   error: string | null;
 };
 
@@ -42,6 +44,7 @@ const initialRun: RunState = {
   pendingNodeIds: [],
   completedNodeIds: [],
   awaitingInput: {},
+  failedNode: null,
   error: null,
 };
 
@@ -102,9 +105,12 @@ type StoreState = {
     pendingNodes: string[],
     completedNodes: string[],
     awaitingInput: Record<string, Record<string, unknown>>,
+    failedNode: string | null,
   ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;
+  // Lock the run into a terminal "cancelled" display: gray phase, tints cleared.
+  setRunCancelled: () => void;
 
   // input modal
   openInputModal: (nodeId: string) => void;
@@ -131,6 +137,10 @@ function mapPhase(backendPhase: RunPhaseBackend): RunPhase {
     case "force_paused":  return "paused";
     case "completed":     return "completed";
     case "failed":        return "failed";
+    case "cancelled":     return "cancelled";
+    // Terminated/timed-out are surfaced to the user as a failed run.
+    case "terminated":
+    case "timed_out":     return "failed";
   }
 }
 
@@ -266,34 +276,61 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         pendingNodeIds: [],
         completedNodeIds: [],
         awaitingInput: {},
+        failedNode: null,
         error: null,
       },
     }),
 
-  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes, awaitingInput) =>
-    set((s) => ({
-      run: {
-        ...s.run,
-        phase: mapPhase(phase),
-        message,
-        completedTasks: completed,
-        pendingTasks: pending,
-        pendingNodeIds: pendingNodes,
-        completedNodeIds: completedNodes,
-        awaitingInput,
-        error: null,
-      },
-      // Auto-close the modal if its node stopped asking (input accepted / run ended).
-      inputModalNodeId:
-        s.inputModalNodeId && s.inputModalNodeId in awaitingInput
-          ? s.inputModalNodeId
-          : null,
-    })),
+  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes, awaitingInput, failedNode) =>
+    set((s) => {
+      // Once a terminal phase is locked in locally (cancelled/completed/failed),
+      // ignore late in-flight polls that would otherwise resurrect "running".
+      if (s.run.phase === "cancelled" || s.run.phase === "completed" || s.run.phase === "failed") {
+        return {};
+      }
+      return {
+        run: {
+          ...s.run,
+          phase: mapPhase(phase),
+          message,
+          completedTasks: completed,
+          pendingTasks: pending,
+          pendingNodeIds: pendingNodes,
+          completedNodeIds: completedNodes,
+          awaitingInput,
+          failedNode,
+          error: null,
+        },
+        // Auto-close the modal if its node stopped asking (input accepted / run ended).
+        inputModalNodeId:
+          s.inputModalNodeId && s.inputModalNodeId in awaitingInput
+            ? s.inputModalNodeId
+            : null,
+      };
+    }),
 
   setRunError: (msg) =>
     set((s) => ({ run: { ...s.run, error: msg } })),
 
   resetRun: () => set({ run: initialRun, inputModalNodeId: null }),
+
+  // Cancel/Terminate landed: show a gray "cancelled" phase and drop all node
+  // tints. workflowId is kept so the panel keeps context; the poll's terminal
+  // guard stops further polling.
+  setRunCancelled: () =>
+    set((s) => ({
+      run: {
+        ...s.run,
+        phase: "cancelled",
+        message: "CANCELLED",
+        pendingNodeIds: [],
+        completedNodeIds: [],
+        awaitingInput: {},
+        failedNode: null,
+        error: null,
+      },
+      inputModalNodeId: null,
+    })),
 
   openInputModal: (nodeId) => set({ inputModalNodeId: nodeId }),
   closeInputModal: () => set({ inputModalNodeId: null }),

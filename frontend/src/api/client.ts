@@ -93,6 +93,12 @@ export async function cancelRun(workflowId: string): Promise<void> {
   await http.post(`/runs/${workflowId}/cancel`);
 }
 
+// Forcefully terminate the workflow on Temporal (kills it immediately, unlike
+// the cooperative cancel). No-ops server-side if the run already finished.
+export async function terminateRun(workflowId: string): Promise<void> {
+  await http.post(`/runs/${workflowId}/terminate`);
+}
+
 // Deliver a user-input node's runtime config to a workflow that's blocking on
 // it. `value` is the node's config payload, e.g. { number, name } or { condition }.
 export async function provideInput(

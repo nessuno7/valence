@@ -29,10 +29,10 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         dev \
         db-shell db-reset \
         test test-cov lint format typecheck \
-        venv venv-install venv-test venv-test-cov venv-run venv-shell venv-clean \
+        venv venv-install venv-test venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
         open-ui open-api \
-        frontend-dev frontend-install frontend-build frontend-up frontend-down \
+        frontend-dev frontend-install frontend-build frontend-typecheck frontend-up frontend-down \
         frontend-logs frontend-shell open-frontend
 
 # ── Help ────────────────────────────────────────────────────────────
@@ -200,6 +200,9 @@ venv-run:  ## Run a module inside app, example usage: make venv-run FILE=workflo
 	@test -n "$(FILE)" || (echo "Usage: make venv-run FILE=workflow_engine/worker/run_worker.py" && exit 1)
 	$(VENV_PYTHON) -m app.$(subst /,.,$(FILE:.py=))
 
+venv-worker: ## Run the Temporal worker inside .venv (shortcut for venv-run on run_worker.py)
+	$(MAKE) venv-run FILE=workflow_engine/worker/run_worker.py
+
 venv-shell: $(VENV_PYTHON)  ## Open an interactive Python REPL inside .venv
 	$(VENV_PYTHON)
 
@@ -243,6 +246,9 @@ frontend-dev: ## Run the Vite dev server on the HOST (talks to dockerized API)
 
 frontend-build: ## Build the frontend for production
 	cd $(FRONTEND_DIR) && npm run build
+
+frontend-typecheck: ## Type-check the frontend (tsc) inside the container — needs `make frontend-up`
+	$(COMPOSE) exec $(FRONTEND_SERVICE) npx tsc -b
 
 frontend-up: ## Start the frontend container (dockerized Vite dev server)
 	$(COMPOSE) up -d $(FRONTEND_SERVICE)

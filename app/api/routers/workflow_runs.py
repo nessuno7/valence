@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.service import RPCError, RPCStatusCode
+from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
@@ -48,17 +49,83 @@ async def _query_status(handle) -> dict | None:
         raise
 
 
-async def _resolve_query(handle, client) -> dict:
-    status = await _query_status(handle)
-    if status is None:
-        worker_up = await _check_worker_running(client)
-        detail = (
-            f"No worker running on task queue '{TASK_QUEUE}'"
-            if not worker_up
-            else "Query timed out — workflow may be stuck"
-        )
-        raise HTTPException(status_code=503, detail=detail)
-    return status
+def _terminal_payload(phase: str, message: str, failed_node: str | None = None) -> dict:
+    # Same shape as the live status() query so the frontend reads it uniformly;
+    # node/count fields are empty for a finished run.
+    return {
+        "phase": phase,
+        "pending": 0,
+        "completed": 0,
+        "pending_nodes": [],
+        "completed_nodes": [],
+        "awaiting_input": {},
+        "message": message,
+        "failed_node": failed_node,
+    }
+
+
+def _status_from_db(run) -> dict:
+    return _terminal_payload(run.status, run.error_message or run.status.upper(), run.failed_node)
+
+
+async def _terminal_outcome(handle, status_enum) -> dict:
+    """Build a terminal status payload from a closed workflow. For FAILED, pull
+    the ApplicationError cause (its .type / .details carry the node id + message)
+    via result() — no history/proto walking needed."""
+    if status_enum == WorkflowExecutionStatus.COMPLETED:
+        return _terminal_payload("completed", "COMPLETED")
+    if status_enum == WorkflowExecutionStatus.CANCELED:
+        return _terminal_payload("cancelled", "CANCELLED")
+    if status_enum == WorkflowExecutionStatus.TERMINATED:
+        return _terminal_payload("terminated", "TERMINATED")
+    if status_enum == WorkflowExecutionStatus.TIMED_OUT:
+        return _terminal_payload("timed_out", "TIMED OUT")
+    if status_enum == WorkflowExecutionStatus.FAILED:
+        try:
+            await handle.result()
+            return _terminal_payload("failed", "FAILED")  # defensive: FAILED should raise
+        except WorkflowFailureError as e:
+            cause = e.cause  # ApplicationError proxy: .type, .details, .message
+            details = list(getattr(cause, "details", None) or [])
+            failed_node = details[0] if details else None
+            message = details[1] if len(details) > 1 else getattr(cause, "message", str(cause))
+            err_type = getattr(cause, "type", None)
+            return _terminal_payload("failed", f"{err_type}: {message}" if err_type else message, failed_node)
+    # CONTINUED_AS_NEW or anything unexpected
+    return _terminal_payload("failed", f"Unexpected workflow status: {status_enum}")
+
+
+async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str) -> dict:
+    # 1. Cached terminal outcome → serve from DB, never touch Temporal again.
+    run = workflow_runs.get_run(db, user_id=user_id, workflow_id=workflow_id)
+    if run is not None and run.status is not None:
+        return _status_from_db(run)
+
+    # 2. Ask Temporal for the execution status (one cheap RPC).
+    desc = await handle.describe()
+    if desc.status == WorkflowExecutionStatus.RUNNING:
+        # Live run → query the in-workflow status for node tints / awaiting_input.
+        status = await _query_status(handle)
+        if status is None:
+            worker_up = await _check_worker_running(client)
+            detail = (
+                f"No worker running on task queue '{TASK_QUEUE}'"
+                if not worker_up
+                else "Query timed out — workflow may be stuck"
+            )
+            raise HTTPException(status_code=503, detail=detail)
+        return status
+
+    # 3. Terminal → build the outcome once, persist it, then serve.
+    outcome = await _terminal_outcome(handle, desc.status)
+    workflow_runs.save_terminal_status(
+        db,
+        workflow_id=workflow_id,
+        status=outcome["phase"],
+        failed_node=outcome["failed_node"],
+        error_message=outcome["message"],
+    )
+    return outcome
 
 
 # --- trigger a run ---
@@ -108,8 +175,8 @@ async def get_run_status(workflow_id: str, request: Request, db: Session = Depen
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
-    return await _resolve_query(handle, client)
-    # → {phase, pending, completed, pending_nodes, completed_nodes, message}
+    return await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
+    # → {phase, pending, completed, pending_nodes, completed_nodes, message, awaiting_input, failed_node}
 
 
 # --- get Temporal event history ---
@@ -132,11 +199,11 @@ async def get_run(workflow_id: str, request: Request, db: Session = Depends(get_
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
-    status = await _resolve_query(handle, client)
+    status = await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
     return {
         "workflow_id": run.workflow_id,
         "graph_id": run.graph_id,
-        "status": status,        # dict: {phase, pending, completed, message}
+        "status": status,        # dict: {phase, pending, completed, message, …}
     }
 
 
@@ -180,6 +247,28 @@ async def cancel_run(workflow_id: str, request: Request, db: Session = Depends(g
     return {"cancelled": True}
 
 
+# --- terminate (forceful) ---
+# Unlike cancel (cooperative), terminate kills the workflow execution on
+# Temporal immediately. Used when clearing a still-running run so it doesn't
+# keep executing in the background. Already-finished workflows are treated as a
+# no-op so clearing a completed run never errors.
+@router.post("/{workflow_id}/terminate")
+async def terminate_run(workflow_id: str, request: Request, db: Session = Depends(get_db)):
+    if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    try:
+        await _get_client(request).get_workflow_handle(workflow_id).terminate(
+            reason="Terminated from UI (Clear status while running)"
+        )
+    except RPCError as e:
+        # Workflow already closed (completed/failed/terminated) → nothing to do.
+        if "already completed" in str(e).lower() or e.status == RPCStatusCode.NOT_FOUND:
+            return {"terminated": False, "reason": "already closed"}
+        raise
+    return {"terminated": True}
+
+
 # --- user input ---
 class ProvideInputBody(BaseModel):
     node_id: str
@@ -199,10 +288,10 @@ async def provide_input(
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
 
-    # 2. enforce "only when the node is actually asking" — query live status first.
-    #    _resolve_query already handles worker-down (503) / query timeout for you.
-    
-    status = await _resolve_query(handle, client)
+    # 2. enforce "only when the node is actually asking" — resolve live status
+    #    first. _resolve_status handles worker-down (503) / query timeout, and a
+    #    terminal workflow simply yields no awaiting_input → 409 below.
+    status = await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
     awaiting = status.get("awaiting_input", {})          # {node_id: incoming_payload}
     if body.node_id not in awaiting:
         raise HTTPException(
