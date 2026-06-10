@@ -1,0 +1,52 @@
+'''
+v1Loop check whteher the sum of elements in a list is greater than a value that is configured by the user.
+'''
+from typing import Generic, TypeVar
+from .base import BaseNode
+from .registry import register_node
+from pydantic import BaseModel
+from ..schemas.common_contracts import v1_loop_cntr, IntListData
+
+T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input contract
+# If in the future two differentinput types are needed:
+# K = TypeVar("K", bound=BaseModel) # same as cpp template, T must be the input contract
+# class BaseLoopNode(BaseNode, Generic[T, K]):
+#    def parse_inputs(self, raw_inputs: dict) -> T | K:
+# in execute
+# if isinstanceof(self.parse_inputs(inputs), T):
+
+
+class BaseLoopNode(BaseNode, Generic[T]):
+    def parse_inputs(self, raw_inputs: dict) -> T: # ports: "start" (iter 1) and "loop" (iter 2+); prefer loop if present
+        if raw_inputs.get("loop") is not None:
+            return self.contract.input_ports["loop"].model_validate(raw_inputs["loop"])
+        else:
+            return self.contract.input_ports["start"].model_validate(raw_inputs["start"])
+
+    async def execute(self, inputs: dict, configs: dict, run_count: int = 0):
+        ...
+
+@register_node("v1_loop")
+class v1Loop(BaseLoopNode[IntListData]):
+    contract = v1_loop_cntr
+
+    async def execute(self, inputs: dict, configs:dict, run_count:int =0) -> tuple[int, dict]: # this function shoulnd't modify any input except for run_count
+        run_count= run_count+1
+
+        parsed_configs = self.parse_config(raw_config=configs)
+        parsed_inputs = self.parse_inputs(inputs)  
+     
+        condition = parsed_configs.condition
+        max_iters = parsed_configs.max_iters
+        items = parsed_inputs.items
+
+        integer = sum(items)
+
+        if integer > condition or run_count > max_iters:
+            output_slot = "break"
+        else:
+            output_slot = "continue"
+        
+        output = self.contract.output_schema.model_validate({"items": items})
+
+        return (run_count, {output_slot: output.model_dump()})

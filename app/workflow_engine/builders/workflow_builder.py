@@ -15,13 +15,14 @@ class Graphbuilder:
 
 '''
 
-from ..core.graph import GraphDef
+from ..core.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode
 from ..nodes.sink import BaseSinkNode
 from ..nodes.registry import resolve
 from pydantic import ValidationError
+from ..core.graph_meta import GraphMeta
 
 class GraphBuilder:
     def __init__(self, name: str):
@@ -49,12 +50,24 @@ class GraphBuilder:
         )
     
     def validate_with_errors(self) -> list[str]:
-        """Full scan — collects every problem and returns them as strings. Empty list means valid.
+        """
+        Full scan — collects every problem and returns them as strings. Empty list means valid.
             AI could not make logic but only preetify the code and strandardise error messages
         """
         errors = []
         t = False
         s = False
+
+        graph_meta = GraphMeta(self.build())
+        invalid_cycles= graph_meta.find_invalid_cycles()
+
+        for cycle in invalid_cycles:
+            msg = (f"Invalid cycle — no loop node properly drives it "
+                f"(needs `continue`→cycle, `loop`←cycle, `start` outside, `break` outside): "
+                f"{' → '.join(cycle)} → {cycle[0]}")
+            print(f"GraphBuilder Error {msg}")
+            errors.append(msg)
+
 
         for node_id, node_def in self._nodes.items():
             contract         = resolve(node_def.type).contract

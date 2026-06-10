@@ -15,7 +15,7 @@ class IntListData(BaseModel):
 
 v1_trigger_int_list_cntr = NodeContract(
     input_ports={},
-    output_schema= IntListData # output_slots is ["defualt"] by default
+    output_schema= IntListData # output_slots is ["default"] by default
 )
 
 
@@ -57,5 +57,35 @@ v1_sink_cntr = NodeContract(
     output_schema=SinkOutput,
     output_slots=[],
 )
+
+class IntLoopCondition(BaseModel):
+    condition: int = 100 # defualt value at 100
+    max_iters: int
+
+# loop: two input slots two output ports
+# ALL LOOPS MUST KEEP THE SAME PORT NAMES
+v1_loop_cntr = NodeContract(
+    input_ports={"start": IntListData, "loop": IntListData},
+    output_schema=IntListData,
+    output_slots=["continue", "break"],
+    config_schema=IntLoopCondition
+)
+
+# user input: can have input slots, must have a config schema, must have output schema
+v1_user_input_trigger = NodeContract(
+    input_ports={},
+    output_schema=TriggerOutput,
+    output_slots=["default"],
+    config_schema=TriggerOutput
+)
+
+v1_user_input_multiplier = NodeContract(
+    input_ports={"default": IntListData},
+    output_schema=IntListData,
+    output_slots=["default"],
+    config_schema=IntGateCondition # in this cse the int is not a loop or gate condition, it is just a multiplier
+)
+
+
 
 

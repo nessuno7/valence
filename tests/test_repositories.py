@@ -1,7 +1,7 @@
 import pytest
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import workflow_runs as runs_repo
-from app.workflow_engine.core.graph import GraphDef
+from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 

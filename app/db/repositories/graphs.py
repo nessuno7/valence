@@ -2,7 +2,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 from app.db.models import GraphDefinition
-from app.workflow_engine.core.graph import GraphDef
+from app.workflow_engine.core.graph_def import GraphDef
 
 
 def save_graph(db: Session, *, user_id: str, name: str, graph_def: GraphDef) -> GraphDefinition:

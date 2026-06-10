@@ -13,6 +13,7 @@ import { useGraphStore } from "../store/useGraphStore";
 export default function RunControls() {
   const loadedGraphId = useGraphStore((s) => s.loadedGraphId);
   const nodes = useGraphStore((s) => s.nodes);
+  const dirty = useGraphStore((s) => s.dirty);
   const run = useGraphStore((s) => s.run);
   const setRunStarted = useGraphStore((s) => s.setRunStarted);
   const setRunStatus = useGraphStore((s) => s.setRunStatus);
@@ -110,6 +111,13 @@ export default function RunControls() {
   return (
     <div className="actions">
       <h3 style={{ marginTop: 0 }}>Run</h3>
+
+      {dirty && (
+        <div className="unsaved-warning" role="status">
+          ⚠ Unsaved changes — Run executes the last <strong>saved</strong> graph.
+        </div>
+      )}
+
       <div className="button-row">
         <button onClick={handleRun} disabled={!loadedGraphId || run.phase === "running"}>
           ▶ Run

@@ -196,7 +196,7 @@ venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv
 	  --cov=app --cov-report=term-missing --cov-report=html
 	@echo "Coverage report → htmlcov/index.html"
 
-venv-run:  ## Run a module inside app/  e.g FILE=workflow_engine/worker/run_worker.py
+venv-run:  ## Run a module inside app, example usage: make venv-run FILE=workflow_engine/worker/run_worker.py
 	@test -n "$(FILE)" || (echo "Usage: make venv-run FILE=workflow_engine/worker/run_worker.py" && exit 1)
 	$(VENV_PYTHON) -m app.$(subst /,.,$(FILE:.py=))
 

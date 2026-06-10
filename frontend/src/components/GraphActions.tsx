@@ -14,9 +14,11 @@ export default function GraphActions() {
   const edges = useGraphStore((s) => s.edges);
   const graphName = useGraphStore((s) => s.graphName);
   const loadedGraphId = useGraphStore((s) => s.loadedGraphId);
+  const dirty = useGraphStore((s) => s.dirty);
   const setGraphName = useGraphStore((s) => s.setGraphName);
   const setLoadedGraph = useGraphStore((s) => s.setLoadedGraph);
   const clearGraph = useGraphStore((s) => s.clearGraph);
+  const setDirty = useGraphStore((s) => s.setDirty);
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
   const setApiError = useGraphStore((s) => s.setApiError);
   const toPayload = useGraphStore((s) => s.toPayload);
@@ -70,6 +72,7 @@ export default function GraphActions() {
         // newly created — adopt the id so subsequent saves are updates
         setLoadedGraph(res.id, res.name, nodes, edges);
       }
+      setDirty(false); // persisted — clear the unsaved-changes warning
       await refreshList();
     } catch (err) {
       const e = toApiError(err);
@@ -117,6 +120,12 @@ export default function GraphActions() {
           <>Unsaved — Save will create a new graph.</>
         )}
       </div>
+
+      {dirty && (
+        <div className="unsaved-badge" role="status">
+          ● Unsaved changes — Save to persist.
+        </div>
+      )}
 
       <div className="button-row">
         <button onClick={handleSave} disabled={saving}>

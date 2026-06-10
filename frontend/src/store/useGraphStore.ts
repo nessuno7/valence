@@ -49,6 +49,11 @@ type StoreState = {
   graphName: string;
   selectedNodeId: string | null;
 
+  // True when the in-memory graph has payload-affecting edits (nodes/edges/
+  // config/name) that haven't been persisted via save. Pure view changes
+  // (node moves, selection, port swap) do NOT set it.
+  dirty: boolean;
+
   validationErrors: string[];
   apiError: string | null;
 
@@ -62,6 +67,7 @@ type StoreState = {
   addNodeOfType: (nodeType: string, position: { x: number; y: number }) => void;
   setSelectedNode: (id: string | null) => void;
   updateNodeConfig: (nodeId: string, patch: Record<string, unknown>) => void;
+  toggleNodePorts: (nodeId: string) => void;
 
   // graph-level
   setGraphName: (name: string) => void;
@@ -72,6 +78,7 @@ type StoreState = {
     edges: PipelineRFEdge[],
   ) => void;
   clearGraph: () => void;
+  setDirty: (dirty: boolean) => void;
   setValidationErrors: (errors: string[]) => void;
   setApiError: (msg: string | null) => void;
 
@@ -118,15 +125,24 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   loadedGraphId: null,
   graphName: "",
   selectedNodeId: null,
+  dirty: false,
   validationErrors: [],
   apiError: null,
   run: initialRun,
 
+  // Node removals are payload-affecting → dirty. Position/selection/dimension
+  // changes are view-only and must NOT flip dirty (or every drag would warn).
   onNodesChange: (changes) =>
-    set((s) => ({ nodes: applyNodeChanges(changes, s.nodes) as PipelineRFNode[] })),
+    set((s) => ({
+      nodes: applyNodeChanges(changes, s.nodes) as PipelineRFNode[],
+      dirty: s.dirty || changes.some((c) => c.type === "remove"),
+    })),
 
   onEdgesChange: (changes) =>
-    set((s) => ({ edges: applyEdgeChanges(changes, s.edges) as PipelineRFEdge[] })),
+    set((s) => ({
+      edges: applyEdgeChanges(changes, s.edges) as PipelineRFEdge[],
+      dirty: s.dirty || changes.some((c) => c.type === "remove"),
+    })),
 
   onConnect: (conn) => {
     if (!conn.sourceHandle || !conn.targetHandle) return; // backend requires named slot/port
@@ -138,7 +154,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       targetHandle: conn.targetHandle,
       data: { from_slot: conn.sourceHandle, to_port: conn.targetHandle },
     };
-    set((s) => ({ edges: addEdge(edge, s.edges) as PipelineRFEdge[] }));
+    set((s) => ({ edges: addEdge(edge, s.edges) as PipelineRFEdge[], dirty: true }));
   },
 
   addNodeOfType: (nodeType, position) => {
@@ -155,7 +171,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       position,
       data: { nodeType, config },
     };
-    set((s) => ({ nodes: [...s.nodes, newNode], selectedNodeId: id }));
+    set((s) => ({ nodes: [...s.nodes, newNode], selectedNodeId: id, dirty: true }));
   },
 
   setSelectedNode: (id) => set({ selectedNodeId: id }),
@@ -167,9 +183,21 @@ export const useGraphStore = create<StoreState>((set, get) => ({
           ? { ...n, data: { ...n.data, config: { ...n.data.config, ...patch } } }
           : n,
       ),
+      dirty: true,
     })),
 
-  setGraphName: (name) => set({ graphName: name }),
+  // View-only: flips which side this node's handles render on so feedback
+  // edges (e.g. around a loop) don't cross. Not serialized → not dirty.
+  toggleNodePorts: (nodeId) =>
+    set((s) => ({
+      nodes: s.nodes.map((n) =>
+        n.id === nodeId
+          ? { ...n, data: { ...n.data, portsSwapped: !n.data.portsSwapped } }
+          : n,
+      ),
+    })),
+
+  setGraphName: (name) => set({ graphName: name, dirty: true }),
 
   setLoadedGraph: (id, name, nodes, edges) =>
     set({
@@ -178,6 +206,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       nodes,
       edges,
       selectedNodeId: null,
+      dirty: false,
       validationErrors: [],
       apiError: null,
       run: initialRun,
@@ -190,11 +219,13 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       loadedGraphId: null,
       graphName: "",
       selectedNodeId: null,
+      dirty: false,
       validationErrors: [],
       apiError: null,
       run: initialRun,
     }),
 
+  setDirty: (dirty) => set({ dirty }),
   setValidationErrors: (errors) => set({ validationErrors: errors }),
   setApiError: (msg) => set({ apiError: msg }),
 
@@ -276,7 +307,10 @@ export function deserializeGraph(
   return { nodes: rfNodes, edges: rfEdges };
 }
 
-// Simple longest-path layering. Good enough for the small graphs in v1.
+// Longest-path layering. Handles cyclic graphs by detecting back-edges via
+// iterative DFS and ignoring them during layering — otherwise each pass
+// around a cycle would bump layer values unbounded, producing nodes at
+// x ≈ 13000px ("infinitely long edge" artifact).
 function autoLayout(
   nodesDict: Record<string, NodeDef>,
   edges: EdgeDef[],
@@ -292,21 +326,59 @@ function autoLayout(
     outgoing.get(e.from_node_id)?.push(e.to_node_id);
     incoming.get(e.to_node_id)?.push(e.from_node_id);
   }
-  const layer = new Map<string, number>();
-  const queue: string[] = ids.filter((id) => (incoming.get(id) ?? []).length === 0);
-  for (const id of queue) layer.set(id, 0);
-  while (queue.length) {
-    const cur = queue.shift()!;
-    const lvl = layer.get(cur) ?? 0;
-    for (const next of outgoing.get(cur) ?? []) {
-      const prev = layer.get(next);
-      if (prev === undefined || prev < lvl + 1) {
-        layer.set(next, lvl + 1);
-        queue.push(next);
+
+  // ── identify back-edges (iterative DFS, no recursion stack risk) ──
+  const visited = new Set<string>();
+  const onStack = new Set<string>();
+  const backEdges = new Set<string>();   // "from->to" keys
+  for (const start of ids) {
+    if (visited.has(start)) continue;
+    const stack: { node: string; idx: number }[] = [{ node: start, idx: 0 }];
+    visited.add(start);
+    onStack.add(start);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const children = outgoing.get(top.node) ?? [];
+      if (top.idx >= children.length) {
+        onStack.delete(top.node);
+        stack.pop();
+        continue;
+      }
+      const next = children[top.idx++];
+      if (!visited.has(next)) {
+        visited.add(next);
+        onStack.add(next);
+        stack.push({ node: next, idx: 0 });
+      } else if (onStack.has(next)) {
+        backEdges.add(`${top.node}->${next}`);
       }
     }
   }
-  // any unplaced (cycles) → layer 0
+
+  // ── longest-path layering (back-edges ignored, so DAG semantics apply) ──
+  const isFwdInEmpty = (id: string) =>
+    (incoming.get(id) ?? []).every((from) => backEdges.has(`${from}->${id}`));
+  const layer = new Map<string, number>();
+  for (const id of ids) if (isFwdInEmpty(id)) layer.set(id, 0);
+
+  // Bellman-Ford-style relaxation, at most N iterations (longest DAG path = N).
+  for (let i = 0; i < ids.length; i++) {
+    let changed = false;
+    for (const id of ids) {
+      const cur = layer.get(id);
+      if (cur === undefined) continue;
+      for (const next of outgoing.get(id) ?? []) {
+        if (backEdges.has(`${id}->${next}`)) continue;
+        const prev = layer.get(next);
+        if (prev === undefined || prev < cur + 1) {
+          layer.set(next, cur + 1);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  // any unplaced (e.g. isolated subgraph entirely within a cycle) → layer 0
   for (const id of ids) if (!layer.has(id)) layer.set(id, 0);
   const byLayer = new Map<number, string[]>();
   for (const id of ids) {

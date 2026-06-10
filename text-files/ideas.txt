@@ -38,8 +38,31 @@ BUGS IN UI (ALL FIXED):
 - no possbilty of pausing graph (I would like it to have currntly running takss with a blue hue, aleady run tasks with a green and filed tasks with red)
 - Phase cmpleted whle its not along with no update of which tasks are completed or not
 
+9- implement loops:
+    1- new class GraphMeta: turns Graphdef in netwrokx graph for quick tpological analysis (eg loops)
+    2 -(DONE) declare new node type LoopCondition:
+        - two inputs: first-time and from loop (will follow the same schema) + config needs a looping condition
+        - two possible outputs (just like gate, one output port called "continue" the other one "break")
+    3- (DONE) in gaphMeta add function validate_loops, it checks:
+        - if it contains a Loopcondition node,
+        - if any edge connects a node in the loop to the loop input of the loop condition node
+        - if any edge connects a node in the loop to the coninue output port of the loop condition node
+        - first-time must receive input from outide the cycle. break must be connected
+            to a loop outside the cycle
+    4- (DONE) add the validate_loops fucntion to the workflow_builder.py GraphBuilder validate_with_errors() function
+    update all usages
+    5- (DONE) Modify executor:
+        righ now only runs a node if all its input slots have been filled 
+        new version: exception for LoopCondition node, runs if at last one its ports has been
+    6- (DONE) test, but also ask calude for a better way to remeber the user to update graph and save before running
 
-9- implement file processor:
+10- implement real time user input:
+        new node type user input
+        new list of awai_user_input in workflow.execute()
+        TEST WITH wrong input (eg string instead of int)
+        ADD PRINT TO FRONTEND THE SINK OUTPUT (not just to worker) 
+
+10- implement file processor:
     excel
     launch workflow on every file in a folder
     check file format (ont .xls), and content (one rule for content eg one columns called "...")
@@ -47,7 +70,7 @@ BUGS IN UI (ALL FIXED):
     loop
     cartella, loop su file o file testo e upload tutti i file 
 
-10- caso reale:
+11- caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
 

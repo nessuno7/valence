@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
-from app.workflow_engine.core.graph import GraphDef
+from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.nodes.registry import resolve

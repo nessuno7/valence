@@ -1,7 +1,7 @@
 // Hard-coded mirror of app/workflow_engine/nodes/* registrations.
 // The frontend must emit the exact `type` string the backend's `resolve()` knows.
 
-export type Category = "trigger" | "processor" | "gate" | "merger" | "sink";
+export type Category = "trigger" | "processor" | "gate" | "loop" | "merger" | "sink";
 
 export type ConfigField =
   | { kind: "int"; name: string; label: string; default?: number }
@@ -84,6 +84,25 @@ export const NODE_CATALOG: NodeSpec[] = [
     ],
   },
   {
+    type: "v1_loop",
+    category: "loop",
+    label: "Loop: int-list",
+    description:
+      "Routes to 'break' when sum(items) > condition or iters > max_iters, else 'continue'.",
+    inputs: [
+      { name: "start", fields: IntListData },
+      { name: "loop", fields: IntListData },
+    ],
+    outputs: [
+      { name: "continue", fields: IntListData },
+      { name: "break", fields: IntListData },
+    ],
+    configFields: [
+      { kind: "int", name: "condition", label: "Condition (sum threshold)", default: 100 },
+      { kind: "int", name: "max_iters", label: "Max iterations", default: 10 },
+    ],
+  },
+  {
     type: "v1_merger",
     category: "merger",
     label: "Merger",
@@ -114,12 +133,13 @@ export function getSpec(type: string): NodeSpec | undefined {
   return NODE_SPEC_BY_TYPE[type];
 }
 
-export const CATEGORY_ORDER: Category[] = ["trigger", "processor", "gate", "merger", "sink"];
+export const CATEGORY_ORDER: Category[] = ["trigger", "processor", "gate", "loop", "merger", "sink"];
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   trigger: "#2f855a",
   processor: "#2b6cb0",
   gate: "#b7791f",
+  loop: "#0d9488",
   merger: "#6b46c1",
   sink: "#c53030",
 };

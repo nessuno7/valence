@@ -1,4 +1,5 @@
-import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
+import { useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from "@xyflow/react";
 import { CATEGORY_COLORS, getSpec, type NodeSpec, type Port } from "./catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
@@ -83,6 +84,9 @@ export type PipelineNodeData = {
   nodeType: string;                  // backend type string, e.g. "v1_gate"
   config: Record<string, unknown>;
   runTint?: "idle" | "running" | "completed" | "failed" | "paused";
+  // View-only: when true, inputs render on the right and outputs on the left
+  // (handle `type` is unchanged, so connection rules are unaffected).
+  portsSwapped?: boolean;
 };
 
 export type PipelineNode = Node<PipelineNodeData, "pipeline">;
@@ -97,6 +101,25 @@ const TINT: Record<NonNullable<PipelineNodeData["runTint"]>, string> = {
 
 export default function PipelineNode({ id, data, selected }: NodeProps<PipelineNode>) {
   const spec = getSpec(data.nodeType);
+  const toggleNodePorts = useGraphStore((s) => s.toggleNodePorts);
+  const updateNodeInternals = useUpdateNodeInternals();
+
+  // Visual orientation only. Inputs (target handles) sit Left by default and
+  // Right when swapped; outputs (source handles) mirror them. Tooltips grow
+  // toward the side the handle is on.
+  const swapped = data.portsSwapped ?? false;
+
+  // React Flow caches each node's handle geometry; changing a Handle's
+  // `position` prop alone doesn't re-route connected edges (they'd only
+  // recompute on the next node re-measure, e.g. a drag). Force the re-measure
+  // whenever the swap toggles so edges follow immediately.
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [swapped, id, updateNodeInternals]);
+  const inputPos = swapped ? Position.Right : Position.Left;
+  const outputPos = swapped ? Position.Left : Position.Right;
+  const inputSide: "left" | "right" = swapped ? "right" : "left";
+  const outputSide: "left" | "right" = swapped ? "left" : "right";
 
   // ── validation marker ─────────────────────────────────────────
   // Subscribe to the store's validation_errors and check if THIS node is
@@ -160,7 +183,22 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
         }}
       >
         <span>{spec.category}</span>
-        {isInvalid && <span className="pn-invalid-badge">INVALID</span>}
+        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {isInvalid && <span className="pn-invalid-badge">INVALID</span>}
+          <button
+            type="button"
+            className="nodrag pn-swap-btn"
+            title={swapped ? "Swap ports back (inputs left)" : "Swap ports (inputs right)"}
+            aria-label="Swap input/output sides"
+            aria-pressed={swapped}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleNodePorts(id);
+            }}
+          >
+            ⇄
+          </button>
+        </span>
       </div>
       <div className="pn-title" style={{ fontWeight: 600, fontSize: 13 }}>
         {spec.label}
@@ -180,10 +218,10 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
           key={`in-${port.name}`}
           id={port.name}
           type="target"
-          position={Position.Left}
+          position={inputPos}
           style={{ top: inset(i, spec.inputs.length), background: "#374151" }}
         >
-          <PortTooltip port={port} side="left" />
+          <PortTooltip port={port} side={inputSide} />
         </Handle>
       ))}
 
@@ -192,10 +230,10 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
           key={`out-${slot.name}`}
           id={slot.name}
           type="source"
-          position={Position.Right}
+          position={outputPos}
           style={{ top: inset(i, spec.outputs.length), background: "#374151" }}
         >
-          <PortTooltip port={slot} side="right" />
+          <PortTooltip port={slot} side={outputSide} />
         </Handle>
       ))}
     </div>

@@ -12,7 +12,7 @@ from app.db.session import get_db
 from app.db.repositories import workflow_runs
 from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
-from app.workflow_engine.core.graph import GraphDef
+from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.engine.executor import GrapExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 

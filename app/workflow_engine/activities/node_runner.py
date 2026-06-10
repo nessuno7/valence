@@ -31,10 +31,10 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..nodes.registry import resolve
     from .. import nodes  # triggers all @register_node decorators
-
+    from ..nodes.loop import BaseLoopNode
 
 @activity.defn
-async def node_runner(node_def: NodeDef, input: dict): #input dict should have already been normalized, it will also be checked in runner
+async def node_runner(node_def: NodeDef, input: dict, loop_count: int = None): #input dict should have already been normalized, it will also be checked in runner
     # Temporal serializes arguments to JSON between the workflow and the activity
     # makes sure node_def is correct in case you pass in dict insetad of NodeDef obejct
     if isinstance(node_def, dict):
@@ -44,7 +44,11 @@ async def node_runner(node_def: NodeDef, input: dict): #input dict should have a
     node = node_class() # instantiating a new object of the node class
 
     try:
-        return await node.execute(inputs=input, configs=node_def.config)
+        if issubclass(node_class, BaseLoopNode):
+            return await node.execute(inputs=input, configs=node_def.config, run_count = loop_count)
+        else:
+            return await node.execute(inputs=input, configs=node_def.config)
+
     except ValidationError as e:
         # ValidationError is deterministic — retrying won't fix it, so fail immediately
         raise ApplicationError(
