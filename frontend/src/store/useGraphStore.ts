@@ -32,6 +32,9 @@ export type RunState = {
   awaitingInput: Record<string, Record<string, unknown>>;
   // For a failed run: the node id that raised (shown in the failure banner).
   failedNode: string | null;
+  // For a completed run: sink node id → that sink's output message. Shown
+  // under the status string. Null/empty when not completed.
+  result: Record<string, string> | null;
   error: string | null;
 };
 
@@ -45,6 +48,7 @@ const initialRun: RunState = {
   completedNodeIds: [],
   awaitingInput: {},
   failedNode: null,
+  result: null,
   error: null,
 };
 
@@ -106,11 +110,15 @@ type StoreState = {
     completedNodes: string[],
     awaitingInput: Record<string, Record<string, unknown>>,
     failedNode: string | null,
+    result: Record<string, string> | null,
   ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;
   // Lock the run into a terminal "cancelled" display: gray phase, tints cleared.
   setRunCancelled: () => void;
+  // Load a past run (from the history selector) as the active run, so its
+  // status/tints/output populate from the next poll.
+  selectRun: (workflowId: string) => void;
 
   // input modal
   openInputModal: (nodeId: string) => void;
@@ -277,11 +285,12 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         completedNodeIds: [],
         awaitingInput: {},
         failedNode: null,
+        result: null,
         error: null,
       },
     }),
 
-  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes, awaitingInput, failedNode) =>
+  setRunStatus: (phase, message, completed, pending, pendingNodes, completedNodes, awaitingInput, failedNode, result) =>
     set((s) => {
       // Once a terminal phase is locked in locally (cancelled/completed/failed),
       // ignore late in-flight polls that would otherwise resurrect "running".
@@ -299,6 +308,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
           completedNodeIds: completedNodes,
           awaitingInput,
           failedNode,
+          result,
           error: null,
         },
         // Auto-close the modal if its node stopped asking (input accepted / run ended).
@@ -327,10 +337,21 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         completedNodeIds: [],
         awaitingInput: {},
         failedNode: null,
+        result: null,
         error: null,
       },
       inputModalNodeId: null,
     })),
+
+  // Adopt a past run as the active one. Phase is set to "running" so the poll
+  // effect in RunControls fires once and fetches its status — for a finished
+  // run that's the DB-cached terminal payload (phase/result/failed_node), which
+  // then locks in via setRunStatus' terminal guard; a still-live run keeps polling.
+  selectRun: (workflowId) =>
+    set({
+      run: { ...initialRun, workflowId, phase: "running", message: "loading…" },
+      inputModalNodeId: null,
+    }),
 
   openInputModal: (nodeId) => set({ inputModalNodeId: nodeId }),
   closeInputModal: () => set({ inputModalNodeId: null }),

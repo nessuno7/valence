@@ -87,6 +87,31 @@ def build_v1_nested_loop(
     )
 
 
+def build_v1_user_input() -> GraphDef:
+    '''
+    Minimal user-input graph: a v1_user_trigger (acts as a trigger, no upstream
+    inputs; its config { number, name } is supplied at runtime via the /input
+    signal) feeding a sink.
+
+      u1 (user_trigger) ──► sink
+
+    Used to exercise the awaiting-input flow end to end:
+      - happy path: POST a schema-valid { number, name } → u1 runs → COMPLETED
+      - failure path: POST an invalid value → _await_input exhausts MAX_ATTEMPTS
+        → workflow FAILS with a UserInputInvalid ApplicationError
+    '''
+    return (
+        GraphBuilder("v1_user_input")
+
+        .add_node("u1",   "v1_user_trigger")
+        .add_node("sink", "v1_sink")
+
+        .add_edge("u1", "default", "sink", "default")
+
+        .build()
+    )
+
+
 def build_v1_example() -> GraphDef:
     '''
     Example graph that exercises all v1 node types:

@@ -1,14 +1,17 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   cancelRun,
+  clearRuns,
   forcePauseRun,
   getRunStatus,
+  listRuns,
   pauseRun,
   resumeRun,
   startRun,
   terminateRun,
   toApiError,
 } from "../api/client";
+import type { RunSummary } from "../api/types";
 import { useGraphStore } from "../store/useGraphStore";
 
 export default function RunControls() {
@@ -21,10 +24,35 @@ export default function RunControls() {
   const setRunError = useGraphStore((s) => s.setRunError);
   const resetRun = useGraphStore((s) => s.resetRun);
   const setRunCancelled = useGraphStore((s) => s.setRunCancelled);
+  const selectRun = useGraphStore((s) => s.selectRun);
   const setApiError = useGraphStore((s) => s.setApiError);
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
 
   const pollRef = useRef<number | null>(null);
+
+  // Past runs of the loaded graph, most recent first (backend-ordered).
+  const [runHistory, setRunHistory] = useState<RunSummary[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string>("");
+
+  const refreshHistory = async (graphId: string) => {
+    try {
+      setRunHistory(await listRuns(graphId));
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    }
+  };
+
+  // Reload the history when the graph changes or whenever a run starts/changes
+  // phase (so a just-finished run shows its terminal status in the list).
+  useEffect(() => {
+    if (!loadedGraphId) {
+      setRunHistory([]);
+      setSelectedRunId("");
+      return;
+    }
+    refreshHistory(loadedGraphId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedGraphId, run.workflowId, run.phase]);
 
   // Poll status every 1s while a run is active.
   useEffect(() => {
@@ -43,6 +71,7 @@ export default function RunControls() {
           s.completed_nodes,
           s.awaiting_input ?? {},
           s.failed_node ?? null,
+          s.result ?? null,
         );
       } catch (err) {
         setRunError(toApiError(err).message);
@@ -140,6 +169,24 @@ export default function RunControls() {
     resetRun();
   };
 
+  // Delete all run history for the loaded graph (backend terminates any
+  // still-open run first). Resets the panel since the active run, if any, is
+  // among those deleted.
+  const handleClearRuns = async () => {
+    if (!loadedGraphId) return;
+    if (!window.confirm("Delete all run history for this graph? Any still-running workflow will be terminated.")) {
+      return;
+    }
+    try {
+      await clearRuns(loadedGraphId);
+      setSelectedRunId("");
+      resetRun();
+      await refreshHistory(loadedGraphId);
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    }
+  };
+
   const active = run.workflowId !== null && run.phase !== "idle";
   const total = nodes.length;
   const phaseColor: Record<typeof run.phase, string> = {
@@ -206,6 +253,18 @@ export default function RunControls() {
         {run.message && (
           <div className="small muted">backend status: {run.message}</div>
         )}
+        {run.phase === "completed" && run.result && Object.keys(run.result).length > 0 && (
+          <div className="run-output">
+            <strong>Output:</strong>
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+              {Object.entries(run.result).map(([nodeId, msg]) => (
+                <li key={nodeId} className="small">
+                  <code>{nodeId}</code>: {msg}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {run.workflowId && (
           <div className="small muted">workflow_id: <code>{run.workflowId}</code></div>
         )}
@@ -228,6 +287,47 @@ export default function RunControls() {
         )}
         {run.error && <div className="error-banner">{run.error}</div>}
       </div>
+
+      {loadedGraphId && (
+        <>
+          <hr />
+          <label className="field">
+            <span>Past runs</span>
+            <select
+              value={selectedRunId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSelectedRunId(id);
+                if (id) selectRun(id);
+              }}
+            >
+              <option value="">— select a past run —</option>
+              {runHistory.map((r) => (
+                <option key={r.workflow_id} value={r.workflow_id}>
+                  {fmtRunLabel(r)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="button-row">
+            <button className="secondary" onClick={() => refreshHistory(loadedGraphId)}>
+              Refresh runs
+            </button>
+            <button className="danger" onClick={handleClearRuns} disabled={runHistory.length === 0}>
+              Clear runs
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
+}
+
+// Dropdown label for a past run: "<local time> · <status> · …<short id>".
+// Runs arrive most-recent-first, so the first option is the latest run.
+function fmtRunLabel(r: RunSummary): string {
+  const status = r.status ?? "running";
+  const d = new Date(r.created_at);
+  const when = Number.isNaN(d.getTime()) ? r.created_at : d.toLocaleString();
+  return `${when} · ${status} · …${r.workflow_id.slice(-8)}`;
 }

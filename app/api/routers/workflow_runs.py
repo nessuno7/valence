@@ -49,7 +49,7 @@ async def _query_status(handle) -> dict | None:
         raise
 
 
-def _terminal_payload(phase: str, message: str, failed_node: str | None = None) -> dict:
+def _terminal_payload(phase: str, message: str, failed_node: str | None = None, result=None) -> dict:
     # Same shape as the live status() query so the frontend reads it uniformly;
     # node/count fields are empty for a finished run.
     return {
@@ -61,11 +61,12 @@ def _terminal_payload(phase: str, message: str, failed_node: str | None = None) 
         "awaiting_input": {},
         "message": message,
         "failed_node": failed_node,
+        "result": result
     }
 
 
 def _status_from_db(run) -> dict:
-    return _terminal_payload(run.status, run.error_message or run.status.upper(), run.failed_node)
+    return _terminal_payload(run.status, run.error_message or run.status.upper(), run.failed_node, run.result)
 
 
 async def _terminal_outcome(handle, status_enum) -> dict:
@@ -73,7 +74,8 @@ async def _terminal_outcome(handle, status_enum) -> dict:
     the ApplicationError cause (its .type / .details carry the node id + message)
     via result() — no history/proto walking needed."""
     if status_enum == WorkflowExecutionStatus.COMPLETED:
-        return _terminal_payload("completed", "COMPLETED")
+        result = await handle.result()
+        return _terminal_payload("completed", "COMPLETED", result=result)
     if status_enum == WorkflowExecutionStatus.CANCELED:
         return _terminal_payload("cancelled", "CANCELLED")
     if status_enum == WorkflowExecutionStatus.TERMINATED:
@@ -124,6 +126,7 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
         status=outcome["phase"],
         failed_node=outcome["failed_node"],
         error_message=outcome["message"],
+        result=outcome.get("result"),
     )
     return outcome
 
@@ -165,6 +168,27 @@ def list_runs(graph_id: str, db: Session = Depends(get_db)):
     if graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id) is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     return workflow_runs.list_runs_for_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
+
+
+# --- clear run history for a graph ---
+# Deletes every run row for the graph. Any still-open workflow is terminated
+# first (best-effort) so removing its row doesn't orphan it on Temporal — once
+# the row is gone, the API can no longer reach it to terminate.
+@router.delete("/graph/{graph_id}")
+async def clear_runs(graph_id: str, request: Request, db: Session = Depends(get_db)):
+    if graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id) is None:
+        raise HTTPException(status_code=404, detail="Graph not found")
+
+    client = _get_client(request)
+    runs = workflow_runs.list_runs_for_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
+    for run in runs:
+        try:
+            await client.get_workflow_handle(run.workflow_id).terminate(reason="Clear runs from UI")
+        except Exception:
+            pass  # already closed / not found — fine, we're deleting it anyway
+
+    deleted = workflow_runs.delete_runs_for_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
+    return {"deleted": deleted}
 
 
 # --- get status from Temporal ---

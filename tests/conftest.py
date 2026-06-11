@@ -38,12 +38,6 @@ def db(db_engine):
 
 @pytest.fixture
 def mock_temporal():
-    mock_handle = MagicMock()
-    mock_handle.id = "test-workflow-id"
-    mock_handle.signal = AsyncMock()
-    mock_handle.cancel = AsyncMock()
-    mock_handle.fetch_history = AsyncMock(return_value=MagicMock(events=[]))
-
     async def _query(q, **kw):
         if q == GrapExecutor.status:
             # Mirror the new structured shape from executor.status()
@@ -53,20 +47,33 @@ def mock_temporal():
                 "completed": 0,
                 "pending_nodes": [],
                 "completed_nodes": [],
+                "awaiting_input": {},
                 "message": "RUNNING — 0 in flight, 0 completed",
             }
         return 0
 
-    mock_handle.query = _query
-
-    async def _start_workflow(*args, **kwargs):
+    def _make_handle(handle_id: str):
+        # Build a handle that satisfies the router's terminal-status detection:
+        # describe() reports RUNNING (so the router falls through to query()),
+        # while result()/terminate() are awaitable no-ops. Tests that need a
+        # terminal state override describe.return_value.status per-test.
         h = MagicMock()
-        h.id = f"test-workflow-{uuid.uuid4()}"
+        h.id = handle_id
         h.signal = AsyncMock()
         h.cancel = AsyncMock()
+        h.terminate = AsyncMock()
+        h.result = AsyncMock(return_value=None)
         h.fetch_history = AsyncMock(return_value=MagicMock(events=[]))
         h.query = _query
+        desc = MagicMock()
+        desc.status = WorkflowExecutionStatus.RUNNING
+        h.describe = AsyncMock(return_value=desc)
         return h
+
+    mock_handle = _make_handle("test-workflow-id")
+
+    async def _start_workflow(*args, **kwargs):
+        return _make_handle(f"test-workflow-{uuid.uuid4()}")
 
     mock_client = MagicMock()
     mock_client.start_workflow = AsyncMock(side_effect=_start_workflow)

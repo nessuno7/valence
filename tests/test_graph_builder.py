@@ -197,4 +197,9 @@ def test_run_example_workflow():
         return result
 
     result = asyncio.run(_run())
-    assert result == {}
+    # run() now returns the per-sink output messages keyed by sink node id
+    # (self._final_msg_to_user), not an empty dict.
+    assert isinstance(result, dict)
+    assert "sink" in result, f"expected sink output in result: {result}"
+    assert isinstance(result["sink"], str)
+    assert "number:" in result["sink"]

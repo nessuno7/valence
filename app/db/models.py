@@ -31,3 +31,4 @@ class WorkflowRun(Base):
     failed_node   = Column(String, nullable=True)   # node id, for "failed" runs
     error_message = Column(String, nullable=True)   # human-readable failure/terminal message
     finished_at   = Column(DateTime, nullable=True)
+    result        = Column(JSON, nullable=True) # workflow return value, keyed by sink node id, with string output message

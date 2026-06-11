@@ -77,4 +77,21 @@ export type RunStatus = {
   awaiting_input: Record<string, Record<string, unknown>>;
   // For a failed run: the node id that raised (from the ApplicationError details).
   failed_node?: string | null;
+  // For a completed run: the workflow return value, keyed by sink node id →
+  // that sink's output message. Absent/empty for non-terminal or failed runs.
+  result?: Record<string, string> | null;
+};
+
+// A row from GET /runs/graph/{graph_id} — one past run of a graph. `status` is
+// NULL while the run is still live; the terminal columns are filled once the
+// router has observed (and cached) a closed workflow.
+export type RunSummary = {
+  workflow_id: string;
+  graph_id: string;
+  created_at: string;                       // ISO timestamp; runs are returned most-recent-first
+  status?: string | null;                   // completed/failed/cancelled/terminated/timed_out
+  failed_node?: string | null;
+  error_message?: string | null;
+  finished_at?: string | null;
+  result?: Record<string, string> | null;
 };

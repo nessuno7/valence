@@ -27,6 +27,7 @@ def save_terminal_status(
     status: str,
     failed_node: str | None = None,
     error_message: str | None = None,
+    result: dict | None = None
 ) -> WorkflowRun | None:
     """Cache a run's terminal outcome. Idempotent — callers should only invoke
     this the first time a closed workflow is observed."""
@@ -35,6 +36,7 @@ def save_terminal_status(
         return None
     run.status = status
     run.failed_node = failed_node
+    run.result = result
     run.error_message = error_message
     run.finished_at = datetime.now(timezone.utc)
     db.commit()
@@ -43,15 +45,28 @@ def save_terminal_status(
 
 
 def list_runs_for_graph(db: Session, *, user_id: str, graph_id: str) -> list[WorkflowRun]:
+    # Most recently started first (created_at is the run's start time).
     return (
         db.query(WorkflowRun)
         .filter_by(user_id=user_id, graph_id=graph_id)
+        .order_by(WorkflowRun.created_at.desc())
         .all()
     )
 
 
 def list_runs_for_user(db: Session, *, user_id: str) -> list[WorkflowRun]:
     return db.query(WorkflowRun).filter_by(user_id=user_id).all()
+
+
+def delete_runs_for_graph(db: Session, *, user_id: str, graph_id: str) -> int:
+    """Delete every run row for a graph. Returns the number deleted."""
+    deleted = (
+        db.query(WorkflowRun)
+        .filter_by(user_id=user_id, graph_id=graph_id)
+        .delete()
+    )
+    db.commit()
+    return deleted
 
 
 def delete_run(db: Session, *, user_id: str, workflow_id: str) -> bool:

@@ -67,7 +67,7 @@ class IntLoopCondition(BaseModel):
 v1_loop_cntr = NodeContract(
     input_ports={"start": IntListData, "loop": IntListData},
     output_schema=IntListData,
-    output_slots=["continue", "break"],
+    output_slots=["break", "continue"],
     config_schema=IntLoopCondition
 )
 

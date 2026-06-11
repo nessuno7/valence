@@ -17,6 +17,7 @@ with workflow.unsafe.imports_passed_through():
     from ..nodes.registry import resolve
     from ..nodes.loop import BaseLoopNode
     from ..nodes.user import BaseUserNode
+    from ..nodes.sink import BaseSinkNode
 
 @workflow.defn
 class GrapExecutor:
@@ -33,6 +34,8 @@ class GrapExecutor:
         self._provided_inputs: dict = {}
         self._awaiting: dict[str, dict] = {} # node_id -> incoming input payload; only present while a node is actively asking
         self.MAX_ATTEMPTS=3
+        self._final_msg_to_user: dict[str, str] = {} # it is a dictionary of node_id -> sink message output
+        self._sink_node_ids: set[str] = set()
 
     @workflow.query
     def completed_tasks(self):
@@ -92,6 +95,29 @@ class GrapExecutor:
     def is_input_node(self, node_id:str):
         return node_id in self._user_input_ids
 
+    def is_sink_node(self, node_id:str):
+        return node_id in self._sink_node_ids
+    
+    def initialize_all_dicts(self, graph_def: GraphDef):
+        self._loop_node_ids : set[str] = {
+            l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
+            if issubclass(resolve(l_node_def.type), BaseLoopNode)
+        }
+
+        self._user_input_ids : set[str] = {
+            u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
+            if issubclass(resolve(u_node_def.type), BaseUserNode)
+        }
+
+        self._sink_node_ids : set[str] = {
+            s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
+            if issubclass(resolve(s_node_def.type), BaseSinkNode)
+        }
+
+        for id in self._loop_node_ids:
+            self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
+
+
     
     # MODIFY THIS   
     async def _await_input(self, node_def, inputs):
@@ -131,18 +157,8 @@ class GrapExecutor:
     
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
-        self._loop_node_ids : set[str] = {
-            l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
-            if issubclass(resolve(l_node_def.type), BaseLoopNode)
-        }
-
-        self._user_input_ids : set[str] = {
-            u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
-            if issubclass(resolve(u_node_def.type), BaseUserNode)
-        }
-
-        for id in self._loop_node_ids:
-            self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
+        
+        self.initialize_all_dicts(graph_def)
 
         ready: list[NodeDef] = graph_def.find_triggers()
         inputs: dict[str, dict] = {}
@@ -173,12 +189,8 @@ class GrapExecutor:
                                 retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                             )
                         )
-                    # ADD ANOTHER IF is_userinput_node
-                    # CREATE A TASK IN WHICH I GET THE USER INPUT (LOOP AS LONG AS IT FOLLOWS THE FORMAT)
-                    # AFTER USER INPUT HAS BEEN PARSED CORRECTLY I CAN RUN THE TASK
                     elif self.is_input_node(node_def.id):
-                        self._awaiting[node_def.id] = inputs.get(node_def.id, {})
-                        # _await_input
+                        self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this signal to the frontend via signal that the node is awating user input
                         task = asyncio.create_task(
                             self._await_input(node_def, inputs)
                         )
@@ -238,11 +250,11 @@ class GrapExecutor:
 
             await workflow.sleep(timedelta(seconds=2)) # just for easier debugging of paused
 
+
             for task in done:
                 node_def = self._pending.pop(task, None)
                 if node_def is None:
                     continue # skips whole iteration if key has been popped already
-
                 try:
                     output = task.result()
                 except ActivityError as e:
@@ -252,14 +264,15 @@ class GrapExecutor:
                         type="NodeExecutionFailed",
                         non_retryable=True,
                     ) from e
-                    # to read error: details[0] = node id (→ your failed_node), details[1] = the real underlying message (→ banner text)
-                
+                    
                 if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
                     run_count, output = output                      # unpack tuple
                     self._loop_run_count[node_def.id] = run_count
                     inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
                     # deleted and only the "start" slot remains filled
                     # this allows loop to hot restart from the beginning of the loop
+                elif self.is_sink_node(node_def.id):
+                    self._final_msg_to_user[node_def.id] = output["output"] # adding output message to dict of msg for the user
 
                 self._completed_tasks += 1
                 self._completed_node_ids.add(node_def.id)
@@ -292,7 +305,9 @@ class GrapExecutor:
                             ready.append(next_node_def)
                             self._completed_node_ids.discard(next_node_def.id)
         
+
         # Normal completion: returning marks the workflow COMPLETED on Temporal;
         # the router reads that terminal status. No in-workflow flag needed.
         # TODO: might need final output
-        return {}
+        
+        return self._final_msg_to_user

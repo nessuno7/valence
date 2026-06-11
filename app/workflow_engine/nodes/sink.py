@@ -32,4 +32,4 @@ class v1Sink(BaseSinkNode):
         
         print(f"number: {number},  name: {decision}")
 
-        return {} # return empty dict because the hdnaler will expect a dict (avoids exception handling)
+        return {"output": f"number: {number},  name: {decision}"} # return empty dict because the hdnaler will expect a dict (avoids exception handling)

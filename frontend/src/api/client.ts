@@ -6,6 +6,7 @@ import type {
   GraphSaveResponse,
   RunStartResponse,
   RunStatus,
+  RunSummary,
 } from "./types";
 
 const baseURL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -74,6 +75,19 @@ export async function startRun(graphId: string): Promise<RunStartResponse> {
 
 export async function getRunStatus(workflowId: string): Promise<RunStatus> {
   const r = await http.get<RunStatus>(`/runs/${workflowId}/status`);
+  return r.data;
+}
+
+// Past runs of a graph, most recently started first (backend orders by created_at desc).
+export async function listRuns(graphId: string): Promise<RunSummary[]> {
+  const r = await http.get<RunSummary[]>(`/runs/graph/${graphId}`);
+  return r.data;
+}
+
+// Delete all run history for a graph. The backend terminates any still-open
+// workflow first. Returns how many rows were deleted.
+export async function clearRuns(graphId: string): Promise<{ deleted: number }> {
+  const r = await http.delete<{ deleted: number }>(`/runs/graph/${graphId}`);
   return r.data;
 }
 
