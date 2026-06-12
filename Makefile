@@ -10,6 +10,7 @@ export
 COMPOSE        := docker compose --env-file .env
 APP_SERVICE    := app
 TEMPORAL_SVC   := temporal
+MINIO_SVC      := minio
 PYTHON         := python3
 APP_MODULE     := app.main:app
 SQLITE_DB      := data/workflows.db
@@ -24,7 +25,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
 
 .DEFAULT_GOAL  := help
 .PHONY: help \
-        build up up-d down restart ps logs logs-app logs-temporal \
+        build up up-d down restart ps logs logs-app logs-temporal logs-db \
         shell shell-temporal \
         dev \
         db-shell db-reset \
@@ -75,6 +76,9 @@ logs-app: ## Tail logs from the FastAPI app only
 
 logs-temporal: ## Tail logs from the Temporal dev-server only
 	$(COMPOSE) logs -f $(TEMPORAL_SVC)
+
+logs-db: ## Tail logs from the MinIO object store
+	$(COMPOSE) logs -f $(MINIO_SVC)
 
 shell:  ## Open a bash shell inside the running app container
 	$(COMPOSE) exec $(APP_SERVICE) bash
@@ -188,7 +192,7 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-venv-test: venv-install  ## Run pytest inside .venv (no Docker needed)
+venv-test: ## Run pytest inside .venv (no Docker needed)
 	$(VENV_PYTEST) tests/ -v
 
 venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv

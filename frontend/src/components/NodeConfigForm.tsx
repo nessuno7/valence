@@ -1,5 +1,6 @@
 import { getSpec } from "../nodes/catalog";
 import { useGraphStore } from "../store/useGraphStore";
+import FileUploadField from "./FileUploadField";
 
 export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
   const node = useGraphStore((s) => s.nodes.find((n) => n.id === nodeId));
@@ -75,7 +76,9 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
       </div>
       {/* ── end port schemas ───────────────────────────────────────── */}
 
-      {spec.configFields.length === 0 ? (
+      {spec.fileInput ? (
+        <FileUploadField nodeId={node.id} supportedFormats={spec.supportedFormats ?? []} />
+      ) : spec.configFields.length === 0 ? (
         <p className="muted small">This node has no configuration.</p>
       ) : (
         <form className="config-form" onSubmit={(e) => e.preventDefault()}>

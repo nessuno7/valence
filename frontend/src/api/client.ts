@@ -1,9 +1,11 @@
 import axios, { AxiosError } from "axios";
 import type {
+  FileRef,
   GraphFull,
   GraphListItem,
   GraphPayload,
   GraphSaveResponse,
+  PresignResponse,
   RunStartResponse,
   RunStatus,
   RunSummary,
@@ -121,4 +123,52 @@ export async function provideInput(
   value: Record<string, unknown>,
 ): Promise<void> {
   await http.post(`/runs/${workflowId}/input`, { node_id: nodeId, value });
+}
+
+// ── File uploads (file-input nodes) ────────────────────────────────
+// Three-step flow: presign → PUT bytes straight to MinIO → complete.
+// Requires the graph + node to already exist server-side (presign 404s otherwise).
+export async function presignUpload(
+  graphId: string,
+  nodeId: string,
+  body: { filename: string; content_type: string; size_bytes: number },
+): Promise<PresignResponse> {
+  const r = await http.post<PresignResponse>(
+    `/graphs/${graphId}/nodes/${nodeId}/files:presign`,
+    body,
+  );
+  return r.data;
+}
+
+// PUT the raw bytes straight to MinIO via the presigned URL — not the API, so a
+// bare axios call (no baseURL, no interceptors). The Content-Type MUST match the
+// value sent to presign; it's baked into the signature and MinIO rejects a mismatch.
+export async function putFileToStorage(
+  uploadUrl: string,
+  file: File,
+  contentType: string,
+): Promise<void> {
+  await axios.put(uploadUrl, file, { headers: { "Content-Type": contentType } });
+}
+
+// Confirm the upload: backend HeadObjects the key and flips the row to `uploaded`.
+export async function completeUpload(
+  graphId: string,
+  nodeId: string,
+  fileId: string,
+): Promise<FileRef> {
+  const r = await http.post<FileRef>(
+    `/graphs/${graphId}/nodes/${nodeId}/files/${fileId}:complete`,
+  );
+  return r.data;
+}
+
+// The node's current uploaded file, or null. Lets the node show its attached
+// file after a reload (the FileRef isn't stored in node config).
+export async function getCurrentFile(
+  graphId: string,
+  nodeId: string,
+): Promise<FileRef | null> {
+  const r = await http.get<FileRef | null>(`/graphs/${graphId}/nodes/${nodeId}/files`);
+  return r.data;
 }

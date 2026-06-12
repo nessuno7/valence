@@ -11,6 +11,7 @@ from .base import BaseNode
 from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
+from ..schemas.file_schema import v1_file_head_sink_cntr
 
 class BaseSinkNode(BaseNode):
     category = "sink"
@@ -33,3 +34,48 @@ class v1Sink(BaseSinkNode):
         print(f"number: {number},  name: {decision}")
 
         return {"output": f"number: {number},  name: {decision}"} # return empty dict because the hdnaler will expect a dict (avoids exception handling)
+
+
+@register_node("v1_file_head_sink")
+class v1FileHeadSink(BaseSinkNode):
+    contract = v1_file_head_sink_cntr
+    label = "Sink: file column head"
+    description = "Reads a column from an uploaded CSV/XLS and prints its first N rows."
+    config_labels = {"name": "Column name", "number": "Number of rows"}
+
+    async def execute(self, inputs, configs=None):
+        # Heavy / non-deterministic deps are imported lazily so they never load
+        # in the workflow sandbox — only here, inside the activity that runs us.
+        import io
+        import os
+        import pandas as pd
+        from temporalio.exceptions import ApplicationError
+        from ...cloud_storage.object_store import get_object_store
+
+        file_ref = self.parse_inputs(inputs)["default"]   # FileRef from the file trigger
+        cfg = self.parse_config(configs)                  # TriggerOutput: name=column, number=N
+
+        # Pull the bytes; a missing object raises ClientError, classified
+        # non-retryable in node_runner.
+        raw = get_object_store().download(file_ref.key)
+
+        ext = os.path.splitext(file_ref.filename)[1].lower()
+        if ext == ".csv":
+            df = pd.read_csv(io.BytesIO(raw))
+        elif ext in (".xls", ".xlsx"):
+            df = pd.read_excel(io.BytesIO(raw))
+        else:
+            # Deterministic: the file format won't change on retry.
+            raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
+
+        column, n = cfg.name, cfg.number
+        if column not in df.columns:
+            # Deterministic: wrong column name, retrying won't help.
+            raise ApplicationError(
+                f"Column '{column}' not found. Available columns: {list(df.columns)}",
+                non_retryable=True,
+            )
+
+        preview = df[column].head(n).to_string(index=False)
+        print(preview)
+        return {"output": preview}

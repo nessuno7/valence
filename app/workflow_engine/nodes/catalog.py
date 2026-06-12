@@ -12,7 +12,8 @@ import typing
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
-from .registry import all_nodes
+from .registry import all_nodes, resolve
+from .file import BaseFileNode
 
 
 def _type_name(annotation) -> str:
@@ -51,7 +52,7 @@ def _humanize(field_name: str) -> str:
     return field_name.replace("_", " ").capitalize()
 
 
-def _build_spec(type_name: str, cls) -> dict:
+def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node class 
     contract = cls.contract
 
     inputs = [
@@ -61,30 +62,38 @@ def _build_spec(type_name: str, cls) -> dict:
     # Every output slot carries the same output_schema, so reuse one field list.
     out_fields = _fields_of(contract.output_schema)
     outputs = [{"name": slot, "fields": out_fields} for slot in contract.output_slots]
-
-    config_fields: list[dict] = []
-    if contract.config_schema is not None:
-        labels = getattr(cls, "config_labels", {}) or {}
-        for fname, info in contract.config_schema.model_fields.items():
-            field = {
-                "kind": _config_kind(info.annotation),
-                "name": fname,
-                "label": labels.get(fname, _humanize(fname)),
-            }
-            # Only forward a default when the contract actually defines one.
-            if info.default is not PydanticUndefined:
-                field["default"] = info.default
-            config_fields.append(field)
-
-    return {
+    
+    spec = {
         "type": type_name,
         "category": getattr(cls, "category", "other"),
         "label": getattr(cls, "label", "") or type_name,
         "description": getattr(cls, "description", ""),
         "inputs": inputs,
         "outputs": outputs,
-        "configFields": config_fields,
+        "configFields": [],
     }
+
+    if issubclass(cls, BaseFileNode):
+        spec["fileInput"] = True
+        spec["supportedFormats"] = cls.supported_formats
+        return spec
+    else:
+        config_fields: list[dict] = []
+        if contract.config_schema is not None:
+            labels = getattr(cls, "config_labels", {}) or {}
+            for fname, info in contract.config_schema.model_fields.items():
+                field = {
+                    "kind": _config_kind(info.annotation),
+                    "name": fname,
+                    "label": labels.get(fname, _humanize(fname)),
+                }
+                # Only forward a default when the contract actually defines one.
+                if info.default is not PydanticUndefined:
+                    field["default"] = info.default
+                config_fields.append(field)
+        spec["configFields"] = config_fields
+        return spec
+    
 
 
 def build_catalog() -> dict:

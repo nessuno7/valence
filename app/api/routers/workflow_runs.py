@@ -1,4 +1,5 @@
 # trigger, pause, resume, status
+import os
 import uuid
 from datetime import timedelta
 from pydantic import BaseModel
@@ -11,11 +12,14 @@ from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
+from app.db.repositories.cloud_files import is_file_uploaded
+from app.workflow_engine.schemas.file_schema import FileRef
 from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.engine.executor import GrapExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
+from app.workflow_engine.nodes.registry import resolve
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -144,8 +148,39 @@ async def start_run(graph_id: str, request: Request, db: Session = Depends(get_d
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     errors = b.validate_with_errors()
+
+    # File triggers have no edge input — their FileRef comes from an uploaded
+    # object. For each file node: require an uploaded file (else collect an
+    # error), and seed the resolved FileRef into the node's config so execute()
+    # can emit it. The is_file_uploaded row is reused as the seed (no 2nd query).
+    for node_id in b.get_file_nodes():
+        row = is_file_uploaded(db=db, graph_id=graph_id, node_id=node_id, user_id=MOCK_USER_ID)
+        if row is None:
+            errors.append(f"Node '{node_id}' (file input): no file has been uploaded")
+            continue
+
+        supported = resolve(graph_def.nodes[node_id].type).supported_formats
+        ext = os.path.splitext(row.filename)[1].lower()
+        if ext not in [fmt.lower() for fmt in supported]:
+            errors.append(
+                f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
+                f"extension '{ext or '(none)'}' (allowed: {supported})"
+            )
+            continue
+
+        file_ref = FileRef(
+            id=row.id,
+            bucket=row.bucket,
+            key=row.key,
+            filename=row.filename,
+            content_type=row.content_type,
+            size_bytes=row.size_bytes,
+        )
+        graph_def.nodes[node_id].update_config(file_ref.model_dump())
+
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
+
 
     workflow_id = f"run-{graph_id}-{uuid.uuid4()}"
 

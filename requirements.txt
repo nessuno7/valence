@@ -11,6 +11,15 @@ temporalio>=1.6.0
 sqlalchemy>=2.0.0
 aiosqlite>=0.20.0      # async SQLite driver required by SQLAlchemy
 
+# ── Cloud object storage (MinIO / S3 / Cloudflare R2) ───────────
+boto3>=1.34.0          # S3 client for presigned uploads + object I/O
+botocore>=1.34.0       # boto3 core (ClientError, signing); pinned explicitly
+
+# ── Tabular file parsing (file-input nodes) ─────────────────────
+pandas>=2.2.0          # CSV/Excel -> DataFrame in the file-head sink
+openpyxl>=3.1.0        # .xlsx reader backend for pandas
+xlrd>=2.0.1            # .xls reader backend for pandas
+
 # ── Utilities ───────────────────────────────────────────────────
 python-dotenv>=1.0.0
 httpx>=0.27.0          # async HTTP client (handy for integration tests)

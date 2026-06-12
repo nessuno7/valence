@@ -1,0 +1,132 @@
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+from app.db.models import CloudFiles
+
+"""
+function needed (only working with the refernces):
+save file ref
+get file ref
+"""
+
+def save_file_req(
+    db: Session,
+    *,
+    file_id: str,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    key: str,
+    filename: str,
+    content_type: str,
+    size_bytes: int,
+) -> CloudFiles:
+    row = CloudFiles(
+        id = file_id,
+        user_id     = user_id,
+        graph_id    = graph_id,
+        node_id     = node_id,
+        # status      = default= "pending"
+        # bucket      = default=settings.s3_bucket
+        key         = key,
+        filename    = filename,
+        content_type = content_type,
+        size_bytes  = size_bytes, # at this point size is the client-claimed value; replaced on :complete
+        etag        = None,
+        uploaded_at = None # set to func.now() on :complete
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_file_req(db: Session, *, user_id: str, file_id: str, status: str) -> CloudFiles | None:
+    return (
+        db.query(CloudFiles)
+        .filter_by(id=file_id, user_id=user_id, status=status) # filter by user to avoid leaking files to other users?
+        .first()
+    )
+
+def is_file_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str) -> CloudFiles | None:
+    return (
+        db.query(CloudFiles)
+        .filter_by(node_id=node_id, user_id=user_id, graph_id=graph_id, status="uploaded") # filter by user to avoid leaking files to other users?
+        .first()
+    )
+
+
+def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, size_bytes: int) -> CloudFiles | None: # validate in the Endpoint function, also check with direct clint call to MinIO
+    updated = (
+        db.query(CloudFiles)
+        .filter_by(id=file_id, user_id=user_id, status="pending")
+        .update(
+            {
+                "status": "uploaded",
+                "size_bytes": size_bytes,
+                "etag": etag,
+                "uploaded_at": func.now(),
+            },
+            synchronize_session=False,
+        )
+    ) # updates return the number of rows that ahve bee changes (in theory only 1)
+    db.commit()
+    if updated == 0:
+        return None                      # no pending row, or lost the race → endpoint 409
+    return db.query(CloudFiles).filter_by(id=file_id, user_id=user_id).first()
+
+def delete_completed_for_node(
+    db: Session,
+    *,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    exclude_file_id: str,
+) -> list[str]:
+    """Delete every other `uploaded` row for this (user, graph, node) — i.e. the
+    file(s) being replaced — keeping `exclude_file_id` (the one we just promoted).
+
+    Returns the storage keys of the deleted rows so the caller can remove the
+    objects from MinIO. The DB rows are committed here; the object deletes are
+    the endpoint's job."""
+    rows = (
+        db.query(CloudFiles)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.status == "uploaded",
+            CloudFiles.id != exclude_file_id,
+        )
+        .all()
+    )
+    keys = [r.key for r in rows]
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return keys
+
+def delete_pending_for_node(
+    db: Session,
+    *,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    exclude_file_id: str, 
+):
+    rows = (
+        db.query(CloudFiles)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.status == "pending",
+            CloudFiles.id != exclude_file_id,
+        )
+        .all()
+    )
+    keys = [r.key for r in rows]
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return keys
+

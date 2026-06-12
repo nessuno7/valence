@@ -24,6 +24,7 @@ from ..nodes.user import BaseUserNode
 from ..nodes.registry import resolve
 from pydantic import ValidationError
 from ..core.graph_meta import GraphMeta
+from ..nodes.file import BaseFileNode
 
 class GraphBuilder:
     def __init__(self, name: str):
@@ -50,6 +51,12 @@ class GraphBuilder:
             edges=self._edges,
         )
     
+    def get_file_nodes(self):
+        return [
+            node_id for node_id, node_def in self._nodes.items()
+            if issubclass(resolve(node_def.type), BaseFileNode)
+        ]
+    
     def validate_with_errors(self) -> list[str]:
         """
         Full scan — collects every problem and returns them as strings. Empty list means valid.
@@ -64,7 +71,7 @@ class GraphBuilder:
 
         for cycle in invalid_cycles:
             msg = (f"Invalid cycle — no loop node properly drives it "
-                f"(needs `continue`→cycle, `loop`←cycle, `start` outside, `break` outside): "
+                f"(needs 'continue'->cycle, 'loop'<-cycle, 'start'<-outside, 'break'->outside): "
                 f"{' → '.join(cycle)} → {cycle[0]}")
             print(f"GraphBuilder Error {msg}")
             errors.append(msg)
@@ -76,7 +83,7 @@ class GraphBuilder:
             output_slots         = contract.output_slots
             output_schema        = contract.output_schema
 
-            if contract.config_schema is not None and not issubclass(resolve(node_def.type), BaseUserNode): # if it is user no need to check for config because it will not be there
+            if contract.config_schema is not None and not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode)): # if it is user no need to check for config because it will not be there
                 try:
                     contract.config_schema.model_validate(node_def.config)
                 except ValidationError as e:

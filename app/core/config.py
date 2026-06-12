@@ -8,5 +8,15 @@ class Settings(BaseSettings):
     database_url: str
     temporal_host: str
     mock_user_id: str = "user_dev_001"  # removed when real auth added
-
+    s3_endpoint_url: str
+    # Browser-facing endpoint, used ONLY to sign presigned URLs. Lets the app sign
+    # localhost:9000 (reachable by the browser) while its own server-side calls use
+    # s3_endpoint_url (e.g. minio:9000 in Docker). Falls back to s3_endpoint_url when unset.
+    s3_public_endpoint_url: str | None = None
+    s3_access_key: str
+    s3_secret_key: str
+    s3_bucket: str
+    s3_region: str
+    s3_force_path_style: bool
+    
 settings = Settings()

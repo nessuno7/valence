@@ -56,21 +56,26 @@ BUGS IN UI (ALL FIXED):
         new version: exception for LoopCondition node, runs if at last one its ports has been
     6- (DONE) test, but also ask calude for a better way to remeber the user to update graph and save before running
 
-10- implement real time user input:
-        new node type user input
-        new list of awai_user_input in workflow.execute()
-        TEST WITH wrong input (eg string instead of int)
-        ADD PRINT TO FRONTEND THE SINK OUTPUT (not just to worker) 
+10- (DONE) implement real time user input:
+        (DONE) new node type user input
+        (DONE) new list of awai_user_input in workflow.execute()
+        (DONE) TEST WITH wrong input (eg string instead of int)
+        (DONE) ADD PRINT TO FRONTEND THE SINK OUTPUT (not just to worker) 
 
 10- implement file processor:
     excel
     launch workflow on every file in a folder
     check file format (ont .xls), and content (one rule for content eg one columns called "...")
-    subworkflows ()
+
+11- modidy the file in workflow
+
+12- create a new file in the workflow
+
+13- child workflows ()
     loop
     cartella, loop su file o file testo e upload tutti i file 
 
-11- caso reale:
+-> caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
 

@@ -26,6 +26,10 @@ export type NodeSpec = {
   inputs: Port[];           // input ports, in display order
   outputs: Port[];          // output slots, in display order
   configFields: ConfigField[];
+  // File-input nodes (backend BaseFileNode): the backend suppresses configFields
+  // and sets these instead. The UI renders an upload control rather than a form.
+  fileInput?: boolean;
+  supportedFormats?: string[];  // e.g. [".csv", ".xls"] — drives the picker's accept
 };
 
 // ── live state, populated by loadCatalog() ─────────────────────────

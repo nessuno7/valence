@@ -17,6 +17,7 @@ T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input co
 
 
 class BaseLoopNode(BaseNode, Generic[T]):
+    category = "loop"
     def parse_inputs(self, raw_inputs: dict) -> T: # ports: "start" (iter 1) and "loop" (iter 2+); prefer loop if present
         if raw_inputs.get("loop") is not None:
             return self.contract.input_ports["loop"].model_validate(raw_inputs["loop"])
@@ -29,7 +30,6 @@ class BaseLoopNode(BaseNode, Generic[T]):
 @register_node("v1_loop")
 class v1Loop(BaseLoopNode[IntListData]):
     contract = v1_loop_cntr
-    category = "loop"
     label = "Loop: int-list"
     description = "Routes to 'break' when sum(items) > condition or iters > max_iters, else 'continue'."
     config_labels = {"condition": "Condition (sum threshold)", "max_iters": "Max iterations"}

@@ -33,5 +33,4 @@ data/*.sqlite3
 .playwright-mcp/
 
 # text files with ideas/error fixes
-text-files/frontend-fixes.txt
-text-files/errorfix-notes.txt
+text-files/

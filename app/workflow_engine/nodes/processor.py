@@ -49,5 +49,3 @@ class v1Processor2(BaseProcessorNode):
 
         return {self.contract.output_slots[0]: output.model_dump()}
     
-
-

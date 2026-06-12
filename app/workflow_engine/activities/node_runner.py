@@ -28,6 +28,7 @@ in v1 only linear graphs are used (no branches)
 
 
 with workflow.unsafe.imports_passed_through():
+    from botocore.exceptions import ClientError
     from ..core.node import NodeDef
     from ..nodes.registry import resolve
     from .. import nodes  # triggers all @register_node decorators
@@ -55,3 +56,14 @@ async def node_runner(node_def: NodeDef, input: dict, loop_count: int = None): #
             f"Node '{node_def.id}' ({node_def.type}): {e}",
             non_retryable=True,
         ) from e
+
+    except ClientError as e:
+        # A missing object won't appear on retry — fail fast. Other storage errors
+        # (throttling, transient 5xx) are left to propagate so Temporal can retry.
+        code = e.response.get("Error", {}).get("Code")
+        if code in ("NoSuchKey", "NoSuchBucket", "404"):
+            raise ApplicationError(
+                f"Node '{node_def.id}' ({node_def.type}): object not found in storage ({code})",
+                non_retryable=True,
+            ) from e
+        raise

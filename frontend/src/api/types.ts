@@ -52,6 +52,25 @@ export type RunStartResponse = {
   graph_id: string;
 };
 
+// ── File uploads (file-input nodes) ────────────────────────────────
+// Mirrors app/workflow_engine/schemas/file_schema.py FileRef and the
+// cloud_files router's request/response shapes.
+export type FileRef = {
+  id: string;
+  bucket: string;
+  key: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+};
+
+export type PresignResponse = {
+  file_id: string;
+  bucket: string;
+  key: string;
+  upload_url: string;
+};
+
 // Backend phase enum — machine-readable workflow state. Stay in sync with
 // GrapExecutor.status() in app/workflow_engine/engine/executor.py.
 export type RunPhaseBackend =

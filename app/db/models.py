@@ -1,7 +1,8 @@
 # GraphDefinition, GraphLayout ORM models
 
-from sqlalchemy import Column, String, JSON, DateTime, func
+from sqlalchemy import Column, String, JSON, DateTime, Integer, func
 from sqlalchemy.orm import DeclarativeBase
+from ..core.config import settings
 
 class Base(DeclarativeBase):
     pass
@@ -32,3 +33,25 @@ class WorkflowRun(Base):
     error_message = Column(String, nullable=True)   # human-readable failure/terminal message
     finished_at   = Column(DateTime, nullable=True)
     result        = Column(JSON, nullable=True) # workflow return value, keyed by sink node id, with string output message
+
+# This sotres metadata regardin the files stored in the cloud (not the actual bytes)
+# id (uuid pk), user_id, graph_id?, workflow_id?, node_id?,
+# bucket, key, filename, content_type, size_bytes, etag, created_at
+class CloudFiles(Base):
+    __tablename__ = "cloud_files"
+
+    id = Column(String, primary_key=True) # file id made using uuid
+    # workflow_id = Column(String, nullable=False, index=True)  NO WORKFLOW ID, when files are uploaded they are used by the graph, not the singulr workflow
+    user_id     = Column(String, nullable=False, index=True)
+    graph_id    = Column(String, nullable=False, index=True)
+    node_id     = Column(String, nullable=False, index=True)
+    status      = Column(String, nullable=False, default="pending")
+    bucket      = Column(String, nullable=False, default=settings.s3_bucket)
+    key         = Column(String, nullable=False) # The object's full path/identifier within the bucket
+    filename    = Column(String, nullable=False)
+    content_type = Column(String, nullable=False)
+    size_bytes  = Column(Integer, nullable=False)
+    etag        = Column(String, nullable=True)
+    uploaded_at  = Column(DateTime, nullable=True)
+
+
