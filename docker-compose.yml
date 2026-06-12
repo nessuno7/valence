@@ -104,6 +104,8 @@ services:
       done;
       mc mb --ignore-existing local/$$S3_BUCKET;
       echo 'bucket ready: '$$S3_BUCKET;
+      mc ilm rule add --expire-days 2 local/$$S3_BUCKET || true;
+      echo '2-day expiry rule ensured on: '$$S3_BUCKET;
       "
 
   # ── Frontend (Vite dev server) ─────────────────────────────────

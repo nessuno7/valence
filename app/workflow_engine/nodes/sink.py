@@ -11,10 +11,16 @@ from .base import BaseNode
 from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
-from ..schemas.file_schema import v1_file_head_sink_cntr
+from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, FileRef
 
 class BaseSinkNode(BaseNode):
     category = "sink"
+
+class BaseCloudSinkNode(BaseSinkNode):
+    """Terminal sink that persists its input file to the durable outputs/ prefix.
+    `dest_prefix` is server-seeded into config at run start (not user input), so
+    the catalog suppresses its config form fields (see catalog.py)."""
+    pass
 
 @register_node("v1_sink")
 class v1Sink(BaseSinkNode):
@@ -79,3 +85,38 @@ class v1FileHeadSink(BaseSinkNode):
         preview = df[column].head(n).to_string(index=False)
         print(preview)
         return {"output": preview}
+    
+@register_node("v1_file_download_sink")
+class v1FileDownloadSink(BaseCloudSinkNode):
+    contract = v1_file_download_sink_cntr
+    label = "Sink: save file to cloud"
+    description = "Saves the incoming file to durable cloud storage (overwriting the previous output), making it downloadable."
+
+    async def execute(self, inputs, configs=None):
+        # boto3 is non-deterministic / heavy → import lazily inside the activity.
+        from ...cloud_storage.object_store import get_object_store
+
+        src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
+        cfg = self.parse_config(configs)             # OutputSinkConfig: dest_prefix (server-seeded)
+
+        store = get_object_store()
+        # Overwrite like uploads: clear any previous output for this node, then
+        # copy the new file in. Server-side copy — no bytes through the activity.
+        # dest_prefix is always a seeded "outputs/{graph_id}/{node_id}/" (never
+        # empty), so this can't wipe the whole bucket.
+        store.delete_prefix(cfg.dest_prefix)
+        dst_key = f"{cfg.dest_prefix}{src.filename}"
+        store.copy(src.key, dst_key)
+
+        saved = FileRef(
+            id=src.id,
+            bucket=src.bucket,
+            key=dst_key,
+            filename=src.filename,
+            content_type=src.content_type,
+            size_bytes=src.size_bytes,
+        )
+        print(f"Saved output to {dst_key}")
+        # Lands in the workflow result (run.result) so a download endpoint can
+        # presign this key on demand.
+        return {"output": saved.model_dump()}

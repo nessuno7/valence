@@ -80,6 +80,16 @@ export async function getRunStatus(workflowId: string): Promise<RunStatus> {
   return r.data;
 }
 
+// Presigned URL to download a sink's file output (cloud-output sinks only).
+// The URL points straight at storage and forces a download with the original name.
+export async function getDownloadUrl(
+  workflowId: string,
+  nodeId: string,
+): Promise<{ url: string }> {
+  const r = await http.get<{ url: string }>(`/runs/${workflowId}/download/${nodeId}`);
+  return r.data;
+}
+
 // Past runs of a graph, most recently started first (backend orders by created_at desc).
 export async function listRuns(graphId: string): Promise<RunSummary[]> {
   const r = await http.get<RunSummary[]>(`/runs/graph/${graphId}`);

@@ -55,6 +55,14 @@ def is_file_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str) 
     )
 
 
+def delete_file_by_id(db: Session, *, user_id: str, file_id: str) -> None:
+    """Drop a single file row (any status). Used to clean a stale `uploaded` row
+    whose object has expired/vanished from storage — caught at run start or on
+    panel open. Idempotent: deleting an already-gone row is a no-op."""
+    db.query(CloudFiles).filter_by(id=file_id, user_id=user_id).delete()
+    db.commit()
+
+
 def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, size_bytes: int) -> CloudFiles | None: # validate in the Endpoint function, also check with direct clint call to MinIO
     updated = (
         db.query(CloudFiles)

@@ -167,6 +167,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button:hover:not(:disabled) { filter: brightness(1.05); }
 button.secondary { background: white; color: var(--text); border-color: var(--border); }
 button.danger { background: var(--danger); border-color: var(--danger); }
+/* Inline, link-styled button — used for the file-output download in the run panel. */
+button.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
 
 .ports-row {
   display: grid;

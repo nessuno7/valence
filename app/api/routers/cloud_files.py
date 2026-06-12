@@ -63,7 +63,7 @@ def presign_upload(
         raise HTTPException(status_code=415, detail=f"File extension {ext} is not supported")
 
     file_id = uuid.uuid4().hex
-    key = f"{MOCK_USER_ID}/{graph_id}/{node_id}/{file_id}/{body.filename}"
+    key = f"uploads/{MOCK_USER_ID}/{graph_id}/{node_id}/{file_id}/{body.filename}"
 
     row = files_repo.save_file_req(
         db,
@@ -176,6 +176,7 @@ def get_current_file(
     graph_id: str,
     node_id: str,
     db: Session = Depends(get_db),
+    client: ObjectStore = Depends(get_object_store),
 ):
     """Return this node's current `uploaded` file as a FileRef, or null if none.
     Lets the frontend show 'uploaded: <name>' after a reload — the FileRef isn't
@@ -183,6 +184,12 @@ def get_current_file(
     ask the server what's currently attached."""
     row = files_repo.is_file_uploaded(db, node_id=node_id, graph_id=graph_id, user_id=MOCK_USER_ID)
     if row is None:
+        return None
+    # The row says 'uploaded', but the object may have expired (2-day lifecycle
+    # rule). Verify it's really there; if gone, clean the stale row and report
+    # none so the UI stops showing a file that no longer exists.
+    if client.stat(row.key) is None:
+        files_repo.delete_file_by_id(db, user_id=MOCK_USER_ID, file_id=row.id)
         return None
     return FileRef(
         id=row.id,

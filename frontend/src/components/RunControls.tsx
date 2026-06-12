@@ -3,6 +3,7 @@ import {
   cancelRun,
   clearRuns,
   forcePauseRun,
+  getDownloadUrl,
   getRunStatus,
   listRuns,
   pauseRun,
@@ -11,7 +12,7 @@ import {
   terminateRun,
   toApiError,
 } from "../api/client";
-import type { RunSummary } from "../api/types";
+import type { FileRef, OutputValue, RunSummary } from "../api/types";
 import { useGraphStore } from "../store/useGraphStore";
 
 export default function RunControls() {
@@ -187,6 +188,24 @@ export default function RunControls() {
     }
   };
 
+  // Fetch a presigned URL for a sink's file output and trigger the download.
+  // An anchor click (not window.open) survives the await without a popup block;
+  // the URL's Content-Disposition makes the browser download instead of navigate.
+  const handleDownload = async (nodeId: string) => {
+    if (!run.workflowId) return;
+    try {
+      const { url } = await getDownloadUrl(run.workflowId, nodeId);
+      const a = document.createElement("a");
+      a.href = url;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    }
+  };
+
   const active = run.workflowId !== null && run.phase !== "idle";
   const total = nodes.length;
   const phaseColor: Record<typeof run.phase, string> = {
@@ -257,9 +276,23 @@ export default function RunControls() {
           <div className="run-output">
             <strong>Output:</strong>
             <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-              {Object.entries(run.result).map(([nodeId, msg]) => (
+              {Object.entries(run.result).map(([nodeId, val]) => (
                 <li key={nodeId} className="small">
-                  <code>{nodeId}</code>: {msg}
+                  <code>{nodeId}</code>:{" "}
+                  {isFileOutput(val) ? (
+                    <>
+                      {val.filename}{" "}
+                      <button
+                        className="link-button"
+                        onClick={() => handleDownload(nodeId)}
+                        title={`Download ${val.filename}`}
+                      >
+                        ⬇ Download
+                      </button>
+                    </>
+                  ) : (
+                    String(val)
+                  )}
                 </li>
               ))}
             </ul>
@@ -321,6 +354,12 @@ export default function RunControls() {
       )}
     </div>
   );
+}
+
+// A result entry is a file output (vs. a plain message string) when it's a
+// FileRef-shaped object — render it as a Download button.
+function isFileOutput(val: OutputValue): val is FileRef {
+  return typeof val === "object" && val !== null && "key" in val && "filename" in val;
 }
 
 // Dropdown label for a past run: "<local time> · <status> · …<short id>".

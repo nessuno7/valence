@@ -36,6 +36,19 @@ class ObjectStore:
         revisit if large files become a concern."""
         resp = self.client.get_object(Bucket=settings.s3_bucket, Key=key)
         return resp["Body"].read()
+    
+
+    def upload(self, key: str, data: bytes, content_type: str, expires: int = 3600) -> None:
+        """
+        Upload used by the workflow activity itself to save the intermidiate files
+        synchronous so doesn't return until data is safely stored in the 'cloud server'
+        """
+        return self.client.put_object(
+            Bucket=settings.s3_bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
 
     def presign_put(self, key: str, content_type: str, expires: int = 3600) -> str:
         """Return a presigned URL the client PUTs the bytes to directly.
@@ -50,6 +63,20 @@ class ObjectStore:
             ExpiresIn=expires,
         )
 
+    def presign_get(self, key: str, filename: str, expires: int = 3600) -> str:
+        """Presigned GET URL the browser downloads from directly. Forces a
+        download (Content-Disposition: attachment) with the original filename.
+        Signed with the browser-facing endpoint, same as presign_put."""
+        return self._presign_client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.s3_bucket,
+                "Key": key,
+                "ResponseContentDisposition": f'attachment; filename="{filename}"',
+            },
+            ExpiresIn=expires,
+        )
+
     def stat(self, key: str) -> dict | None:
         """HeadObject the key. Returns verified {size_bytes, etag}, or None if
         the object isn't actually there (upload never finished)."""
@@ -59,10 +86,35 @@ class ObjectStore:
             return None
         return {"size_bytes": resp["ContentLength"], "etag": resp["ETag"].strip('"')}
 
+    def copy(self, src_key: str, dst_key: str) -> None:
+        """Server-side copy within the bucket (no bytes routed through the app).
+        Last-write-wins: overwrites dst_key if it already exists."""
+        self.client.copy_object(
+            Bucket=settings.s3_bucket,
+            Key=dst_key,
+            CopySource={"Bucket": settings.s3_bucket, "Key": src_key},
+        )
+
     def delete(self, key: str) -> None:
         """Delete an object. Idempotent — no error if the key is already gone."""
         self.client.delete_object(Bucket=settings.s3_bucket, Key=key)
 
+    def delete_prefix(self, prefix: str) -> int: # this only deletes the intermidiate files that have prefix = /run
+        """Delete every object under `prefix`. Returns the count deleted.
+        Idempotent: an empty prefix deletes nothing and returns 0."""
+        paginator = self.client.get_paginator("list_objects_v2")
+        deleted = 0
+        for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=prefix):
+            keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+            if not keys:
+                continue                      # skip empty page (also handles the empty-prefix case)
+            self.client.delete_objects(
+                Bucket=settings.s3_bucket,
+                Delete={"Objects": keys},
+            )
+            deleted += len(keys)
+        return deleted                               # obj["Key"]
+    
 
 _store: ObjectStore | None = None
 

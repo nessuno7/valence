@@ -14,6 +14,7 @@ from pydantic_core import PydanticUndefined
 
 from .registry import all_nodes, resolve
 from .file import BaseFileNode
+from .sink import BaseCloudSinkNode
 
 
 def _type_name(annotation) -> str:
@@ -76,6 +77,9 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
     if issubclass(cls, BaseFileNode):
         spec["fileInput"] = True
         spec["supportedFormats"] = cls.supported_formats
+        return spec
+    elif issubclass(cls, BaseCloudSinkNode):
+        # dest_prefix is server-seeded at run start, not user input → no form fields.
         return spec
     else:
         config_fields: list[dict] = []

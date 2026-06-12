@@ -12,7 +12,8 @@ from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
-from app.db.repositories.cloud_files import is_file_uploaded
+from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id
+from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.schemas.file_schema import FileRef
 from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
@@ -20,6 +21,7 @@ from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.engine.executor import GrapExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.sink import BaseCloudSinkNode
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -137,7 +139,12 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
 
 # --- trigger a run ---
 @router.post("/", status_code=201)
-async def start_run(graph_id: str, request: Request, db: Session = Depends(get_db)):
+async def start_run(
+    graph_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    client: ObjectStore = Depends(get_object_store),
+):
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if graph_row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
@@ -159,6 +166,15 @@ async def start_run(graph_id: str, request: Request, db: Session = Depends(get_d
             errors.append(f"Node '{node_id}' (file input): no file has been uploaded")
             continue
 
+        # The row says 'uploaded', but the object may have expired (2-day lifecycle
+        # rule). Verify it's really there before seeding the FileRef — otherwise the
+        # run starts and fails late on NoSuchKey. Clean the stale row and ask for a
+        # re-upload instead.
+        if client.stat(row.key) is None:
+            delete_file_by_id(db, user_id=MOCK_USER_ID, file_id=row.id)
+            errors.append(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
+            continue
+
         supported = resolve(graph_def.nodes[node_id].type).supported_formats
         ext = os.path.splitext(row.filename)[1].lower()
         if ext not in [fmt.lower() for fmt in supported]:
@@ -177,6 +193,14 @@ async def start_run(graph_id: str, request: Request, db: Session = Depends(get_d
             size_bytes=row.size_bytes,
         )
         graph_def.nodes[node_id].update_config(file_ref.model_dump())
+
+    # Cloud-output sinks persist their file under a durable, per-node prefix so it
+    # survives run cleanup and stays downloadable. Seed that destination into the
+    # node's config (server-controlled, not user input) — same seeding pattern as
+    # the file triggers above.
+    for sink_node_id, sink_node_def in graph_def.nodes.items():
+        if issubclass(resolve(sink_node_def.type), BaseCloudSinkNode):
+            sink_node_def.update_config({"dest_prefix": f"outputs/{graph_id}/{sink_node_id}/"})
 
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
@@ -236,6 +260,38 @@ async def get_run_status(workflow_id: str, request: Request, db: Session = Depen
     handle = client.get_workflow_handle(workflow_id)
     return await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
     # → {phase, pending, completed, pending_nodes, completed_nodes, message, awaiting_input, failed_node}
+
+
+# --- download a file output ---
+# A cloud-output sink (v1_file_download_sink) records its saved file as a FileRef
+# in the run result. This presigns a short-lived GET URL for that object so the
+# browser can download it directly from storage.
+@router.get("/{workflow_id}/download/{node_id}")
+async def download_output(
+    workflow_id: str,
+    node_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    store: ObjectStore = Depends(get_object_store),
+):
+    if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    client = _get_client(request)
+    handle = client.get_workflow_handle(workflow_id)
+    # Resolve (and cache) the terminal result, then pull this node's output.
+    status = await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
+    entry = (status.get("result") or {}).get(node_id)
+    if not isinstance(entry, dict) or "key" not in entry:
+        raise HTTPException(status_code=404, detail=f"No downloadable file output for node '{node_id}'")
+
+    # The object may have expired (2-day lifecycle rule) even though the result
+    # still references it — surface that cleanly instead of a broken URL.
+    if store.stat(entry["key"]) is None:
+        raise HTTPException(status_code=410, detail="Output file has expired and is no longer available")
+
+    url = store.presign_get(entry["key"], entry.get("filename", "download"))
+    return {"url": url}
 
 
 # --- get Temporal event history ---

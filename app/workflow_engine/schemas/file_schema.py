@@ -26,3 +26,36 @@ v1_file_head_sink_cntr = NodeContract(
     output_slots=[],
     config_schema=TriggerOutput,
 )
+
+
+
+
+class FileFilterConfig(BaseModel):
+    column: str    # name of the integer column to test
+    threshold: int # keep rows where column > threshold
+
+# file-row filter (FileRef -> FileRef processor): takes a FileRef in, keeps the
+# rows whose integer `column` is greater than `threshold`, writes the result as a
+# new derived object, and emits a fresh FileRef. Not a BaseFileNode — it consumes
+# an upstream file, it doesn't take a user upload.
+v1_file_filter_cntr = NodeContract(
+    input_ports={"default": FileRef},
+    output_schema=FileRef,
+    output_slots=["default"],
+    config_schema=FileFilterConfig,
+)
+
+
+class OutputSinkConfig(BaseModel):
+    dest_prefix: str  # server-seeded at run start: "outputs/{graph_id}/{node_id}/"
+
+# file output/download sink (terminal): copies the incoming file to its durable
+# outputs/{graph_id}/{node_id}/ prefix, overwriting any previous output for this
+# node — so it survives run cleanup and stays downloadable. `dest_prefix` is seeded
+# by start_run (server-controlled, not user input); the catalog hides it.
+v1_file_download_sink_cntr = NodeContract(
+    input_ports={"default": FileRef},
+    output_schema=SinkOutput,
+    output_slots=[],
+    config_schema=OutputSinkConfig,
+)

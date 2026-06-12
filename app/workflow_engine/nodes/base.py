@@ -2,6 +2,7 @@ from pydantic import BaseModel
 from abc import ABC, abstractmethod
 from ..core.contract import NodeContract
 
+
 '''
 abstract class node
 
@@ -59,6 +60,11 @@ class BaseNode(ABC):
             return self.contract.config_schema.model_validate(raw_config)
         else:
             return {}
+    
+    def file_keygen(self, filename): # only call once per activity
+        from temporalio import activity
+        from uuid import uuid4 
+        return f"runs/{activity.info().workflow_id}/{uuid4().hex}/{filename}"
     
     @abstractmethod
     async def execute(self, inputs: dict, configs: dict | None) -> dict:

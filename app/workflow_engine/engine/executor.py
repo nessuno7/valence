@@ -14,10 +14,12 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graph_def import GraphDef
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
+    from ..activities.file_cleanup import cleanup_run_files
     from ..nodes.registry import resolve
     from ..nodes.loop import BaseLoopNode
     from ..nodes.user import BaseUserNode
     from ..nodes.sink import BaseSinkNode
+    from ..nodes.file import BaseFileNode
 
 @workflow.defn
 class GrapExecutor:
@@ -36,6 +38,7 @@ class GrapExecutor:
         self.MAX_ATTEMPTS=3
         self._final_msg_to_user: dict[str, str] = {} # it is a dictionary of node_id -> sink message output
         self._sink_node_ids: set[str] = set()
+        self._needs_file_cleanup=False
 
     @workflow.query
     def completed_tasks(self):
@@ -117,9 +120,12 @@ class GrapExecutor:
         for id in self._loop_node_ids:
             self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
 
-
+        for l_node_id, l_node_def in graph_def.nodes.items():
+            if issubclass(resolve(l_node_def.type), BaseFileNode): # files are saved only if there is an intial file trigger
+                self._needs_file_cleanup = True
+                break
     
-    # MODIFY THIS   
+     
     async def _await_input(self, node_def, inputs):
         tries = 0
         while tries < self.MAX_ATTEMPTS:
@@ -155,9 +161,24 @@ class GrapExecutor:
         if node_id in self._awaiting:
             self._provided_inputs[node_id] = user_input
     
+    async def _cleanup_files(self) -> None:
+        if not self._needs_file_cleanup:
+            return None
+        try:
+            await workflow.execute_activity(
+                cleanup_run_files,
+                args=[workflow.info().workflow_id],
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=1),
+            )
+        except Exception:
+            # Best-effort: leftover intermediates are reaped by the 2-day ILM rule.
+            # Never flip a run's outcome or mask the real error on cleanup failure.
+            workflow.logger.warning("run-file cleanup failed; relying on bucket expiry")
+
+
     @workflow.run
     async def run(self, graph_def: GraphDef) -> dict:
-        
         self.initialize_all_dicts(graph_def)
 
         ready: list[NodeDef] = graph_def.find_triggers()
@@ -172,142 +193,143 @@ class GrapExecutor:
         # 3- wait until one task finishes (async.wait)
         # 4- process the output, and see which otehr tasks can be run, append them to ready
         # 5- loop as long as there are ready or pending tasks
+        try:
+            while ready or self._pending: # check that there ar some tasks running or waiting to run
+                # soft pause: wait for all in-flight tasks to finish before holding
+                if self._soft_paused and not self._pending:
+                    await workflow.wait_condition(lambda: not self._soft_paused)
 
-        while ready or self._pending: # check that there ar some tasks running or waiting to run
-            # soft pause: wait for all in-flight tasks to finish before holding
-            if self._soft_paused and not self._pending:
-                await workflow.wait_condition(lambda: not self._soft_paused)
-
-            if not self._soft_paused:   
-                for node_def in ready:
-                    if  self.is_loop_node(node_def.id):
-                        task = asyncio.create_task(
-                            workflow.execute_activity(
-                                node_runner,
-                                args=[node_def, inputs[node_def.id], self._loop_run_count[node_def.id]],
-                                start_to_close_timeout=timedelta(seconds=30),
-                                retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                if not self._soft_paused:   
+                    for node_def in ready:
+                        if  self.is_loop_node(node_def.id):
+                            task = asyncio.create_task(
+                                workflow.execute_activity(
+                                    node_runner,
+                                    args=[node_def, inputs[node_def.id], self._loop_run_count[node_def.id]],
+                                    start_to_close_timeout=timedelta(seconds=30),
+                                    retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                                )
                             )
-                        )
-                    elif self.is_input_node(node_def.id):
-                        self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this signal to the frontend via signal that the node is awating user input
-                        task = asyncio.create_task(
-                            self._await_input(node_def, inputs)
-                        )
-                    else:
-                        task = asyncio.create_task(
-                            workflow.execute_activity(
-                                node_runner,
-                                args=[node_def, inputs[node_def.id]],
-                                start_to_close_timeout=timedelta(seconds=30),
-                                retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                        elif self.is_input_node(node_def.id):
+                            self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this signal to the frontend via signal that the node is awating user input
+                            task = asyncio.create_task(
+                                self._await_input(node_def, inputs)
                             )
-                        )
-                    self._pending[task] = node_def # all started tasks are saved in pending
+                        else:
+                            task = asyncio.create_task(
+                                workflow.execute_activity(
+                                    node_runner,
+                                    args=[node_def, inputs[node_def.id]],
+                                    start_to_close_timeout=timedelta(seconds=30),
+                                    retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                                )
+                            )
+                        self._pending[task] = node_def # all started tasks are saved in pending
 
-                ready = []
+                    ready = []
 
-            # wait until either a task finishes or until force puase is triggered
-            pause_task = asyncio.ensure_future(workflow.wait_condition(lambda: self._force_paused))
-            done, _ = await workflow.wait(
-                [*self._pending.keys(), pause_task],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+                # wait until either a task finishes or until force puase is triggered
+                pause_task = asyncio.ensure_future(workflow.wait_condition(lambda: self._force_paused))
+                done, _ = await workflow.wait(
+                    [*self._pending.keys(), pause_task],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
 
-            # force pause error handling
-            if pause_task in done:
-                tasks_to_cancel = [t for t in self._pending if t not in done]
-                for task in tasks_to_cancel:
-                    task.cancel()
-                # Drain the cancelled tasks. With return_exceptions=True, each
-                # child's CancelledError — whether an activity (ActivityError
-                # whose cause is CancelledError) or the _await_input coroutine
-                # (raw asyncio.CancelledError) — comes back as a *result* and is
-                # swallowed here. A cancellation of run() itself (i.e. a
-                # workflow-level cancel) is NOT captured by gather and propagates
-                # out → the workflow ends CANCELED. This is what distinguishes
-                # "we cancelled this child for force-pause" from "we are being
-                # cancelled"; task.cancelled() can't, since we cancelled them.
-                results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
-                for task, res in zip(tasks_to_cancel, results):
-                    if isinstance(res, BaseException):
-                        is_cancel = isinstance(res, asyncio.CancelledError) or (
-                            isinstance(res, ActivityError)
-                            and isinstance(res.__cause__, CancelledError)
-                        )
-                        if not is_cancel:
-                            raise res  # genuine failure during the drain → fail the workflow
-                    # Cancelled-during-force-pause: re-queue so it runs next batch after resume.
-                    ready.append(self._pending[task])
-                self._pending.clear()
-                await workflow.wait_condition(lambda: not self._force_paused)
-            else:
-                pause_task.cancel()
-                try:
-                    await pause_task
-                except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
-                    pass
+                # force pause error handling
+                if pause_task in done:
+                    tasks_to_cancel = [t for t in self._pending if t not in done]
+                    for task in tasks_to_cancel:
+                        task.cancel()
+                    # Drain the cancelled tasks. With return_exceptions=True, each
+                    # child's CancelledError — whether an activity (ActivityError
+                    # whose cause is CancelledError) or the _await_input coroutine
+                    # (raw asyncio.CancelledError) — comes back as a *result* and is
+                    # swallowed here. A cancellation of run() itself (i.e. a
+                    # workflow-level cancel) is NOT captured by gather and propagates
+                    # out → the workflow ends CANCELED. This is what distinguishes
+                    # "we cancelled this child for force-pause" from "we are being
+                    # cancelled"; task.cancelled() can't, since we cancelled them.
+                    results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+                    for task, res in zip(tasks_to_cancel, results):
+                        if isinstance(res, BaseException):
+                            is_cancel = isinstance(res, asyncio.CancelledError) or (
+                                isinstance(res, ActivityError)
+                                and isinstance(res.__cause__, CancelledError)
+                            )
+                            if not is_cancel:
+                                raise res  # genuine failure during the drain → fail the workflow
+                        # Cancelled-during-force-pause: re-queue so it runs next batch after resume.
+                        ready.append(self._pending[task])
+                    self._pending.clear()
+                    await workflow.wait_condition(lambda: not self._force_paused)
+                else:
+                    pause_task.cancel()
+                    try:
+                        await pause_task
+                    except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
+                        pass
 
-            await workflow.sleep(timedelta(seconds=2)) # just for easier debugging of paused
+                await workflow.sleep(timedelta(seconds=2)) # TODO: remove this for production, used for easier debugging 
 
+                for task in done:
+                    node_def = self._pending.pop(task, None)
+                    if node_def is None:
+                        continue # skips whole iteration if key has been popped already
+                    try:
+                        output = task.result()
+                    except ActivityError as e:
+                        raise ApplicationError(
+                            f"Node '{node_def.id}' failed after retries",
+                            node_def.id, str(e.cause) if e.cause else str(e),
+                            type="NodeExecutionFailed",
+                            non_retryable=True,
+                        ) from e
+                        
+                    if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
+                        run_count, output = output                      # unpack tuple
+                        self._loop_run_count[node_def.id] = run_count
+                        inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
+                        # deleted and only the "start" slot remains filled
+                        # this allows loop to hot restart from the beginning of the loop
+                    elif self.is_sink_node(node_def.id):
+                        self._final_msg_to_user[node_def.id] = output["output"] # adding output message to dict of msg for the user
 
-            for task in done:
-                node_def = self._pending.pop(task, None)
-                if node_def is None:
-                    continue # skips whole iteration if key has been popped already
-                try:
-                    output = task.result()
-                except ActivityError as e:
-                    raise ApplicationError(
-                        f"Node '{node_def.id}' failed after retries",
-                        node_def.id, str(e.cause) if e.cause else str(e),
-                        type="NodeExecutionFailed",
-                        non_retryable=True,
-                    ) from e
-                    
-                if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
-                    run_count, output = output                      # unpack tuple
-                    self._loop_run_count[node_def.id] = run_count
-                    inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
-                    # deleted and only the "start" slot remains filled
-                    # this allows loop to hot restart from the beginning of the loop
-                elif self.is_sink_node(node_def.id):
-                    self._final_msg_to_user[node_def.id] = output["output"] # adding output message to dict of msg for the user
+                    self._completed_tasks += 1
+                    self._completed_node_ids.add(node_def.id)
 
-                self._completed_tasks += 1
-                self._completed_node_ids.add(node_def.id)
+                    next_node_ids = graph_def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
+                    for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output
+                        key_map = graph_def.slot_port_map(from_node_id=node_def.id, to_node_id=to_node_id)
+                        input_ = {key_map.get(k, k): v for k, v in output.items() if k in key_map} # this utmatically filter for only the output that is input od the to_node
+                        
+                        if not input_: # prevents concurrent loops
+                            continue
+                        
+                        # merges new partial input with some input partially filled out previously   
+                        next_node_def = graph_def.nodes[to_node_id] 
 
-                next_node_ids = graph_def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
-                for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output
-                    key_map = graph_def.slot_port_map(from_node_id=node_def.id, to_node_id=to_node_id)
-                    input_ = {key_map.get(k, k): v for k, v in output.items() if k in key_map} # this utmatically filter for only the output that is input od the to_node
-                    
-                    if not input_: # prevents concurrent loops
-                        continue
-                    
-                    # merges new partial input with some input partially filled out previously   
-                    next_node_def = graph_def.nodes[to_node_id] 
-
-                    # checks that input dictionary contains all the necessary keys
-                    # each key is a port, and each port has an input schema
-                    # input schema is not checked, but if it is incomplete will throw a ValidationError in node_runner
-                    
-                    inputs[to_node_id] = inputs.get(to_node_id, {}) | input_ # still still needed for both when loop gets called yby previous loop node
-                    
-                    if self.is_loop_node(to_node_id):
-                        if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
-                            self._loop_run_count[to_node_id] = 0
-                        ready.append(next_node_def)
-                        self._completed_node_ids.discard(next_node_def.id)
-                    else:
-                        required_ports = set(resolve(next_node_def.type).contract.input_ports.keys())
-                        if required_ports.issubset(inputs[to_node_id]): 
+                        # checks that input dictionary contains all the necessary keys
+                        # each key is a port, and each port has an input schema
+                        # input schema is not checked, but if it is incomplete will throw a ValidationError in node_runner
+                        inputs[to_node_id] = inputs.get(to_node_id, {}) | input_ # still still needed for both when loop gets called yby previous loop node
+                        
+                        if self.is_loop_node(to_node_id):
+                            if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
+                                self._loop_run_count[to_node_id] = 0
                             ready.append(next_node_def)
                             self._completed_node_ids.discard(next_node_def.id)
+                        else:
+                            required_ports = set(resolve(next_node_def.type).contract.input_ports.keys())
+                            if required_ports.issubset(inputs[to_node_id]): 
+                                ready.append(next_node_def)
+                                self._completed_node_ids.discard(next_node_def.id)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._cleanup_files())   # shielded: survives the pending cancel
+            raise
+        except ApplicationError:
+            await self._cleanup_files()                   # failed: clean then propagate (stays FAILED)
+            raise
         
+        await self._cleanup_files()   # completed: clean before returning
 
-        # Normal completion: returning marks the workflow COMPLETED on Temporal;
-        # the router reads that terminal status. No in-workflow flag needed.
-        # TODO: might need final output
-        
         return self._final_msg_to_user

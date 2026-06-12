@@ -71,6 +71,11 @@ export type PresignResponse = {
   upload_url: string;
 };
 
+// A single sink's output in a run result: either a plain message string (most
+// sinks) or a FileRef for a cloud-output sink (v1_file_download_sink), which the
+// UI renders as a Download button.
+export type OutputValue = string | FileRef;
+
 // Backend phase enum — machine-readable workflow state. Stay in sync with
 // GrapExecutor.status() in app/workflow_engine/engine/executor.py.
 export type RunPhaseBackend =
@@ -97,8 +102,9 @@ export type RunStatus = {
   // For a failed run: the node id that raised (from the ApplicationError details).
   failed_node?: string | null;
   // For a completed run: the workflow return value, keyed by sink node id →
-  // that sink's output message. Absent/empty for non-terminal or failed runs.
-  result?: Record<string, string> | null;
+  // that sink's output (message string, or a FileRef for cloud-output sinks).
+  // Absent/empty for non-terminal or failed runs.
+  result?: Record<string, OutputValue> | null;
 };
 
 // A row from GET /runs/graph/{graph_id} — one past run of a graph. `status` is
@@ -112,5 +118,5 @@ export type RunSummary = {
   failed_node?: string | null;
   error_message?: string | null;
   finished_at?: string | null;
-  result?: Record<string, string> | null;
+  result?: Record<string, OutputValue> | null;
 };

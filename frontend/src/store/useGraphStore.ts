@@ -9,7 +9,7 @@ import {
   type Connection,
   addEdge,
 } from "@xyflow/react";
-import type { EdgeDef, GraphPayload, NodeDef, RunPhaseBackend } from "../api/types";
+import type { EdgeDef, GraphPayload, NodeDef, OutputValue, RunPhaseBackend } from "../api/types";
 import { getSpec } from "../nodes/catalog";
 import type { PipelineNodeData } from "../nodes";
 
@@ -32,9 +32,9 @@ export type RunState = {
   awaitingInput: Record<string, Record<string, unknown>>;
   // For a failed run: the node id that raised (shown in the failure banner).
   failedNode: string | null;
-  // For a completed run: sink node id → that sink's output message. Shown
-  // under the status string. Null/empty when not completed.
-  result: Record<string, string> | null;
+  // For a completed run: sink node id → that sink's output (message string, or a
+  // FileRef for cloud-output sinks). Shown under the status string. Null when not completed.
+  result: Record<string, OutputValue> | null;
   error: string | null;
 };
 
@@ -110,7 +110,7 @@ type StoreState = {
     completedNodes: string[],
     awaitingInput: Record<string, Record<string, unknown>>,
     failedNode: string | null,
-    result: Record<string, string> | null,
+    result: Record<string, OutputValue> | null,
   ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;

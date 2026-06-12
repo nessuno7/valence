@@ -19,7 +19,7 @@ from ..core.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode
-from ..nodes.sink import BaseSinkNode
+from ..nodes.sink import BaseSinkNode, BaseCloudSinkNode
 from ..nodes.user import BaseUserNode
 from ..nodes.registry import resolve
 from pydantic import ValidationError
@@ -83,7 +83,7 @@ class GraphBuilder:
             output_slots         = contract.output_slots
             output_schema        = contract.output_schema
 
-            if contract.config_schema is not None and not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode)): # if it is user no need to check for config because it will not be there
+            if contract.config_schema is not None and not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode)): # if it is user no need to check for config because it will not be there
                 try:
                     contract.config_schema.model_validate(node_def.config)
                 except ValidationError as e:
