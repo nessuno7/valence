@@ -25,7 +25,9 @@ class v1FileTrigger(BaseFileNode, BaseTriggerNode):
     async def execute(self, inputs: dict = {}, configs: dict = None) -> dict:
         # `configs` is the FileRef seeded into node config by start_run.
         file_ref = self.parse_config(configs)              # -> FileRef instance
-        return {self.contract.output_slots[0]: file_ref.model_dump()}
+        outputs = {}
+        outputs["default"] = file_ref.model_dump()         # already a validated FileRef (the "default" slot schema)
+        return {slot: data for slot, data in outputs.items()}
 
 
 # FileRef -> FileRef processor. Inherits BaseProcessorNode (category = "processor")
@@ -101,6 +103,8 @@ class v1FileFilter(BaseProcessorNode):
             content_type="text/csv",
             size_bytes=len(body),
         )                              # bucket defaults to settings.s3_bucket (where upload wrote)
-        return {self.contract.output_slots[0]: new_ref.model_dump()}
+        outputs = {}
+        outputs["default"] = new_ref.model_dump()          # already a validated FileRef (the "default" slot schema)
+        return {slot: data for slot, data in outputs.items()}
 
 

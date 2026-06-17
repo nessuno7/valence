@@ -37,9 +37,12 @@ class v1Sink(BaseSinkNode):
                                                  # Port is still default even if in previous gate returns leq and geq 
                                                  # Mapping is handled by edges 
         
-        print(f"number: {number},  name: {decision}")
+        message = f"number: {number},  name: {decision}"
+        print(message)
+        outputs = {}
+        outputs["default"] = message  # terminal/frontend output: the message shown to the user (SinkOutput is an empty marker schema)
 
-        return {"output": f"number: {number},  name: {decision}"} # return empty dict because the hdnaler will expect a dict (avoids exception handling)
+        return {slot: data for slot, data in outputs.items()} # return empty dict because the hdnaler will expect a dict (avoids exception handling)
 
 
 @register_node("v1_file_head_sink")
@@ -84,7 +87,9 @@ class v1FileHeadSink(BaseSinkNode):
 
         preview = df[column].head(n).to_string(index=False)
         print(preview)
-        return {"output": preview}
+        outputs = {}
+        outputs["default"] = preview  # terminal sink; slot schema is the empty SinkOutput, so emit the raw preview
+        return {slot: data for slot, data in outputs.items()}
     
 @register_node("v1_file_download_sink")
 class v1FileDownloadSink(BaseCloudSinkNode):
@@ -119,4 +124,6 @@ class v1FileDownloadSink(BaseCloudSinkNode):
         print(f"Saved output to {dst_key}")
         # Lands in the workflow result (run.result) so a download endpoint can
         # presign this key on demand.
-        return {"output": saved.model_dump()}
+        outputs = {}
+        outputs["default"] = saved.model_dump()  # emit the FileRef payload, not the empty SinkOutput schema
+        return {slot: data for slot, data in outputs.items()}

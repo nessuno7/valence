@@ -38,6 +38,7 @@ class v1Gate(BaseGateNode):
         else:
             output_slot = "les"
 
-        output = self.contract.output_schema.model_validate({"number": number, "name": name})
+        outputs = {}
+        outputs[output_slot] = self.contract.output_slots[output_slot].model_validate({"number": number, "name": name}).model_dump()
 
-        return {output_slot: output.model_dump()}
+        return {slot: data for slot, data in outputs.items()}

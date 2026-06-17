@@ -70,12 +70,16 @@ BUGS IN UI (ALL FIXED):
 
 12- (DONE) create a new file in the workflow
 
-13- child workflows ()
+13- Make output possible wth different utput schema
+
+14- child workflows ()
     loop
     cartella, loop su file o file testo e upload tutti i file 
 
-14- input di cartelle intere
+15- user input in child workflows 
 
+16- input di cartelle intere
+ 
 -> caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)

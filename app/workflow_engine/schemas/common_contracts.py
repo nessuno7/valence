@@ -7,7 +7,7 @@ class TriggerOutput(BaseModel):
 
 v1_trigger_str_int_cntr = NodeContract(
     input_ports={},
-    output_schema= TriggerOutput # output_slots is ["defualt"] by default
+    output_slots={"default": TriggerOutput},
 )
 
 class IntListData(BaseModel):
@@ -15,20 +15,20 @@ class IntListData(BaseModel):
 
 v1_trigger_int_list_cntr = NodeContract(
     input_ports={},
-    output_schema= IntListData # output_slots is ["default"] by default
+    output_slots={"default": IntListData},
 )
 
 
 # processor 1: str+int in -> str+int out
 v1_processor_str_int_cntr = NodeContract(
     input_ports={"default": TriggerOutput}, #if there is only one input poert call it defualt as well
-    output_schema=TriggerOutput,
+    output_slots={"default": TriggerOutput},
 )
 
 # processor 2: int list in -> int list out
 v1_processor_int_list_cntr = NodeContract(
     input_ports={"default": IntListData},
-    output_schema=IntListData,
+    output_slots={"default": IntListData},
 )
 
 class IntGateCondition(BaseModel):
@@ -37,15 +37,14 @@ class IntGateCondition(BaseModel):
 # gate: str+int in -> str+int out, two slots
 v1_gate_cntr = NodeContract(
     input_ports={"default": TriggerOutput},
-    output_schema=TriggerOutput,
-    output_slots=["geq", "les"],
+    output_slots={"geq": TriggerOutput, "les": TriggerOutput},
     config_schema=IntGateCondition
 )
 
 # merger: str+int + int list in -> str+int out
 v1_merger_cntr = NodeContract(
     input_ports={"str_int": TriggerOutput, "int_list": IntListData},
-    output_schema=TriggerOutput,
+    output_slots={"default": TriggerOutput},
 )
 
 class SinkOutput(BaseModel):
@@ -54,8 +53,7 @@ class SinkOutput(BaseModel):
 # sink: last node of the chain, outputs data to terminal
 v1_sink_cntr = NodeContract(
     input_ports={"default": TriggerOutput},
-    output_schema=SinkOutput,
-    output_slots=[],
+    output_slots={"default": SinkOutput},
 )
 
 class IntLoopCondition(BaseModel):
@@ -66,23 +64,20 @@ class IntLoopCondition(BaseModel):
 # ALL LOOPS MUST KEEP THE SAME PORT NAMES
 v1_loop_cntr = NodeContract(
     input_ports={"start": IntListData, "loop": IntListData},
-    output_schema=IntListData,
-    output_slots=["break", "continue"],
+    output_slots={"break": IntListData, "continue": IntListData},
     config_schema=IntLoopCondition
 )
 
 # user input: can have input slots, must have a config schema, must have output schema
 v1_user_input_trigger = NodeContract(
     input_ports={},
-    output_schema=TriggerOutput,
-    output_slots=["default"],
+    output_slots={"default": TriggerOutput},
     config_schema=TriggerOutput
 )
 
 v1_user_input_multiplier = NodeContract(
     input_ports={"default": IntListData},
-    output_schema=IntListData,
-    output_slots=["default"],
+    output_slots={"default":IntListData},
     config_schema=IntGateCondition # in this cse the int is not a loop or gate condition, it is just a multiplier
 )
 

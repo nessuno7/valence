@@ -80,8 +80,7 @@ class GraphBuilder:
         for node_id, node_def in self._nodes.items():
             contract         = resolve(node_def.type).contract
             input_port_contracts = contract.input_ports
-            output_slots         = contract.output_slots
-            output_schema        = contract.output_schema
+            output_slot_contracts        = contract.output_slots
 
             if contract.config_schema is not None and not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode)): # if it is user no need to check for config because it will not be there
                 try:
@@ -93,11 +92,12 @@ class GraphBuilder:
                     errors.append(msg)
 
             input_satisfied:  dict[str, bool] = {port: False for port in input_port_contracts}
-            output_satisfied: dict[str, bool] = {slot: False for slot in output_slots}
+            output_satisfied: dict[str, bool] = {slot: False for slot in output_slot_contracts}
 
+            is_sink = issubclass(resolve(node_def.type), BaseSinkNode)
             if issubclass(resolve(node_def.type), BaseTriggerNode):
                 t = True
-            elif issubclass(resolve(node_def.type), BaseSinkNode):
+            elif is_sink:
                 s = True
 
             for edge_def in self._edges:
@@ -111,7 +111,10 @@ class GraphBuilder:
                         continue
 
                     from_node       = self._nodes[edge_def.from_node_id]
-                    output_contract = resolve(from_node.type).contract.output_schema
+                    from_slot_contracts = resolve(from_node.type).contract.output_slots
+                    if edge_def.from_slot not in from_slot_contracts:
+                        continue  # invalid slot reported when processing from_node's outbound edges
+                    output_contract = from_slot_contracts[edge_def.from_slot]
                     if output_contract is not input_port_contracts[port]:
                         msg = (f"Edge '{edge_def.from_node_id}'→'{node_id}' "
                                f"(slot '{edge_def.from_slot}' → port '{port}'): "
@@ -125,9 +128,9 @@ class GraphBuilder:
 
                 elif edge_def.from_node_id == node_id:
                     slot = edge_def.from_slot
-                    if slot not in output_slots:
+                    if slot not in output_slot_contracts:
                         msg = (f"Edge '{node_id}' →: slot '{slot}' does not exist on "
-                               f"'{node_def.type}' (valid: {list(output_slots)})")
+                               f"'{node_def.type}' (valid: {list(output_slot_contracts)})")
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                         continue
@@ -137,11 +140,11 @@ class GraphBuilder:
                         continue  # invalid port caught when processing to_node
 
                     input_contract = resolve(to_node.type).contract.input_ports[edge_def.to_port]
-                    if output_schema is not input_contract:
+                    if output_slot_contracts[edge_def.from_slot] is not input_contract:
                         msg = (f"Edge '{node_id}'→'{edge_def.to_node_id}' "
                                f"(slot '{slot}' → port '{edge_def.to_port}'): "
                                f"schema mismatch — {node_def.type} outputs "
-                               f"{output_schema.__name__} but {to_node.type} "
+                               f"{output_slot_contracts[edge_def.from_slot].__name__} but {to_node.type} "
                                f"expects {input_contract.__name__}")
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
@@ -154,7 +157,10 @@ class GraphBuilder:
                 msg = f"Node '{node_id}' ({node_def.type}): unconnected input ports {unconnected_in}"
                 print(f"GraphBuilder Error {msg}")
                 errors.append(msg)
-            if unconnected_out:
+            # A sink's output slots are terminal payloads (the message shown in the
+            # frontend / printed to terminal), not graph edges — so they're never
+            # "connected" and must not be flagged as unconnected.
+            if unconnected_out and not is_sink:
                 msg = f"Node '{node_id}' ({node_def.type}): unconnected output slots {unconnected_out}"
                 print(f"GraphBuilder Error {msg}")
                 errors.append(msg)

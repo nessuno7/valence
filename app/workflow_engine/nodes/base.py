@@ -38,13 +38,13 @@ class BaseNode(ABC):
         return self.contract.input_ports.keys()
     
     def get_output_slots(self) -> list[str]:
-        return self.contract.output_slots
-    
+        return list(self.contract.output_slots.keys())
+
     def get_input_schema(self, port) -> type[BaseModel]:
         return self.contract.input_ports[port]
-    
-    def get_output_schema(self) -> type[BaseModel]:
-        return self.contract.output_schema
+
+    def get_output_schema(self, slot) -> type[BaseModel]:
+        return self.contract.output_slots[slot]
     
     def get_config_schema(self) -> type[BaseModel]:
         return self.contract.config_schema

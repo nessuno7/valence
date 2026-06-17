@@ -51,6 +51,7 @@ class v1Loop(BaseLoopNode[IntListData]):
         else:
             output_slot = "continue"
         
-        output = self.contract.output_schema.model_validate({"items": items})
+        outputs = {}
+        outputs[output_slot] = self.contract.output_slots[output_slot].model_validate({"items": items}).model_dump()
 
-        return (run_count, {output_slot: output.model_dump()})
+        return (run_count, {slot: data for slot, data in outputs.items()})

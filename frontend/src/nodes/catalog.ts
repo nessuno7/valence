@@ -14,7 +14,7 @@ export type ConfigField =
   | { kind: "string"; name: string; label: string; default?: string };
 
 // Each port carries a schema = the shape of the payload that flows through it.
-// Mirrors the backend's input_ports/output_schema Pydantic models.
+// Mirrors the backend's input_ports/output_slots Pydantic models.
 export type SchemaField = { name: string; type: string };
 export type Port = { name: string; fields: SchemaField[] };
 

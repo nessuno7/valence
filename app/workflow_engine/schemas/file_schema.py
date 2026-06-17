@@ -13,8 +13,7 @@ class FileRef(BaseModel):
 
 v1_file_trigger_cntr = NodeContract(
     input_ports={},
-    output_slots=["default"],
-    output_schema=FileRef,
+    output_slots={"default": FileRef},
     config_schema=FileRef,  # config carries the FileRef, seeded at run start (like a user-input node)
 )
 
@@ -22,8 +21,7 @@ v1_file_trigger_cntr = NodeContract(
 # Reuses TriggerOutput as config: `name` = column to read, `number` = N (row count).
 v1_file_head_sink_cntr = NodeContract(
     input_ports={"default": FileRef},
-    output_schema=SinkOutput,
-    output_slots=[],
+    output_slots={"default": SinkOutput},
     config_schema=TriggerOutput,
 )
 
@@ -40,8 +38,7 @@ class FileFilterConfig(BaseModel):
 # an upstream file, it doesn't take a user upload.
 v1_file_filter_cntr = NodeContract(
     input_ports={"default": FileRef},
-    output_schema=FileRef,
-    output_slots=["default"],
+    output_slots={"default": FileRef},
     config_schema=FileFilterConfig,
 )
 
@@ -55,7 +52,6 @@ class OutputSinkConfig(BaseModel):
 # by start_run (server-controlled, not user input); the catalog hides it.
 v1_file_download_sink_cntr = NodeContract(
     input_ports={"default": FileRef},
-    output_schema=SinkOutput,
-    output_slots=[],
+    output_slots={"default": SinkOutput},
     config_schema=OutputSinkConfig,
 )

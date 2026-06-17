@@ -11,23 +11,22 @@ input_ports: dict[str, type[BaseModel]] -> (e.g) str is thekey of the input port
                                             for each dict key there is a Pydantic type (allows for different inputs)
                                             The NodeContract will require all input ports.
 
-outputSchema: type[BaseModel] -> pydantic model, just one as outputs should be the same 
-
-outputSlots: list[str] -> (e.g ["success", "failure"]) show the possible outcomes for the output in case there are different possible outputs.
-                            for an action with only 1 output then is would look like this ["defualt"]
-                            output to Json will be something like this  
+output_slots: dict[str, type[BaseModel]] -> maps each named output slot to its own Pydantic schema,
+                            so different outcomes can carry different shapes
+                            (e.g {"success": SuccessModel, "failure": ErrorModel}).
+                            A node with a single output uses {"default": pydantic_model}.
+                            output to Json will be something like this
                             {
                                 "success": pydantic_model.to_json()
                             }
 
-configSchema:  type[BaseModel] -> user input schema, set up later
+config_schema:  type[BaseModel] | None -> user input schema, set up later
 
 '''
 
 class NodeContract(BaseModel):
     input_ports: dict[str, type[BaseModel]]
-    output_schema: type[BaseModel]
-    output_slots: list[str] = ["default"]
+    output_slots: dict[str, type[BaseModel]]
     config_schema: type[BaseModel] | None = None # default is None
 
 

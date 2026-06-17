@@ -292,7 +292,7 @@ class GrapExecutor:
                         # deleted and only the "start" slot remains filled
                         # this allows loop to hot restart from the beginning of the loop
                     elif self.is_sink_node(node_def.id):
-                        self._final_msg_to_user[node_def.id] = output["output"] # adding output message to dict of msg for the user
+                        self._final_msg_to_user[node_def.id] = output["default"] # adding output message to dict of msg for the user
 
                     self._completed_tasks += 1
                     self._completed_node_ids.add(node_def.id)

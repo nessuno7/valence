@@ -60,9 +60,11 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         {"name": port, "fields": _fields_of(model)}
         for port, model in contract.input_ports.items()
     ]
-    # Every output slot carries the same output_schema, so reuse one field list.
-    out_fields = _fields_of(contract.output_schema)
-    outputs = [{"name": slot, "fields": out_fields} for slot in contract.output_slots]
+    # Each output slot carries its own schema (output_slots: slot -> model).
+    outputs = [
+        {"name": slot, "fields": _fields_of(model)}
+        for slot, model in contract.output_slots.items()
+    ]
     
     spec = {
         "type": type_name,
