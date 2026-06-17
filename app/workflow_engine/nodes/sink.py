@@ -39,10 +39,8 @@ class v1Sink(BaseSinkNode):
         
         message = f"number: {number},  name: {decision}"
         print(message)
-        outputs = {}
-        outputs["default"] = message  # terminal/frontend output: the message shown to the user (SinkOutput is an empty marker schema)
-
-        return {slot: data for slot, data in outputs.items()} # return empty dict because the hdnaler will expect a dict (avoids exception handling)
+        # Terminal payload: no graph slots, just the envelope shown to the user.
+        return {"kind": "text", "data": message}
 
 
 @register_node("v1_file_head_sink")
@@ -87,9 +85,8 @@ class v1FileHeadSink(BaseSinkNode):
 
         preview = df[column].head(n).to_string(index=False)
         print(preview)
-        outputs = {}
-        outputs["default"] = preview  # terminal sink; slot schema is the empty SinkOutput, so emit the raw preview
-        return {slot: data for slot, data in outputs.items()}
+        # Terminal payload: the column preview, as a text envelope.
+        return {"kind": "text", "data": preview}
     
 @register_node("v1_file_download_sink")
 class v1FileDownloadSink(BaseCloudSinkNode):
@@ -122,8 +119,6 @@ class v1FileDownloadSink(BaseCloudSinkNode):
             size_bytes=src.size_bytes,
         )
         print(f"Saved output to {dst_key}")
-        # Lands in the workflow result (run.result) so a download endpoint can
-        # presign this key on demand.
-        outputs = {}
-        outputs["default"] = saved.model_dump()  # emit the FileRef payload, not the empty SinkOutput schema
-        return {slot: data for slot, data in outputs.items()}
+        # Terminal payload: the saved FileRef, as a file envelope. Lands in the
+        # workflow result (run.result) so a download endpoint can presign this key.
+        return {"kind": "file", "data": saved.model_dump()}

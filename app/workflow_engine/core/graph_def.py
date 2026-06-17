@@ -17,7 +17,7 @@ class GraphDef(BaseModel):
     nodes: dict[str, NodeDef]
     edges: list[EdgeDef]
 
-    def find_triggers(self) -> list[NodeDef]: # for now only testing linear graphs, so only one trigger (however already implemented for multiple triggers)
+    def find_triggers(self) -> list[NodeDef]:
         nodes_with_incoming_edges = {edge.to_node_id for edge in self.edges} # returns a list of node_id that at least 1 edge points to
         triggers = [
             node_def for node_id, node_def in self.nodes.items()

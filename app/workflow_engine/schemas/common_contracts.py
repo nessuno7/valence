@@ -47,13 +47,13 @@ v1_merger_cntr = NodeContract(
     output_slots={"default": TriggerOutput},
 )
 
-class SinkOutput(BaseModel):
-    pass
-
-# sink: last node of the chain, outputs data to terminal
+# sink: last node of the chain, outputs data to terminal.
+# A sink has no graph edges out, so output_slots is empty. Its terminal payload
+# (what's shown to the user) travels out-of-band as a {"kind", "data"} envelope —
+# see the sink nodes' execute() and the executor's is_sink branch.
 v1_sink_cntr = NodeContract(
     input_ports={"default": TriggerOutput},
-    output_slots={"default": SinkOutput},
+    output_slots={},
 )
 
 class IntLoopCondition(BaseModel):

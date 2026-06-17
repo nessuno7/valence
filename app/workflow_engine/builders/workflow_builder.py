@@ -25,12 +25,20 @@ from ..nodes.registry import resolve
 from pydantic import ValidationError
 from ..core.graph_meta import GraphMeta
 from ..nodes.file import BaseFileNode
+from pydantic import BaseModel
+from ..nodes.subgraph import BaseSubgraphNode
+from subgraph_builder import SubgraphBuilder
+from functools import partial
+from ..core.subgraph_def import SubgraphDef
 
 class GraphBuilder:
-    def __init__(self, name: str):
+    def __init__(self, name: str, func):
         self.name = name
         self._nodes: dict[str, NodeDef] = {}
         self._edges: list[EdgeDef] = []
+        self._get_subgraph_def: partial[SubgraphDef] = func
+        self._all_input_schemas: dict[str, dict[str, type[BaseModel]]] = {} # dict {node_id : {port: schema}}
+        self._all_output_schemas: dict[str, dict[str, type[BaseModel]]] = {}
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "GraphBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -57,11 +65,42 @@ class GraphBuilder:
             if issubclass(resolve(node_def.type), BaseFileNode)
         ]
     
+    def recursive_schema_population(self):
+        for node_id, node_def in self._nodes:
+            node_type = resolve(node_def.type)
+            if issubclass(node_type, BaseSubgraphNode):
+                nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
+
+                if nested_sub is None:
+                    raise HTTPException(404, f"subgraph with node is {node_def.config["subgraph_id"]} not found")
+                
+                nest_builder = SubgraphBuilder("_", self._get_subgraph_def)
+                nest_builder._nodes = nested_sub.nodes
+                nest_builder._edges = nested_sub.edges
+
+                if nested_sub.mapping is None:
+                    raise ValueError(f"Internal mapping of subgraph {node_def.config["subgraph_id"]} was None")
+                nest_builder._internal_mapping = nested_sub.mapping
+                
+                nest_builder.recursive_schema_population() # once that the schema is built I can populate the self._subgraph_schema
+
+                self._all_input_schemas[node_id] = nest_builder._subgraph_schema.external_input_ports # node_id.port is the name of the port
+                self._all_output_schemas[node_id] = nest_builder._subgraph_schema.external_output_slots
+            else:
+                self._all_input_schemas[node_id] = node_type.contract.input_ports
+                self._all_output_schemas[node_id] = node_type.contract.output_slots
+        # self.populate_subgraph_schema() # populate the subgraph schema, nont neede for normal graph
+    
     def validate_with_errors(self) -> list[str]:
         """
         Full scan — collects every problem and returns them as strings. Empty list means valid.
             AI could not make logic but only preetify the code and strandardise error messages
         """
+        try:
+            self.recursive_schema_population()
+        except ValueError as e: 
+            return [e.args[0]]
+        
         errors = []
         t = False
         s = False
@@ -76,19 +115,19 @@ class GraphBuilder:
             print(f"GraphBuilder Error {msg}")
             errors.append(msg)
 
-
         for node_id, node_def in self._nodes.items():
-            contract         = resolve(node_def.type).contract
-            input_port_contracts = contract.input_ports
-            output_slot_contracts        = contract.output_slots
+            input_port_contracts = self._all_input_schemas[node_id]
+            output_slot_contracts = self._all_output_schemas[node_id]
 
-            if contract.config_schema is not None and not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode)): # if it is user no need to check for config because it will not be there
+            if not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode, BaseSubgraphNode)): 
+                # if it is user no need to check for config because it will not be there
+                # also not allow subgraphs because it has no contract
                 try:
-                    contract.config_schema.model_validate(node_def.config)
+                    resolve(node_def.type).contract.config_schema.model_validate(node_def.config)
                 except ValidationError as e:
                     msg = (f"Node '{node_id}' ({node_def.type}): config invalid — "
                            f"{[err['msg'] for err in e.errors()]}")
-                    print(f"GraphBuilder Error {msg}")
+                    print(f"SubgraphBuilder Error {msg}")
                     errors.append(msg)
 
             input_satisfied:  dict[str, bool] = {port: False for port in input_port_contracts}
@@ -157,10 +196,9 @@ class GraphBuilder:
                 msg = f"Node '{node_id}' ({node_def.type}): unconnected input ports {unconnected_in}"
                 print(f"GraphBuilder Error {msg}")
                 errors.append(msg)
-            # A sink's output slots are terminal payloads (the message shown in the
-            # frontend / printed to terminal), not graph edges — so they're never
-            # "connected" and must not be flagged as unconnected.
-            if unconnected_out and not is_sink:
+            # Sinks declare no output slots (their terminal payload travels out-of-band),
+            # so output_satisfied is empty for them and this never fires.
+            if unconnected_out:
                 msg = f"Node '{node_id}' ({node_def.type}): unconnected output slots {unconnected_out}"
                 print(f"GraphBuilder Error {msg}")
                 errors.append(msg)

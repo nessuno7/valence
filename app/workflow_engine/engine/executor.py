@@ -36,7 +36,7 @@ class GrapExecutor:
         self._provided_inputs: dict = {}
         self._awaiting: dict[str, dict] = {} # node_id -> incoming input payload; only present while a node is actively asking
         self.MAX_ATTEMPTS=3
-        self._final_msg_to_user: dict[str, str] = {} # it is a dictionary of node_id -> sink message output
+        self._final_msg_to_user: dict[str, dict] = {} # node_id -> sink terminal envelope {"kind", "data"}
         self._sink_node_ids: set[str] = set()
         self._needs_file_cleanup=False
 
@@ -292,7 +292,7 @@ class GrapExecutor:
                         # deleted and only the "start" slot remains filled
                         # this allows loop to hot restart from the beginning of the loop
                     elif self.is_sink_node(node_def.id):
-                        self._final_msg_to_user[node_def.id] = output["default"] # adding output message to dict of msg for the user
+                        self._final_msg_to_user[node_def.id] = output # sink returns its terminal envelope {"kind", "data"}
 
                     self._completed_tasks += 1
                     self._completed_node_ids.add(node_def.id)

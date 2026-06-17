@@ -12,7 +12,8 @@ class NodeDef:
 class NodeDef(BaseModel):
     id: str
     type: str
-    config: dict = {} # user configurations, deafult to {} 
+    config: dict = {} # user configurations, deafult to {}
+    # config also contains a field config["subgraph_id"] = subgraph if the node is a subgraph node
 
     def update_config(self, new_config):
         self.config = new_config

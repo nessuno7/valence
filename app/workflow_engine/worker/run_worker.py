@@ -1,6 +1,7 @@
 import asyncio
 import os
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
@@ -19,11 +20,18 @@ async def main():
         "localhost:7233",
         data_converter=pydantic_data_converter,
     )
+    # Sync activities (e.g. the DB-backed subgraph fetch) run here in a thread
+    # pool so their blocking I/O never stalls the worker's event loop. Temporal
+    # requires max_workers >= max_concurrent_activities (default 100), so keep
+    # this at least as large. The DB pool (10 + 20 overflow) is the real ceiling
+    # for DB-bound activities — extra threads simply queue on the pool.
+    activity_executor = ThreadPoolExecutor(max_workers=100)
     worker = Worker(
         client,
         task_queue="graph-executor",
         workflows=[GrapExecutor],
         activities=[node_runner, cleanup_run_files],
+        activity_executor=activity_executor,
         workflow_runner=SandboxedWorkflowRunner(
             restrictions=SandboxRestrictions.default.with_passthrough_modules("pydantic_core")
         ),

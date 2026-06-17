@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from app.core.config import settings
 from ..core.contract import NodeContract
-from .common_contracts import TriggerOutput, SinkOutput
+from .common_contracts import TriggerOutput
 
 class FileRef(BaseModel):
     id: str
@@ -21,7 +21,7 @@ v1_file_trigger_cntr = NodeContract(
 # Reuses TriggerOutput as config: `name` = column to read, `number` = N (row count).
 v1_file_head_sink_cntr = NodeContract(
     input_ports={"default": FileRef},
-    output_slots={"default": SinkOutput},
+    output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
     config_schema=TriggerOutput,
 )
 
@@ -52,6 +52,6 @@ class OutputSinkConfig(BaseModel):
 # by start_run (server-controlled, not user input); the catalog hides it.
 v1_file_download_sink_cntr = NodeContract(
     input_ports={"default": FileRef},
-    output_slots={"default": SinkOutput},
+    output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
     config_schema=OutputSinkConfig,
 )

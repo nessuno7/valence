@@ -18,7 +18,7 @@ class GraphDefinition(Base):
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-class SubGraphDefinition(Base):
+class SubgraphDefinition(Base):
     __tablename__ = "subgraph_definitions"
 
     id          = Column(String, primary_key=True)
@@ -28,6 +28,7 @@ class SubGraphDefinition(Base):
     edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    mapping     = Column(JSON, nullable=True) # when null it means that it validated with errors
 
 
 class WorkflowRun(Base):
