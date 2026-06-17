@@ -18,6 +18,18 @@ class GraphDefinition(Base):
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
+class SubGraphDefinition(Base):
+    __tablename__ = "subgraph_definitions"
+
+    id          = Column(String, primary_key=True)
+    user_id     = Column(String, nullable=False, index=True)
+    name        = Column(String, nullable=False)
+    nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
+    edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
+    created_at  = Column(DateTime, server_default=func.now())
+    updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class WorkflowRun(Base):
     __tablename__ = "workflow_runs"
 
