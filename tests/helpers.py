@@ -2,6 +2,13 @@ from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.core.graph_def import GraphDef
 
 
+def no_subgraph_lookup(_subgraph_id):
+    """Stub subgraph-def fetcher for GraphBuilder. These test graphs contain no
+    subgraph nodes, so it is never actually called — it just satisfies the required
+    `func` argument."""
+    return None
+
+
 def build_v1_simple_loop(condition: int = 1000, max_iters: int = 3) -> GraphDef:
     '''
     Single loop exercising one cycle. Defaults are tuned to break via max_iters
@@ -21,7 +28,7 @@ def build_v1_simple_loop(condition: int = 1000, max_iters: int = 3) -> GraphDef:
       merger: number = 10 + 8 + 16 + 24 = 58, name="nicola number greater 20"
     '''
     return (
-        GraphBuilder("v1_simple_loop")
+        GraphBuilder("v1_simple_loop", no_subgraph_lookup)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")
@@ -64,7 +71,7 @@ def build_v1_nested_loop(
       outer iter 3 → run_count=3 > outer_max=2 → break
     '''
     return (
-        GraphBuilder("v1_nested_loop")
+        GraphBuilder("v1_nested_loop", no_subgraph_lookup)
 
         .add_node("t1",    "v1_trigger_1")
         .add_node("t2",    "v1_trigger_2")
@@ -101,7 +108,7 @@ def build_v1_user_input() -> GraphDef:
         → workflow FAILS with a UserInputInvalid ApplicationError
     '''
     return (
-        GraphBuilder("v1_user_input")
+        GraphBuilder("v1_user_input", no_subgraph_lookup)
 
         .add_node("u1",   "v1_user_trigger")
         .add_node("sink", "v1_sink")
@@ -138,7 +145,7 @@ def build_v1_example() -> GraphDef:
       sink→ prints number: 32, name: Stagista: nicola number smaller 20
     '''
     return (
-        GraphBuilder("v1_example")
+        GraphBuilder("v1_example", no_subgraph_lookup)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")

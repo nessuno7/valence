@@ -11,4 +11,3 @@ class BaseSubgraphNode(BaseNode):
     
     async def execute(self, inputs, configs=None):
         raise ApplicationError("running a subgraph in actvity", non_retryable = True)
-        return {}

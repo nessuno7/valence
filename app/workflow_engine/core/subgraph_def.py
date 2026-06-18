@@ -1,8 +1,19 @@
 from pydantic import BaseModel, ConfigDict
 from .node import NodeDef
 from.edge import EdgeDef
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+
+class SubgraphNotFoundError(Exception):
+    """A node references a subgraph id that does not exist."""
+
+
+class SubgraphMappingNotSavedError(Exception):
+    """A nested subgraph exists but has no saved internal mapping (it was saved invalid)."""
+
+class SubgraphCycleError(Exception):
+    """A subgraph transitively contains itself."""
+    
 '''
 Wrapper to define a graph
 
@@ -25,20 +36,20 @@ class OutputKey(BaseModel):
 
 @dataclass
 class SubgraphSchema:
-    external_input_ports: dict[str, type[BaseModel]] # dict {f"node_id.port" : node_id.port.input_schema} -> maps the input port to the schema
-    external_output_slots: dict[str, type[BaseModel]] # dict {f"node_id.slots" : node_id.slots.output_schema} -> maps the output slot to the schema
+    external_input_ports: dict[str, type[BaseModel]] = field(default_factory=dict) # {f"node_id.port" : input_schema}
+    external_output_slots: dict[str, type[BaseModel]] = field(default_factory=dict) # {f"node_id.slot" : output_schema}
 
 class InternalMapping(BaseModel): # this will be saved to db
-    internal_input_mapping: dict[str, InputKey] # dict {f"node_id.port" : {"node_id": node_id, "port": port}} -> maps the input ports to the input port inside the graph
-    internal_output_mapping:  dict[str, OutputKey] # dict {f"node_id.slot" : {"node_id": node_id, "port": slot}}, maps key to the output slot -> maps the output slots of the nodes, to the subraph output slots
-    terminal_outputs: set[str] # set(sink id), node must be a sink
+    internal_input_mapping: dict[str, InputKey] = {} # {f"node_id.port" : InputKey}
+    internal_output_mapping: dict[str, OutputKey] = {} # {f"node_id.slot" : OutputKey}
+    terminal_outputs: set[str] = set() # set(sink id), node must be a sink
     # terminal_output_slots does not have to e connected, it gets outputted straight to frontend terminal
 
 class SubgraphDef(BaseModel):
     nodes: dict[str, NodeDef]
     edges: list[EdgeDef]
-    schema: SubgraphSchema # instantiated at every time, only needed at validation time
-    mapping: InternalMapping = None # none by deafult, saved to db
+    schema: SubgraphSchema | None = None # TODO: might break logci with None default, refator later to sub_schema
+    mapping: InternalMapping | None = None # none by deafult, saved to db
     
     def find_triggers(self) -> list[NodeDef]: # for now only testing linear graphs, so only one trigger (however already implemented for multiple triggers)
         nodes_with_incoming_edges = {edge.to_node_id for edge in self.edges} # returns a list of node_id that at least 1 edge points to

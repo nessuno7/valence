@@ -15,7 +15,8 @@ from pydantic_core import PydanticUndefined
 from .registry import all_nodes, resolve
 from .file import BaseFileNode
 from .sink import BaseCloudSinkNode
-
+from .subgraph import BaseSubgraphNode
+# TODO: handle missing schema in subgraph (mus fecth from db)
 
 def _type_name(annotation) -> str:
     """Render a Python/Pydantic annotation as a display string (e.g. "list[int]")."""
@@ -101,10 +102,17 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         return spec
     
 
+# must call this fucnton every time a subgraph gets updates
+# or leave it up to user to find graphs that used to work to not work anymore
 
 def build_catalog() -> dict:
     """Full node palette: ordered categories + every registered node's spec."""
-    nodes = [_build_spec(name, cls) for name, cls in all_nodes().items()]
+    nodes = [_build_spec(name, cls) for name, cls in all_nodes().items() if not issubclass(cls, BaseSubgraphNode)]
+
+    subgraph_ids = get_subgraph_def()
+    # from subgraph_ids build the subgraphs
+    # for each subgraph add it as a node type (you can get the port names from the internal mapping)
+
 
     # Category order = first appearance in registration order (see
     # nodes/__init__.py import order). No hand-maintained list to keep in sync.

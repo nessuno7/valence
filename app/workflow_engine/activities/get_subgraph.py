@@ -1,11 +1,11 @@
 from temporalio import activity
 from app.db.session import SessionLocal
-from db.repositories import subgraphs as subgraphs_repo
+from app.db.repositories import subgraphs as subgraphs_repo
 from ..core.subgraph_def import SubgraphDef
-
+from temporalio.exceptions import ApplicationError
 
 @activity.defn
-async def get_subgraph(subgraph_id: str, user_id: str) -> int: # this activity is synchronous
+def get_subgraph(subgraph_id: str, user_id: str) -> dict: # this activity is synchronous
     with SessionLocal() as db:                     # created here, not passed in
         row = subgraphs_repo.get_graph(db, user_id=user_id, graph_id=subgraph_id)
         if row is None:

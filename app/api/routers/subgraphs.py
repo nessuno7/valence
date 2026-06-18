@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.db.repositories import subgraphs as subgraphs_repo
+from app.db.repositories.subgraphs import get_subgraph_def
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.subgraph_def import SubgraphDef
 from app.workflow_engine.core.node import NodeDef
@@ -31,8 +32,8 @@ valid = True
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
 """
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID) -> tuple[bool, list[str]]: 
-    b = SubgraphBuilder("_", partial(get_graph, db, user_id))
+def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID) -> Ok | Err: 
+    b = SubgraphBuilder("_", partial(get_subgraph_def, db, user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     res = b.validate_with_errors()

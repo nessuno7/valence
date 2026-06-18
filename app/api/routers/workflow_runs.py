@@ -9,6 +9,7 @@ from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+from functools import partial
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
@@ -16,12 +17,15 @@ from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id
 from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.schemas.file_schema import FileRef
 from app.db.repositories import graphs as graphs_repo
+from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.engine.executor import GrapExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.sink import BaseCloudSinkNode
+
+
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -151,7 +155,7 @@ async def start_run(
 
     graph_def = GraphDef(nodes=graph_row.nodes, edges=graph_row.edges)
 
-    b = GraphBuilder("_")
+    b = GraphBuilder("_", partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     errors = b.validate_with_errors()
@@ -211,7 +215,7 @@ async def start_run(
 
     handle = await _get_client(request).start_workflow(
         GrapExecutor.run,
-        graph_def,
+        args=[graph_def, MOCK_USER_ID],
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),

@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from functools import partial
 
 from app.db.session import get_db
 from app.db.repositories import graphs as graphs_repo
@@ -11,12 +12,13 @@ from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
+from app.db.repositories.subgraphs import get_subgraph_def
 
 router = APIRouter(prefix="/graphs", tags=["graphs"])
 
 
-def _check_structure(graph_def: GraphDef) -> tuple[bool, list[str]]:
-    b = GraphBuilder("_")
+def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_ID) -> tuple[bool, list[str]]:
+    b = GraphBuilder("_", partial(get_subgraph_def, db, user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     errors = b.validate_with_errors()
@@ -41,7 +43,7 @@ def _validate_node_types(nodes: dict[str, NodeDef]):
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     _validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
-    valid, validation_errors = _check_structure(graph_def)
+    valid, validation_errors = _check_structure(graph_def, db)
     row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
 
@@ -58,7 +60,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = GraphDef(nodes=row.nodes, edges=row.edges)
-    valid, validation_errors = _check_structure(graph_def)
+    valid, validation_errors = _check_structure(graph_def, db)
     return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors}
 
 
@@ -66,7 +68,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
     _validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
-    valid, validation_errors = _check_structure(graph_def)
+    valid, validation_errors = _check_structure(graph_def, db)
     row = graphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")

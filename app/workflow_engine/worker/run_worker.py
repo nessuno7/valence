@@ -12,8 +12,10 @@ warnings.filterwarnings("ignore", message="ActivityError exception in shielded f
 
 with workflow.unsafe.imports_passed_through():
     from ..engine.executor import GrapExecutor
+    from ..engine.subgraph_executor import SubgraphExecutor
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
+    from ..activities.get_subgraph import get_subgraph
 
 async def main():
     client = await Client.connect(
@@ -29,8 +31,8 @@ async def main():
     worker = Worker(
         client,
         task_queue="graph-executor",
-        workflows=[GrapExecutor],
-        activities=[node_runner, cleanup_run_files],
+        workflows=[GrapExecutor, SubgraphExecutor],
+        activities=[node_runner, cleanup_run_files, get_subgraph],
         activity_executor=activity_executor,
         workflow_runner=SandboxedWorkflowRunner(
             restrictions=SandboxRestrictions.default.with_passthrough_modules("pydantic_core")

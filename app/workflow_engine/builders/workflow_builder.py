@@ -27,9 +27,9 @@ from ..core.graph_meta import GraphMeta
 from ..nodes.file import BaseFileNode
 from pydantic import BaseModel
 from ..nodes.subgraph import BaseSubgraphNode
-from subgraph_builder import SubgraphBuilder
+from .subgraph_builder import SubgraphBuilder
 from functools import partial
-from ..core.subgraph_def import SubgraphDef
+from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphMappingNotSavedError
 
 class GraphBuilder:
     def __init__(self, name: str, func):
@@ -66,20 +66,20 @@ class GraphBuilder:
         ]
     
     def recursive_schema_population(self):
-        for node_id, node_def in self._nodes:
+        for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
                 nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
 
                 if nested_sub is None:
-                    raise HTTPException(404, f"subgraph with node is {node_def.config["subgraph_id"]} not found")
+                    raise SubgraphNotFoundError(f"subgraph '{node_def.config['subgraph_id']}' not found")
                 
                 nest_builder = SubgraphBuilder("_", self._get_subgraph_def)
                 nest_builder._nodes = nested_sub.nodes
                 nest_builder._edges = nested_sub.edges
 
                 if nested_sub.mapping is None:
-                    raise ValueError(f"Internal mapping of subgraph {node_def.config["subgraph_id"]} was None")
+                    raise SubgraphMappingNotSavedError(f"subgraph '{node_def.config['subgraph_id']}' has no saved internal mapping")
                 nest_builder._internal_mapping = nested_sub.mapping
                 
                 nest_builder.recursive_schema_population() # once that the schema is built I can populate the self._subgraph_schema
@@ -96,10 +96,10 @@ class GraphBuilder:
         Full scan — collects every problem and returns them as strings. Empty list means valid.
             AI could not make logic but only preetify the code and strandardise error messages
         """
-        try:
-            self.recursive_schema_population()
-        except ValueError as e: 
-            return [e.args[0]]
+        # recursive_schema_population raises SubgraphNotFoundError / SubgraphMappingNotSavedError
+        # when a nested subgraph is missing or was saved without a mapping. Those are hard
+        # errors, not validation findings — let them propagate; do NOT continue validating.
+        self.recursive_schema_population()
         
         errors = []
         t = False

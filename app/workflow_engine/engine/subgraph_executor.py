@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from uuid import uuid4
 from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
 from temporalio.common import RetryPolicy
+from temporalio.workflow import ChildWorkflowHandle, ParentClosePolicy
 
 with workflow.unsafe.imports_passed_through():
     from ..core.subgraph_def import SubgraphDef
@@ -44,7 +45,9 @@ class SubgraphExecutor:
         self._subgraph_node_ids = set() # TODO: ADD TO EXECUTRO.PY AS WELL
         self._required_ports: dict[str, set[str]] = {}
         self._workflow_output: dict[str, dict] = {} # output, output_slot name (node_id.slot), dict actual output
-
+        self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
+        self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
+    
     @workflow.query
     def completed_tasks(self):
         return self._completed_tasks
@@ -53,14 +56,20 @@ class SubgraphExecutor:
     async def resume(self):
         self._soft_paused= False
         self._force_paused = False
+        await asyncio.gather(*(h.signal("resume")
+                           for h in self._child_handles.values()))
 
     @workflow.signal
     async def pause(self):
         self._soft_paused= True
+        await asyncio.gather(*(h.signal("pause")
+                           for h in self._child_handles.values()))
 
     @workflow.signal
     async def force_pause(self):
         self._force_paused = True
+        await asyncio.gather(*(h.signal("force_pause")
+                           for h in self._child_handles.values()))
     
     @workflow.query
     def status(self):
@@ -125,6 +134,11 @@ class SubgraphExecutor:
             if issubclass(resolve(s_node_def.type), BaseSinkNode)
         }
 
+        self._subgraph_node_ids: set[str] = {
+            s_node_id for s_node_id, s_node_def in subgraph_def.nodes.items()
+            if issubclass(resolve(s_node_def.type), BaseSubgraphNode)
+        }
+
         for id in self._loop_node_ids:
             self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
 
@@ -132,47 +146,38 @@ class SubgraphExecutor:
             if issubclass(resolve(l_node_def.type), BaseFileNode): # files are saved only if there is an intial file trigger
                 self._needs_file_cleanup = True
                 break
-        self._subgraph_node_ids: set[str] = {
-            s_node_id for s_node_id, s_node_def in subgraph_def.nodes.items()
-            if issubclass(resolve(s_node_def.type), BaseSubgraphNode)
-        }
-    
      
     async def _await_input(self, node_def, inputs):
-        tries = 0
-        while tries < self.MAX_ATTEMPTS:
-            tries = tries+1
-            await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
-            config = self._provided_inputs[node_def.id]
-            try:
-                resolve(node_def.type).contract.config_schema.model_validate(config)
-                self._awaiting.pop(node_def.id)
-                
-                break
-            except ValidationError as e:
-                if tries >= self.MAX_ATTEMPTS:
-                    raise ApplicationError(
-                        f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
-                        node_def.id, str(e),
-                        type="UserInputInvalid",
-                        non_retryable=True,
-                    ) from e
+        root = workflow.info().root
+                            
+        unique_node_def = node_def.model_copy(update={"id": f"{workflow.info().workflow_id}.{node_def.id}"})
+        handle = workflow.get_external_workflow_handle(root.workflow_id, run_id=root.run_id)
+        await handle.signal("subgraph_input", args=[unique_node_def, self._awaiting[node_def.id], workflow.info().workflow_id])
+        await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
         
-        self._provided_inputs.pop(node_def.id) # either way must delete the inputs otherwise in loop does not ask again fro user input (condton await workflow.wait_condition(lambda: node_def.id in self._provided_inputs) always true)
-        node_def.update_config(config) # user input config that has just been appended in provide_input
+        self._awaiting.pop(node_def.id)
+        config = self._provided_inputs.pop(node_def.id)
+        node_def.update_config(config) 
 
         return await workflow.execute_activity(
             node_runner,
-            args=[node_def, inputs.get(node_def.id, {})],  # upstream input for v1_user_multiplier; {} for the trigger
+            args=[node_def, inputs.get(node_def.id, {})], # upstream input for v1_user_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
 
     @workflow.signal
-    async def provide_input(self, node_id: str, user_input: dict):
+    async def provide_input(self, extended_node_id: str, user_input: dict):
+        _, node_id = extended_node_id.rsplit(".", 1) # receives the global unique node id from root worker, turns it back into local node id
         if node_id in self._awaiting:
             self._provided_inputs[node_id] = user_input
     
+    async def _await_child(self, handle) -> dict:
+        # A ChildWorkflowHandle is awaitable but NOT a coroutine, so it can't be passed
+        # straight to asyncio.create_task. Wrapping the await lets the child run as a
+        # concurrent task and lets cancellation propagate into the child.
+        return await handle
+
     async def _cleanup_files(self) -> None:
         if not self._needs_file_cleanup:
             return None
@@ -198,12 +203,11 @@ class SubgraphExecutor:
         for trigger in ready:
             inputs[trigger.id] = {} # initially set as {} as triggers needs no input
 
-        for port, data in subgraph_inputs.values(): # ort will be in the form: "node_id.port"
-            input_key = subgraph_def.mapping[port] #  input_key.port, just gives the port
+        for port, data in subgraph_inputs.items(): # ort will be in the form: "node_id.port"
+            input_key = subgraph_def.mapping.internal_input_mapping[port] #  input_key.port, just gives the port
             inputs[input_key.node_id] = inputs.get(input_key.node_id, {}) | {input_key.port: data}
         
-        # TODO: implemnt this pre ports fetching in normal executro as well
-        for node_id, node_def in subgraph_def.items():
+        for node_id, node_def in subgraph_def.nodes.items():
             if node_id in self._subgraph_node_ids:
                 subgraph_id = subgraph_def.nodes[node_id].config["subgraph_id"]
                 if subgraph_id in previous_subgraphs:
@@ -220,8 +224,9 @@ class SubgraphExecutor:
             else:
                 self._required_ports[node_id] = set(resolve(node_def.type).contract.input_ports.keys())
 
-        # appends all nodes whose inputs are complete to the 
-        for node_id, data in inputs.values():
+
+        # appends all nodes whose inputs are complete to the ready list
+        for node_id, data in inputs.items():
             if self._required_ports[node_id].issubset(data): 
                 ready.append(subgraph_def.nodes[node_id]) # ready is list of NodeDef
 
@@ -241,18 +246,17 @@ class SubgraphExecutor:
                 if not self._soft_paused:   
                     for node_def in ready:
                         if self.is_subgraph_node(node_def.id):
-                            # TODO: run child workflow, with input at 
-                            # args=[previous_subgraphs[subgraph_def.nodes[node_id].config["subgraph_id"]],
-                            # inputs[node_def.id]]
-                            # subgraph_def: SubgraphDef, subgraph_inputs: dict, previous_subgraphs: dict[str, SubgraphDef], user_id: str
-                            
-                            task = asyncio.create_task(
-                                await workflow.execute_child_workflow(
-                                    SubgraphExecutor.run,
-                                    [previous_subgraphs[node_def.config["subgraph_id"]], inputs[node_def.id], previous_subgraphs, user_id],
-                                    id=f"sub-{uuid4()}",
-                                )
+                            handle = await workflow.start_child_workflow(
+                                SubgraphExecutor.run,
+                                args=[previous_subgraphs[node_def.config["subgraph_id"]],
+                                    inputs[node_def.id], previous_subgraphs, user_id],
+                                id=f"sub-{uuid4()}",
+                                parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,   # A: tree tears down cleanly if I close
                             )
+                            self._child_handles[node_def.id] = handle
+                            task = asyncio.create_task(self._await_child(handle))
+                            self._child_tasks.add(task)
+                            self._pending[task] = node_def
                         elif  self.is_loop_node(node_def.id):
                             task = asyncio.create_task(
                                 workflow.execute_activity(
@@ -263,7 +267,7 @@ class SubgraphExecutor:
                                 )
                             )
                         elif self.is_input_node(node_def.id):
-                            self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this signal to the frontend via signal that the node is awating user input
+                            self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this is the current inputs at node to show to frontend
                             task = asyncio.create_task(
                                 self._await_input(node_def, inputs)
                             )
@@ -289,18 +293,10 @@ class SubgraphExecutor:
 
                 # force pause error handling
                 if pause_task in done:
-                    tasks_to_cancel = [t for t in self._pending if t not in done]
+                    tasks_to_cancel = [t for t in self._pending
+                                       if t not in done and t not in self._child_tasks] # child tasks are already frce paused throughy the handle
                     for task in tasks_to_cancel:
                         task.cancel()
-                    # Drain the cancelled tasks. With return_exceptions=True, each
-                    # child's CancelledError — whether an activity (ActivityError
-                    # whose cause is CancelledError) or the _await_input coroutine
-                    # (raw asyncio.CancelledError) — comes back as a *result* and is
-                    # swallowed here. A cancellation of run() itself (i.e. a
-                    # workflow-level cancel) is NOT captured by gather and propagates
-                    # out → the workflow ends CANCELED. This is what distinguishes
-                    # "we cancelled this child for force-pause" from "we are being
-                    # cancelled"; task.cancelled() can't, since we cancelled them.
                     results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
                     for task, res in zip(tasks_to_cancel, results):
                         if isinstance(res, BaseException):
@@ -349,6 +345,8 @@ class SubgraphExecutor:
                         previous_subgraphs = previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
                         self._final_msg_to_user[node_def.id] = output["message"]
                         output = output["output"]
+                        self._child_handles.pop(node_def.id, None)
+                        self._child_tasks.discard(task)
 
                     self._completed_tasks += 1
                     self._completed_node_ids.add(node_def.id)

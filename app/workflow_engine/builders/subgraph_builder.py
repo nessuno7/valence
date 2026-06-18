@@ -1,4 +1,4 @@
-from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
+from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping, SubgraphNotFoundError, SubgraphMappingNotSavedError, SubgraphCycleError
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode
@@ -26,8 +26,8 @@ class SubgraphBuilder:
         self.name = name
         self._nodes: dict[str, NodeDef] = {}
         self._edges: list[EdgeDef] = []
-        self._subgraph_schema: SubgraphSchema 
-        self._internal_mapping: InternalMapping
+        self._subgraph_schema: SubgraphSchema = SubgraphSchema() # TODO: check if this works
+        self._internal_mapping: InternalMapping = InternalMapping()
         self._get_subgraph_def: partial[SubgraphDef] = func
         self._all_input_schemas: dict[str, dict[str, type[BaseModel]]] = {} # dict {node_id : {port: schema}}
         self._all_output_schemas: dict[str, dict[str, type[BaseModel]]] = {}
@@ -58,30 +58,35 @@ class SubgraphBuilder:
         ]
     
     def populate_subgraph_schema(self):
-        for port_name, input_key in self._internal_mapping.internal_input_mapping.values(): # portname = "{node_id}.{port}"
-            self._subgraph_schema.external_input_ports[port_name] = self._all_input_schemas[input_key.node_id][input_key.key]
+        for port_name, input_key in self._internal_mapping.internal_input_mapping.items(): # portname = "{node_id}.{port}"
+            self._subgraph_schema.external_input_ports[port_name] = self._all_input_schemas[input_key.node_id][input_key.port]
 
-        for slot_name, output_key in self._internal_mapping.internal_output_mapping.values():
+        for slot_name, output_key in self._internal_mapping.internal_output_mapping.items():
             self._subgraph_schema.external_output_slots[slot_name] = self._all_output_schemas[output_key.node_id][output_key.slot]
 
 
-    def recursive_schema_population(self):
-        for node_id, node_def in self._nodes:
+    def recursive_schema_population(self, _seen: frozenset[str] = frozenset()):
+        for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
-                nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
+                if node_def.config["subgraph_id"] in _seen:                                   # ← it's an ancestor of itself
+                    raise SubgraphCycleError(
+                        f"subgraph cycle: '{node_def.config["subgraph_id"]}' contains itself "
+                        f"(path: {' -> '.join([*_seen, node_def.config["subgraph_id"]])})"
+                    )
 
+                nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
                 if nested_sub is None:
-                    raise HTTPException(404, f"subgraph with node is {node_def.config["subgraph_id"]} not found")
+                    raise SubgraphNotFoundError(f"subgraph '{node_def.config['subgraph_id']}' not found")
                 nest_builder = SubgraphBuilder("_", self._get_subgraph_def)
                 nest_builder._nodes = nested_sub.nodes
                 nest_builder._edges = nested_sub.edges
                 
                 if nested_sub.mapping is None:
-                    raise ValueError(f"Internal mapping of subgraph {node_def.config["subgraph_id"]} was None")
+                    raise SubgraphMappingNotSavedError(f"subgraph '{node_def.config['subgraph_id']}' has no saved internal mapping")
                 nest_builder._internal_mapping = nested_sub.mapping
 
-                nest_builder.recursive_schema_population() # once that the schema is built I can populate the self._subgraph_schema
+                nest_builder.recursive_schema_population(_seen | {node_def.config["subgraph_id"]}) # once that the schema is built I can populate the self._subgraph_schema
 
                 self._all_input_schemas[node_id] = nest_builder._subgraph_schema.external_input_ports # node_id.port is the name of the port
                 self._all_output_schemas[node_id] = nest_builder._subgraph_schema.external_output_slots
@@ -95,12 +100,12 @@ class SubgraphBuilder:
 
 
     def define_internal_mapping(self): # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time
-        for node_id, node_def in self._nodes:
+        for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
                 nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
                 if nested_sub is None:
-                    raise HTTPexception(404, f"subgraph with node is {node_def.config["subgraph_id"]} not found")
+                    raise SubgraphNotFoundError(f"subgraph '{node_def.config['subgraph_id']}' not found")
                 
                 nested_map = nested_sub.mapping # this is guaranteed to exists, as it gets saved at cerate and update
                 input_ports = {port: False for port in nested_map.internal_input_mapping.keys()}
@@ -110,9 +115,9 @@ class SubgraphBuilder:
                 output_slots = {port: False for port in node_type.contract.output_slots.keys()}
 
             for edge_def in self._edges:
-                if edge_def.to_node_id is node_id:
+                if edge_def.to_node_id == node_id:
                     input_ports[edge_def.to_port] = True
-                elif edge_def.from_node_id is node_id:
+                elif edge_def.from_node_id == node_id:
                     output_slots[edge_def.from_slot] = True
             
             for p, ok in input_ports.items(): # TODO: remebr that the acual node_id is the first one t the left, in nested graphs they get appended like this node1.node2.node3.defualt
@@ -133,11 +138,10 @@ class SubgraphBuilder:
 
         self.define_internal_mapping()
         
-        try:
-            self.recursive_schema_population()
-            # handles all ports and slots schema fecthing, including nested subgraphs
-        except ValueError as e: 
-            return [e.args[0]] # return value error if the internal_mapping of a subgraph is not saved
+        # recursive_schema_population raises SubgraphNotFoundError / SubgraphMappingNotSavedError
+        # when a nested subgraph is missing or was saved without a mapping. Those are hard
+        # errors, not validation findings — let them propagate; do NOT continue validating.
+        self.recursive_schema_population()
 
         errors = []
         t = False
@@ -231,19 +235,18 @@ class SubgraphBuilder:
                         output_satisfied[slot] = True
 
 
-            # TODO: REVERT THIS USING _INTERNAL_MAPPING
-            for p, ok in input_satisfied.items():
+            # double chekc the empty ports are in the mapping
+            for port, ok in input_satisfied.items():
                 if not ok:
-                    if p not in self._subgraph_schema.external_input_ports.keys():
-                        msg = f"Node: {node_id}, Input Port: {p} in subgraph is not satisfied"
+                    if port not in self._subgraph_schema.external_input_ports.keys():
+                        msg = f"Node: {node_id}, Input Port: {port} in subgraph is not satisfied"
                         print(f"SubgraphBuilder Error {msg}")
                         errors.append(msg)
-                    
             
-            for s, ok in output_satisfied.items():
+            for slot, ok in output_satisfied.items():
                 if not ok:
-                    if s not in self._subgraph_schema.external_output_slots.keys():
-                        msg = f"Node: {node_id}, Output Slot: {p} in subgraph is not satisfied"
+                    if slot not in self._subgraph_schema.external_output_slots.keys():
+                        msg = f"Node: {node_id}, Output Slot: {slot} in subgraph is not satisfied"
                         print(f"SubgraphBuilder Error {msg}")
                         errors.append(msg)
 
@@ -272,4 +275,8 @@ class SubgraphBuilder:
             return Ok(self._internal_mapping)
 
     def validate(self) -> bool:
-        return not self.validate_with_errors()
+        match self.validate_with_errors():
+            case Err(errors):
+                return False
+            case Ok(ok):
+                return True

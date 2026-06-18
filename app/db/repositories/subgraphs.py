@@ -29,6 +29,20 @@ def get_graph(db: Session, *, user_id: str, graph_id: str) -> SubgraphDefinition
     )
 
 
+def list_valid_graphss(db: Session, *, user_id: str) -> list[str]:
+    rows = db.query(SubgraphDefinition.id).filter(...).all()
+    return [r.id for r in rows]
+
+def get_subgraph_def(db: Session, user_id: str, graph_id: str) -> SubgraphDef | None:
+    """Typed fetch for builders: returns a SubgraphDef (nodes/edges/mapping coerced
+    from the stored JSON) rather than the raw ORM row. Positional args so it can be
+    partial-applied as func(subgraph_id)."""
+    row = get_graph(db, user_id=user_id, graph_id=graph_id)
+    if row is None:
+        return None
+    return SubgraphDef(nodes=row.nodes, edges=row.edges, mapping=row.mapping)
+
+
 def list_graphs(db: Session, *, user_id: str) -> list[SubgraphDefinition]:
     return db.query(SubgraphDefinition).filter_by(user_id=user_id).all()
 
