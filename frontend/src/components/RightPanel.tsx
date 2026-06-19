@@ -6,6 +6,7 @@ import ValidationErrors from "./ValidationErrors";
 
 export default function RightPanel() {
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId);
+  const loadedKind = useGraphStore((s) => s.loadedKind);
   const validationErrors = useGraphStore((s) => s.validationErrors);
   const apiError = useGraphStore((s) => s.apiError);
 
@@ -27,7 +28,13 @@ export default function RightPanel() {
         <>
           <GraphActions />
           <hr />
-          <RunControls />
+          {loadedKind === "subgraph" ? (
+            <div className="muted small">
+              Subgraphs can't be run directly — drop this subgraph as a node inside a graph.
+            </div>
+          ) : (
+            <RunControls />
+          )}
         </>
       )}
     </aside>

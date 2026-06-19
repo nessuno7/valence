@@ -54,7 +54,7 @@ class InternalMapping(BaseModel): # this will be saved to db
 class SubgraphDef(BaseModel):
     nodes: dict[str, NodeDef]
     edges: list[EdgeDef]
-    schema: SubgraphSchema | None = None # TODO: might break logci with None default, refator later to sub_schema
+    sub_schema: SubgraphSchema | None = None # None default until the builder resolves external ports/slots
     mapping: InternalMapping | None = None # none by deafult, saved to db
     
     def find_triggers(self) -> list[NodeDef]: # for now only testing linear graphs, so only one trigger (however already implemented for multiple triggers)

@@ -177,16 +177,19 @@ class SubgraphBuilder:
             input_port_contracts = self._all_input_schemas[node_id]
             output_slot_contracts = self._all_output_schemas[node_id]
 
-            if not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode, BaseSubgraphNode)): 
+            if not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode, BaseSubgraphNode)):
                 # if it is user no need to check for config because it will not be there
                 # also not allow subgraphs because it has no contract
-                try:
-                    resolve(node_def.type).contract.config_schema.model_validate(node_def.config)
-                except ValidationError as e:
-                    msg = (f"Node '{node_id}' ({node_def.type}): config invalid — "
-                           f"{[err['msg'] for err in e.errors()]}")
-                    print(f"SubgraphBuilder Error {msg}")
-                    errors.append(msg)
+                # config_schema None means the node takes no config, nothing to validate
+                config_schema = resolve(node_def.type).contract.config_schema
+                if config_schema is not None:
+                    try:
+                        config_schema.model_validate(node_def.config)
+                    except ValidationError as e:
+                        msg = (f"Node '{node_id}' ({node_def.type}): config invalid — "
+                               f"{[err['msg'] for err in e.errors()]}")
+                        print(f"SubgraphBuilder Error {msg}")
+                        errors.append(msg)
 
             input_satisfied:  dict[str, bool] = {port: False for port in input_port_contracts}
             output_satisfied: dict[str, bool] = {slot: False for slot in output_slot_contracts}
@@ -209,7 +212,8 @@ class SubgraphBuilder:
                         continue
 
                     from_node       = self._nodes[edge_def.from_node_id]
-                    from_slot_contracts = resolve(from_node.type).contract.output_slots
+                    # use the pre-resolved schema maps (handles subgraph nodes, which have no .contract)
+                    from_slot_contracts = self._all_output_schemas[edge_def.from_node_id]
                     if edge_def.from_slot not in from_slot_contracts:
                         continue  # invalid slot reported when processing from_node's outbound edges
                     output_contract = from_slot_contracts[edge_def.from_slot]
@@ -234,10 +238,12 @@ class SubgraphBuilder:
                         continue
 
                     to_node = self._nodes[edge_def.to_node_id]
-                    if edge_def.to_port not in resolve(to_node.type).contract.input_ports:
+                    # use the pre-resolved schema maps (handles subgraph nodes, which have no .contract)
+                    to_port_contracts = self._all_input_schemas[edge_def.to_node_id]
+                    if edge_def.to_port not in to_port_contracts:
                         continue  # invalid port caught when processing to_node
 
-                    input_contract = resolve(to_node.type).contract.input_ports[edge_def.to_port]
+                    input_contract = to_port_contracts[edge_def.to_port]
                     if output_slot_contracts[edge_def.from_slot] is not input_contract:
                         msg = (f"Edge '{node_id}'→'{edge_def.to_node_id}' "
                                f"(slot '{slot}' → port '{edge_def.to_port}'): "
@@ -253,14 +259,14 @@ class SubgraphBuilder:
             # double chekc the empty ports are in the mapping
             for port, ok in input_satisfied.items():
                 if not ok:
-                    if port not in self._subgraph_schema.external_input_ports.keys():
+                    if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys():
                         msg = f"Node: {node_id}, Input Port: {port} in subgraph is not satisfied"
                         print(f"SubgraphBuilder Error {msg}")
                         errors.append(msg)
             
             for slot, ok in output_satisfied.items():
                 if not ok:
-                    if slot not in self._subgraph_schema.external_output_slots.keys():
+                    if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys():
                         msg = f"Node: {node_id}, Output Slot: {slot} in subgraph is not satisfied"
                         print(f"SubgraphBuilder Error {msg}")
                         errors.append(msg)

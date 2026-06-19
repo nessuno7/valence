@@ -14,6 +14,7 @@ MINIO_SVC      := minio
 PYTHON         := python3
 APP_MODULE     := app.main:app
 SQLITE_DB      := data/workflows.db
+WORKER_SVC		:= worker
 
 # ── Virtualenv config ───────────────────────────────────────────────
 VENV           := .venv
@@ -79,6 +80,9 @@ logs-temporal: ## Tail logs from the Temporal dev-server only
 
 logs-db: ## Tail logs from the MinIO object store
 	$(COMPOSE) logs -f $(MINIO_SVC)
+
+logs-wk:
+	$(COMPOSE) logs -f $(WORKER_SVC)
 
 shell:  ## Open a bash shell inside the running app container
 	$(COMPOSE) exec $(APP_SERVICE) bash

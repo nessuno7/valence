@@ -30,6 +30,13 @@ export type NodeSpec = {
   // and sets these instead. The UI renders an upload control rather than a form.
   fileInput?: boolean;
   supportedFormats?: string[];  // e.g. [".csv", ".xls"] — drives the picker's accept
+  // Present only on dynamic subgraph palette items: the subgraph this node runs.
+  // Copied into the dropped node's config so the backend can resolve it. The node
+  // `type` is the shared "base_subgraph.{id}" string.
+  subgraph_id?: string;
+  // Subgraph items only: false when the subgraph was last saved invalid (no
+  // boundary mapping). Undefined for static node types (always valid).
+  valid?: boolean;
 };
 
 // ── live state, populated by loadCatalog() ─────────────────────────

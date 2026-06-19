@@ -69,6 +69,33 @@ export async function deleteGraph(id: string): Promise<void> {
   await http.delete(`/graphs/${id}`);
 }
 
+// ── Subgraphs (reusable child workflows) ───────────────────────────
+// Same payload/response shapes as graphs; they live under /subgraphs and show up
+// in the node palette (GET /node-types) as draggable "base_subgraph.{id}" nodes.
+export async function listSubgraphs(): Promise<GraphListItem[]> {
+  const r = await http.get<GraphListItem[]>("/subgraphs/");
+  return r.data;
+}
+
+export async function getSubgraph(id: string): Promise<GraphFull> {
+  const r = await http.get<GraphFull>(`/subgraphs/${id}`);
+  return r.data;
+}
+
+export async function createSubgraph(body: GraphPayload): Promise<GraphSaveResponse> {
+  const r = await http.post<GraphSaveResponse>("/subgraphs/", body);
+  return r.data;
+}
+
+export async function updateSubgraph(id: string, body: GraphPayload): Promise<GraphSaveResponse> {
+  const r = await http.put<GraphSaveResponse>(`/subgraphs/${id}`, body);
+  return r.data;
+}
+
+export async function deleteSubgraph(id: string): Promise<void> {
+  await http.delete(`/subgraphs/${id}`);
+}
+
 // ── Runs ───────────────────────────────────────────────────────────
 export async function startRun(graphId: string): Promise<RunStartResponse> {
   const r = await http.post<RunStartResponse>("/runs/", null, { params: { graph_id: graphId } });

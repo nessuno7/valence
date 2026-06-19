@@ -57,6 +57,9 @@ type StoreState = {
   edges: PipelineRFEdge[];
 
   loadedGraphId: string | null;
+  // Whether the canvas currently represents a runnable graph or a reusable subgraph.
+  // Drives which endpoint Save targets and whether Run is offered.
+  loadedKind: "graph" | "subgraph";
   graphName: string;
   selectedNodeId: string | null;
 
@@ -67,6 +70,9 @@ type StoreState = {
 
   validationErrors: string[];
   apiError: string | null;
+  // Bumped after the node catalog is refetched (e.g. a subgraph was created/
+  // deleted) so catalog-driven views (Palette) re-render off the new module state.
+  catalogVersion: number;
 
   run: RunState;
 
@@ -93,11 +99,13 @@ type StoreState = {
     name: string,
     nodes: PipelineRFNode[],
     edges: PipelineRFEdge[],
+    kind?: "graph" | "subgraph",
   ) => void;
   clearGraph: () => void;
   setDirty: (dirty: boolean) => void;
   setValidationErrors: (errors: string[]) => void;
   setApiError: (msg: string | null) => void;
+  bumpCatalogVersion: () => void;
 
   // run state
   setRunStarted: (workflowId: string) => void;
@@ -156,11 +164,13 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   nodes: [],
   edges: [],
   loadedGraphId: null,
+  loadedKind: "graph",
   graphName: "",
   selectedNodeId: null,
   dirty: false,
   validationErrors: [],
   apiError: null,
+  catalogVersion: 0,
   run: initialRun,
   inputModalNodeId: null,
 
@@ -199,6 +209,10 @@ export const useGraphStore = create<StoreState>((set, get) => ({
     for (const f of spec.configFields) {
       if (f.default !== undefined) config[f.name] = f.default;
     }
+    // Subgraph palette items carry the subgraph id; the backend selects the
+    // referenced subgraph from config["subgraph_id"] (the type is the shared
+    // "base_subgraph.{id}" string).
+    if (spec.subgraph_id) config.subgraph_id = spec.subgraph_id;
     const newNode: PipelineRFNode = {
       id,
       type: "pipeline",
@@ -243,9 +257,10 @@ export const useGraphStore = create<StoreState>((set, get) => ({
 
   setGraphName: (name) => set({ graphName: name, dirty: true }),
 
-  setLoadedGraph: (id, name, nodes, edges) =>
+  setLoadedGraph: (id, name, nodes, edges, kind = "graph") =>
     set({
       loadedGraphId: id,
+      loadedKind: kind,
       graphName: name,
       nodes,
       edges,
@@ -261,6 +276,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       nodes: [],
       edges: [],
       loadedGraphId: null,
+      loadedKind: "graph",
       graphName: "",
       selectedNodeId: null,
       dirty: false,
@@ -272,6 +288,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   setDirty: (dirty) => set({ dirty }),
   setValidationErrors: (errors) => set({ validationErrors: errors }),
   setApiError: (msg) => set({ apiError: msg }),
+  bumpCatalogVersion: () => set((s) => ({ catalogVersion: s.catalogVersion + 1 })),
 
   setRunStarted: (workflowId) =>
     set({

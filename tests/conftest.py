@@ -101,3 +101,26 @@ def client(db, mock_temporal):
             yield c
 
     app.dependency_overrides.clear()
+
+
+# ── Custom test-status reporting ─────────────────────────────────────────────
+# Many integration tests poll a live workflow and `pytest.fail("Timed out …")`
+# when it never reaches the expected state — a *timeout*, not a logic failure.
+# Re-categorise those so they stand out from real assertion failures:
+#   • TIMEDOUT  → bold yellow  (pytest's palette has no true "orange")
+#   • SKIPPED   → yellow       (e.g. the @skip_if_offline integration tests)
+# Everything else keeps pytest's default red FAILED / green PASSED rendering.
+_TIMEOUT_SIGNATURES = ("Timed out", "Timeout expired", "ReadTimeout", "ConnectTimeout")
+
+
+def pytest_report_teststatus(report, config):
+    if report.skipped:
+        # category, short letter (compact mode), (verbose word, ANSI markup)
+        return "skipped", "s", ("SKIPPED", {"yellow": True})
+
+    if report.when == "call" and report.failed:
+        longrepr = str(getattr(report, "longrepr", "") or "")
+        if any(sig in longrepr for sig in _TIMEOUT_SIGNATURES):
+            return "timedout", "T", ("TIMEDOUT", {"yellow": True, "bold": True})
+
+    return None  # fall back to pytest's default handling

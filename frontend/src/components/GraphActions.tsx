@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
 import {
   createGraph,
+  createSubgraph,
+  deleteSubgraph,
   getGraph,
+  getSubgraph,
   listGraphs,
+  listSubgraphs,
   toApiError,
   updateGraph,
+  updateSubgraph,
 } from "../api/client";
 import type { GraphListItem } from "../api/types";
+import { loadCatalog } from "../nodes/catalog";
 import { deserializeGraph, useGraphStore } from "../store/useGraphStore";
 
 export default function GraphActions() {
@@ -14,6 +20,7 @@ export default function GraphActions() {
   const edges = useGraphStore((s) => s.edges);
   const graphName = useGraphStore((s) => s.graphName);
   const loadedGraphId = useGraphStore((s) => s.loadedGraphId);
+  const loadedKind = useGraphStore((s) => s.loadedKind);
   const dirty = useGraphStore((s) => s.dirty);
   const setGraphName = useGraphStore((s) => s.setGraphName);
   const setLoadedGraph = useGraphStore((s) => s.setLoadedGraph);
@@ -22,37 +29,64 @@ export default function GraphActions() {
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
   const setApiError = useGraphStore((s) => s.setApiError);
   const toPayload = useGraphStore((s) => s.toPayload);
+  const bumpCatalogVersion = useGraphStore((s) => s.bumpCatalogVersion);
 
   const [graphList, setGraphList] = useState<GraphListItem[]>([]);
+  const [subgraphList, setSubgraphList] = useState<GraphListItem[]>([]);
   const [selectedToLoad, setSelectedToLoad] = useState<string>("");
+  const [selectedSubToLoad, setSelectedSubToLoad] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const refreshList = async () => {
+  // Whether Save persists the canvas as a subgraph (reusable node) vs a runnable
+  // graph. Follows the loaded kind so editing a loaded subgraph keeps the toggle on.
+  const [saveAsSubgraph, setSaveAsSubgraph] = useState(loadedKind === "subgraph");
+  useEffect(() => {
+    setSaveAsSubgraph(loadedKind === "subgraph");
+  }, [loadedKind]);
+
+  const refreshLists = async () => {
     try {
-      const list = await listGraphs();
-      setGraphList(list);
+      const [graphs, subs] = await Promise.all([listGraphs(), listSubgraphs()]);
+      setGraphList(graphs);
+      setSubgraphList(subs);
     } catch (err) {
       setApiError(toApiError(err).message);
     }
   };
 
   useEffect(() => {
-    refreshList();
+    refreshLists();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The palette's subgraph items come from the catalog (fetched once at startup),
+  // so refetch it after any subgraph change to keep the palette current.
+  const refreshCatalog = async () => {
+    try {
+      await loadCatalog();
+      bumpCatalogVersion();
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    }
+  };
+
   function clientChecks(): string[] {
     const errs: string[] = [];
-    if (nodes.length === 0) errs.push("Graph is empty — add at least one node.");
+    if (nodes.length === 0) errs.push("Canvas is empty — add at least one node.");
     for (const e of edges) {
       if (!e.sourceHandle || !e.targetHandle) {
         errs.push(`Edge ${e.id} is missing a source slot or target port.`);
       }
     }
-    if (!graphName.trim()) errs.push("Graph name is required.");
+    if (!graphName.trim()) errs.push("Name is required.");
     return errs;
   }
+
+  // True when the loaded entity matches the current save target → Save updates it
+  // in place; otherwise Save creates a new graph/subgraph from the canvas.
+  const targetKind: "graph" | "subgraph" = saveAsSubgraph ? "subgraph" : "graph";
+  const canUpdate = loadedKind === targetKind && !!loadedGraphId;
 
   const handleSave = async () => {
     setApiError(null);
@@ -64,16 +98,24 @@ export default function GraphActions() {
     setSaving(true);
     try {
       const payload = toPayload();
-      const res = loadedGraphId
-        ? await updateGraph(loadedGraphId, payload)
-        : await createGraph(payload);
-      setValidationErrors(res.validation_errors ?? []);
-      if (!loadedGraphId) {
-        // newly created — adopt the id so subsequent saves are updates
-        setLoadedGraph(res.id, res.name, nodes, edges);
+      let res;
+      if (targetKind === "subgraph") {
+        res = canUpdate
+          ? await updateSubgraph(loadedGraphId!, payload)
+          : await createSubgraph(payload);
+      } else {
+        res = canUpdate
+          ? await updateGraph(loadedGraphId!, payload)
+          : await createGraph(payload);
       }
-      setDirty(false); // persisted — clear the unsaved-changes warning
-      await refreshList();
+      setValidationErrors(res.validation_errors ?? []);
+      if (!canUpdate) {
+        // newly created — adopt the id + kind so subsequent saves update in place
+        setLoadedGraph(res.id, res.name, nodes, edges, targetKind);
+      }
+      setDirty(false);
+      if (targetKind === "subgraph") await refreshCatalog();
+      await refreshLists();
     } catch (err) {
       const e = toApiError(err);
       setApiError(e.message);
@@ -83,19 +125,49 @@ export default function GraphActions() {
     }
   };
 
-  const handleLoad = async () => {
+  const handleLoadGraph = async () => {
     if (!selectedToLoad) return;
     setApiError(null);
     setLoading(true);
     try {
       const g = await getGraph(selectedToLoad);
       const { nodes: rfNodes, edges: rfEdges } = deserializeGraph(g.nodes, g.edges);
-      setLoadedGraph(g.id, g.name, rfNodes, rfEdges);
+      setLoadedGraph(g.id, g.name, rfNodes, rfEdges, "graph");
       setValidationErrors(g.validation_errors ?? []);
     } catch (err) {
       setApiError(toApiError(err).message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLoadSubgraph = async () => {
+    if (!selectedSubToLoad) return;
+    setApiError(null);
+    setLoading(true);
+    try {
+      const g = await getSubgraph(selectedSubToLoad);
+      const { nodes: rfNodes, edges: rfEdges } = deserializeGraph(g.nodes, g.edges);
+      setLoadedGraph(g.id, g.name, rfNodes, rfEdges, "subgraph");
+      setValidationErrors(g.validation_errors ?? []);
+    } catch (err) {
+      setApiError(toApiError(err).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteSubgraph = async () => {
+    if (!selectedSubToLoad) return;
+    setApiError(null);
+    try {
+      await deleteSubgraph(selectedSubToLoad);
+      if (loadedKind === "subgraph" && loadedGraphId === selectedSubToLoad) clearGraph();
+      setSelectedSubToLoad("");
+      await refreshCatalog();
+      await refreshLists();
+    } catch (err) {
+      setApiError(toApiError(err).message);
     }
   };
 
@@ -108,16 +180,25 @@ export default function GraphActions() {
         <input
           type="text"
           value={graphName}
-          placeholder="my-graph"
+          placeholder={targetKind === "subgraph" ? "my-subgraph" : "my-graph"}
           onChange={(e) => setGraphName(e.target.value)}
         />
       </label>
 
+      <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          checked={saveAsSubgraph}
+          onChange={(e) => setSaveAsSubgraph(e.target.checked)}
+        />
+        <span>Save as subgraph (reusable node)</span>
+      </label>
+
       <div className="muted small">
-        {loadedGraphId ? (
-          <>Editing graph <code>{loadedGraphId}</code> — Save will update.</>
+        {canUpdate ? (
+          <>Editing {targetKind} <code>{loadedGraphId}</code> — Save will update.</>
         ) : (
-          <>Unsaved — Save will create a new graph.</>
+          <>Save will create a new {targetKind}.</>
         )}
       </div>
 
@@ -129,13 +210,14 @@ export default function GraphActions() {
 
       <div className="button-row">
         <button onClick={handleSave} disabled={saving}>
-          {saving ? "Saving…" : loadedGraphId ? "Update graph" : "Save graph"}
+          {saving ? "Saving…" : canUpdate ? `Update ${targetKind}` : `Save ${targetKind}`}
         </button>
         <button
           className="secondary"
           onClick={() => {
             clearGraph();
             setSelectedToLoad("");
+            setSelectedSubToLoad("");
           }}
         >
           New
@@ -145,7 +227,7 @@ export default function GraphActions() {
       <hr />
 
       <label className="field">
-        <span>Load existing</span>
+        <span>Load graph</span>
         <select value={selectedToLoad} onChange={(e) => setSelectedToLoad(e.target.value)}>
           <option value="">— select a graph —</option>
           {graphList.map((g) => (
@@ -156,11 +238,31 @@ export default function GraphActions() {
         </select>
       </label>
       <div className="button-row">
-        <button onClick={handleLoad} disabled={loading || !selectedToLoad}>
-          {loading ? "Loading…" : "Load"}
+        <button onClick={handleLoadGraph} disabled={loading || !selectedToLoad}>
+          {loading ? "Loading…" : "Load graph"}
         </button>
-        <button className="secondary" onClick={refreshList}>
-          Refresh list
+      </div>
+
+      <label className="field">
+        <span>Load subgraph</span>
+        <select value={selectedSubToLoad} onChange={(e) => setSelectedSubToLoad(e.target.value)}>
+          <option value="">— select a subgraph —</option>
+          {subgraphList.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name} ({g.id.slice(0, 8)}…)
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="button-row">
+        <button onClick={handleLoadSubgraph} disabled={loading || !selectedSubToLoad}>
+          {loading ? "Loading…" : "Load subgraph"}
+        </button>
+        <button className="secondary" onClick={handleDeleteSubgraph} disabled={!selectedSubToLoad}>
+          Delete subgraph
+        </button>
+        <button className="secondary" onClick={refreshLists}>
+          Refresh
         </button>
       </div>
     </div>

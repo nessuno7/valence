@@ -37,9 +37,13 @@ function PortsBlock({ label, ports }: { label: string; ports: Port[] }) {
 
 export default function Palette() {
   const addNodeOfType = useGraphStore((s) => s.addNodeOfType);
+  // NODE_CATALOG / CATEGORY_ORDER are module-level and not reactive. Subscribing to
+  // catalogVersion re-renders the palette when the catalog is refetched (e.g. a
+  // subgraph was created or deleted).
+  const catalogVersion = useGraphStore((s) => s.catalogVersion);
 
   return (
-    <aside className="palette">
+    <aside className="palette" data-catalog-version={catalogVersion}>
       <h2 className="palette-title">Nodes</h2>
       {CATEGORY_ORDER.map((cat) => (
         <section key={cat} className="palette-section">
@@ -59,10 +63,15 @@ export default function Palette() {
                 const jitter = () => Math.round(Math.random() * 120);
                 addNodeOfType(spec.type, { x: 80 + jitter(), y: 80 + jitter() });
               }}
-              style={{ borderColor: categoryColor(cat) }}
+              style={{ borderColor: spec.valid === false ? "#dc2626" : categoryColor(cat) }}
             >
               <div className="palette-card-type">{spec.type}</div>
               <div className="palette-card-title">{spec.label}</div>
+              {spec.valid === false && (
+                <div style={{ color: "#dc2626", fontSize: 11, fontWeight: 700, marginTop: 2 }}>
+                  ⚠ INVALID — fix in editor before use
+                </div>
+              )}
               <PortsBlock label="Inputs"  ports={spec.inputs} />
               <PortsBlock label="Outputs" ports={spec.outputs} />
             </button>

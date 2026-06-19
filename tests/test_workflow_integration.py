@@ -59,6 +59,16 @@ def _create_graph_from(graph_def, name: str) -> str:
     return r.json()["id"]
 
 
+def _create_graph_payload(payload: dict) -> str:
+    # Create a graph straight from a raw API payload (used for graphs that embed a
+    # subgraph node, which the GraphBuilder helpers don't construct).
+    r = httpx.post(f"{BASE_URL}/graphs/", json=payload, timeout=10)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["valid"] is True, f"graph not valid: {body['validation_errors']}"
+    return body["id"]
+
+
 def _start_run(graph_id: str) -> str:
     r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", timeout=10)
     assert r.status_code == 201, r.text
@@ -110,6 +120,36 @@ def _provide_input(workflow_id: str, node_id: str, value: dict):
         timeout=10,
     )
     return r
+
+
+def _poll_for_awaiting_value(workflow_id: str, node_id: str, expected: dict,
+                             timeout: int = POLL_TIMEOUT) -> dict:
+    # Wait until `node_id`'s awaiting payload equals `expected`. After an invalid
+    # submission the workflow echoes the rejected value back into awaiting_input,
+    # so this lets the test confirm a submission was consumed before sending the
+    # next one — without it, rapid signals could collapse into a single attempt.
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = _get_status(workflow_id)
+        if (status.get("awaiting_input") or {}).get(node_id) == expected:
+            return status
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(
+        f"Timed out waiting for awaiting_input['{node_id}'] == {expected}, "
+        f"last: {(_get_status(workflow_id).get('awaiting_input') or {}).get(node_id)}"
+    )
+
+
+def _poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) -> dict:
+    # Wait until the run reaches a given terminal/live `phase` (e.g. "failed").
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = _get_status(workflow_id)
+        if last.get("phase") == phase:
+            return last
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(f"Timed out waiting for phase '{phase}', last status: {last}")
 
 
 @skip_if_offline
@@ -268,24 +308,74 @@ def test_user_input_to_non_awaiting_node_returns_409():
 
 @skip_if_offline
 def test_user_input_invalid_fails_workflow():
-    # An invalid value exhausts MAX_ATTEMPTS inside _await_input and the workflow
-    # fails with a UserInputInvalid ApplicationError. The router surfaces the
-    # culprit node id (failed_node) and the typed message.
+    # Each invalid submission is consumed and rejected while the node keeps
+    # awaiting; only after MAX_ATTEMPTS (3) *distinct* invalid submissions does
+    # _await_input give up and fail the workflow with a non-retryable
+    # UserInputInvalid ApplicationError. The router surfaces the culprit node id
+    # (failed_node) and the typed message.
     graph_id = _create_graph_from(build_v1_user_input(), "v1_user_input_bad")
     workflow_id = _start_run(graph_id)
     _poll_for_awaiting(workflow_id, "u1")
 
-    # Missing the required `name` field → config_schema validation fails.
-    r = _provide_input(workflow_id, "u1", {"number": 7})
+    # First two submissions are missing the required `name` field → rejected.
+    # Distinct `number`s let us confirm each was consumed (the node echoes the
+    # last rejected value back into awaiting_input) before sending the next, so
+    # the three attempts can't collapse into one.
+    for number in (7, 8):
+        r = _provide_input(workflow_id, "u1", {"number": number})
+        assert r.status_code == 200, r.text
+        _poll_for_awaiting_value(workflow_id, "u1", {"number": number})
+
+    # Third invalid submission exhausts the attempt budget → workflow fails.
+    r = _provide_input(workflow_id, "u1", {"number": 9})
     assert r.status_code == 200, r.text
 
-    deadline = time.time() + POLL_TIMEOUT
-    status = None
-    while time.time() < deadline:
-        status = _get_status(workflow_id)
-        if status["phase"] == "failed":
-            break
-        time.sleep(POLL_INTERVAL)
-    assert status is not None and status["phase"] == "failed", f"last status: {status}"
+    status = _poll_for_phase(workflow_id, "failed")
     assert status["failed_node"] == "u1"
     assert "UserInputInvalid" in status["message"]
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Subgraph execution
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+@skip_if_offline
+def test_graph_with_subgraph_node_runs_and_emits_terminal_output():
+    # Regression for "subgraph run → 0 completed nodes / no terminal output":
+    # GrapExecutor must seed `ready` so the trigger fires, the subgraph child
+    # workflow executes, and the downstream sink emits its terminal envelope.
+
+    # child subgraph: a lone processor exposes external in/out "p.default"
+    rc = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={"name": "child_sg", "nodes": {"p": {"id": "p", "type": "v1_proc_1"}}, "edges": []},
+        timeout=10,
+    )
+    assert rc.status_code == 201, rc.text
+    cb = rc.json()
+    assert cb["valid"] is True, cb
+    child_id = cb["id"]
+
+    # parent graph: trigger → subgraph(p.default) → sink
+    parent = {
+        "name": "parent_with_subgraph",
+        "nodes": {
+            "t1": {"id": "t1", "type": "v1_trigger_1"},
+            "sg": {"id": "sg", "type": f"base_subgraph.{child_id}", "config": {"subgraph_id": child_id}},
+            "sink": {"id": "sink", "type": "v1_sink"},
+        },
+        "edges": [
+            {"from_node_id": "t1", "from_slot": "default", "to_node_id": "sg", "to_port": "p.default"},
+            {"from_node_id": "sg", "from_slot": "p.default", "to_node_id": "sink", "to_port": "default"},
+        ],
+    }
+    graph_id = _create_graph_payload(parent)
+    workflow_id = _start_run(graph_id)
+
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+    # the sink emitted a terminal envelope → proves nodes ran (not "0 completed")
+    result = status.get("result") or {}
+    assert "sink" in result, f"expected sink terminal output, got: {result}"
+    assert result["sink"]["kind"] == "text"

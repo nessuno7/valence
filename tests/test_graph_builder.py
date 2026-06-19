@@ -8,6 +8,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from tests.helpers import build_v1_example, no_subgraph_lookup
 from app.workflow_engine.engine.executor import GrapExecutor
+from app.api.deps import MOCK_USER_ID
 
 
 def _temporal_reachable() -> bool:
@@ -188,18 +189,21 @@ def test_run_example_workflow():
             data_converter=pydantic_data_converter,
         )
         graph = build_v1_example()
+        # GrapExecutor.run(self, graph_def, user_id) takes two args now, so they
+        # must be passed via args=[...] (a bare positional only fills graph_def).
         result = await client.execute_workflow(
             GrapExecutor.run,
-            graph,
+            args=[graph, MOCK_USER_ID],
             id=f"v1-example-{uuid.uuid4()}",
             task_queue="graph-executor",
         )
         return result
 
     result = asyncio.run(_run())
-    # run() now returns the per-sink output messages keyed by sink node id
-    # (self._final_msg_to_user), not an empty dict.
+    # run() returns the per-sink terminal payloads keyed by sink node id
+    # (self._final_msg_to_user). Each sink emits a {"kind", "data"} envelope.
     assert isinstance(result, dict)
     assert "sink" in result, f"expected sink output in result: {result}"
-    assert isinstance(result["sink"], str)
-    assert "number:" in result["sink"]
+    envelope = result["sink"]
+    assert isinstance(envelope, dict) and envelope["kind"] == "text", envelope
+    assert "number:" in envelope["data"]

@@ -32,14 +32,18 @@ valid = True
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
 """
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID) -> Ok | Err:
+def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> Ok | Err:
     b = SubgraphBuilder("_", partial(get_subgraph_def, db, user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
+    # Seed the graph's own id into the ancestor path so a direct self-reference is
+    # caught on the first save (otherwise the self-edge only surfaces on the second
+    # update, once the stored copy already contains it).
+    seen = (root_id,) if root_id else ()
     # SubgraphBuilder.validate_with_errors is the recursive function, so the hard
     # errors are caught here at its top-level call (not inside the method).
     try:
-        return b.validate_with_errors()
+        return b.validate_with_errors(seen)
     except SubgraphCycleError as e:
         return Err([f"Subgraph cycle: {' -> '.join(e.cycle)}"])
     except SubgraphNotFoundError as e:
@@ -90,7 +94,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges)
-    validation = _check_structure(graph_def, db=db)
+    validation = _check_structure(graph_def, db=db, root_id=graph_id)
     valid = True
     validation_errors = []
     match validation:
@@ -109,7 +113,7 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     _validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
 
-    validation = _check_structure(graph_def, db=db)
+    validation = _check_structure(graph_def, db=db, root_id=graph_id)
     valid = True
     validation_errors = []
     match validation:

@@ -152,27 +152,36 @@ class GrapExecutor:
     
      
     async def _await_input(self, node_def, inputs):
-        tries = 0
-        while tries < self.MAX_ATTEMPTS:
-            tries = tries+1
+        # The frontend submits this node's runtime config via the provide_input
+        # signal; we re-validate every submission against the node's config_schema.
+        # An invalid submission is *consumed and rejected*, and the node keeps
+        # awaiting — its awaiting payload is updated to the rejected value so the UI
+        # (and tests) can see what was refused — until a fresh, valid submission
+        # arrives. Only after MAX_ATTEMPTS *distinct* invalid submissions does the
+        # workflow fail with a non-retryable UserInputInvalid error.
+        schema = resolve(node_def.type).contract.config_schema
+        for attempt in range(1, self.MAX_ATTEMPTS + 1):
+            # Wait for a fresh submission each attempt; pop so the next loop blocks
+            # until the user actually resubmits (never re-checks the same value).
             await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
-            config = self._provided_inputs[node_def.id]
+            config = self._provided_inputs.pop(node_def.id)
             try:
-                resolve(node_def.type).contract.config_schema.model_validate(config)
-                self._awaiting.pop(node_def.id)
-                break
+                schema.model_validate(config)
+                break  # valid → fall through and run the node
             except ValidationError as e:
-                self._awaiting.pop(node_def.id)
-                if tries >= self.MAX_ATTEMPTS:
+                if attempt >= self.MAX_ATTEMPTS:
+                    self._awaiting.pop(node_def.id, None)
                     raise ApplicationError(
                         f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
                         node_def.id, str(e),
                         type="UserInputInvalid",
                         non_retryable=True,
                     ) from e
-        
-        self._provided_inputs.pop(node_def.id) # either way must delete the inputs otherwise in loop does not ask again fro user input (condton await workflow.wait_condition(lambda: node_def.id in self._provided_inputs) always true)
-        node_def.update_config(config) # user input config that has just been appended in provide_input
+                # Keep asking: surface the rejected value, wait for a new submission.
+                self._awaiting[node_def.id] = config
+
+        self._awaiting.pop(node_def.id, None)
+        node_def.update_config(config) # user input config that has just been validated
 
         return await workflow.execute_activity(
             node_runner,
@@ -187,27 +196,33 @@ class GrapExecutor:
             self._provided_inputs[node_id] = user_input
     
     async def _await_subgraph_input(self, node_def, subgraph_id):
-        tries = 0
-        while tries < self.MAX_ATTEMPTS:
-            tries = tries+1
+        # Centralised validation for a user-input node living inside a subgraph
+        # (child workflow). The child relays the request up here via the
+        # subgraph_input signal and simply blocks; we run the SAME retry loop as
+        # _await_input so the 3-attempt budget is enforced ONCE, at the root — it is
+        # NOT multiplied per nesting level (the child must never run its own loop,
+        # otherwise a subgraph input would allow MAX_ATTEMPTS² tries). Once a valid
+        # config is collected we signal it back down to the child.
+        schema = resolve(node_def.type).contract.config_schema
+        for attempt in range(1, self.MAX_ATTEMPTS + 1):
             await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
-            config = self._provided_inputs[node_def.id]
+            config = self._provided_inputs.pop(node_def.id)
             try:
-                resolve(node_def.type).contract.config_schema.model_validate(config)
-                self._awaiting.pop(node_def.id)
+                schema.model_validate(config)
                 break
             except ValidationError as e:
-                self._awaiting.pop(node_def.id)
-                if tries >= self.MAX_ATTEMPTS:
+                if attempt >= self.MAX_ATTEMPTS:
+                    self._awaiting.pop(node_def.id, None)
                     raise ApplicationError(
                         f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
                         node_def.id, str(e),
                         type="UserInputInvalid",
                         non_retryable=True,
                     ) from e
-        
-        self._provided_inputs.pop(node_def.id) # either way must delete the inputs otherwise in loop does not ask again fro user input (condton await workflow.wait_condition(lambda: node_def.id in self._provided_inputs) always true)
-        
+                self._awaiting[node_def.id] = config
+
+        self._awaiting.pop(node_def.id, None)
+
         handle = workflow.get_external_workflow_handle_for(
             subgraph_executor.SubgraphExecutor.run,          # binds the workflow type
             subgraph_id,
@@ -265,6 +280,13 @@ class GrapExecutor:
                 self._required_ports[node_id] = set(mapping.internal_input_mapping.keys())
             else:
                 self._required_ports[node_id] = set(resolve(node_def.type).contract.input_ports.keys())
+
+        # appends all nodes whose inputs are complete to the ready list
+        # (triggers have no required ports, so inputs[trigger.id]={} satisfies them).
+        # Without this seeding the while loop below never starts → 0 nodes run.
+        for node_id, data in inputs.items():
+            if self._required_ports[node_id].issubset(data):
+                ready.append(graph_def.nodes[node_id])
 
         # async task execution (no need for topological search of DAG):
         # 1- each node_runner wrapped in asyncio task

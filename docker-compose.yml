@@ -29,7 +29,39 @@ services:
       retries: 10
       start_period: 20s
 
-  # Temporal worker for debugging use python virtual environment:  make venv-run FILE=workflow_engine/worker/run_worker.py
+  # ── Temporal worker (graph-executor task queue) ────────────────
+  #  Shares the app image AND the app_sqlite volume, so it reads/writes the
+  #  exact same application SQLite DB as the API (no split-brain). This replaces
+  #  the host `make venv-worker` flow for normal `make up` runs; the venv target
+  #  still works for debugging.
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: ai-pipeline-worker
+    restart: unless-stopped
+    depends_on:
+      temporal:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      TEMPORAL_HOST:      temporal   # internal Docker service name, not from .env
+      TEMPORAL_PORT:      ${TEMPORAL_PORT}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE}
+      DATABASE_URL:       ${DATABASE_URL}
+      APP_ENV:            ${APP_ENV}
+      PYTHONUNBUFFERED:   "1"        # stream print()/reload logs to docker logs promptly
+      # File-handling activities sign/fetch via MinIO by service name (same as app).
+      S3_ENDPOINT_URL:    "http://minio:9000"
+    # Auto-reload on source edits via watchfiles (same lib uvicorn --reload uses):
+    # restarts the worker whenever a .py file under /app/app changes.
+    command: ["watchfiles", "--filter", "python",
+              "python -m app.workflow_engine.worker.run_worker", "app"]
+    volumes:
+      - .:/app                  # mount source for hot-reload
+      - app_sqlite:/app/data    # SHARE the application SQLite DB with the app
 
   # ── FastAPI application + Temporal workers ─────────────────────
   app:

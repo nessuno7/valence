@@ -151,6 +151,8 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
         "outputs": outputs,
         "configFields": [],
         "subgraph_id": subgraph_id,
+        # mapping is None ⇒ the subgraph was last saved invalid; the palette flags it.
+        "valid": mapping is not None,
     }
 
 

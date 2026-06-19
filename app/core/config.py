@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     # searches for these variables in .env (case-insensitive)
     database_url: str
     temporal_host: str
+    temporal_port: int = 7233
     mock_user_id: str = "user_dev_001"  # removed when real auth added
     s3_endpoint_url: str
     # Browser-facing endpoint, used ONLY to sign presigned URLs. Lets the app sign

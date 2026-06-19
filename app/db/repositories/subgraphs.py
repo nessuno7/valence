@@ -6,7 +6,7 @@ from app.workflow_engine.core.subgraph_def import SubgraphDef, InternalMapping
 
 
 def save_graph(db: Session, *, user_id: str, name: str, graph_def: SubgraphDef) -> SubgraphDefinition:
-    dumped = graph_def.model_dump()
+    dumped = graph_def.model_dump(mode="json")  # JSON-safe: sets -> lists for the JSON columns
     row = SubgraphDefinition(
         id=str(uuid.uuid4()),
         user_id=user_id,
@@ -51,7 +51,7 @@ def update_graph(db: Session, *, user_id: str, graph_id: str, name: str, graph_d
     row = get_graph(db, user_id=user_id, graph_id=graph_id)
     if row is None:
         return None
-    dumped = graph_def.model_dump()
+    dumped = graph_def.model_dump(mode="json")  # JSON-safe: sets -> lists for the JSON columns
     row.name = name
     row.nodes = dumped["nodes"]
     row.edges = dumped["edges"]
