@@ -68,11 +68,28 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
     _validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
-    valid, validation_errors = _check_structure(graph_def, db)
+
+    # Prune edges left dangling by a changed subgraph boundary (the canvas can't render
+    # them — invisible deadweight the user can't remove) and re-validate on the cleaned
+    # set. Done only here on save, so the pruned edges are persisted and every later
+    # read (GET, start_run) sees them. prune_dead_edges is a no-op when validation
+    # short-circuited on a cycle / missing subgraph, so a hard error never prunes.
+    b = GraphBuilder("_", partial(get_subgraph_def, db, MOCK_USER_ID))
+    b._nodes = graph_def.nodes
+    b._edges = graph_def.edges
+    validation_errors = b.validate_with_errors()
+    if b.prune_dead_edges():
+        graph_def.edges = b._edges
+        b = GraphBuilder("_", partial(get_subgraph_def, db, MOCK_USER_ID))
+        b._nodes = graph_def.nodes
+        b._edges = graph_def.edges
+        validation_errors = b.validate_with_errors()
+    valid = not validation_errors
+
     row = graphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+    return {"id": row.id, "name": row.name, "edges": row.edges, "valid": valid, "validation_errors": validation_errors}
 
 
 @router.delete("/{graph_id}", status_code=204)

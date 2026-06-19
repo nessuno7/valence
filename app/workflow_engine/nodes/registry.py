@@ -19,9 +19,17 @@ def register_node(type_name: str):
 # finds an existing node by name -> might chnage to uuid4
 
 def resolve(type_name: str) -> type[BaseNode]:
-    if type_name not in _registry:
-        raise KeyError(f"No node type registered: {type_name}")
-    return _registry[type_name]
+    if type_name in _registry:
+        return _registry[type_name]
+    # Subgraph nodes use the convention "base_subgraph.{subgraph_id}" so each saved
+    # subgraph is a distinct catalog type for the frontend. They all resolve to the
+    # class registered under the prefix (the specific subgraph rides in
+    # config["subgraph_id"]). Exact matches above always win, so ordinary node types
+    # — which never contain a "." — are unaffected.
+    base = type_name.split(".", 1)[0]
+    if base in _registry:
+        return _registry[base]
+    raise KeyError(f"No node type registered: {type_name}")
 
 
 # all registered (type_name -> class) pairs, in registration order.

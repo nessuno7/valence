@@ -247,9 +247,9 @@ class GrapExecutor:
 
         previous_subgraphs: dict[str, SubgraphDef] = {}
 
-        ready: list[NodeDef] = graph_def.find_triggers()
+        ready: list[NodeDef] = []
         inputs: dict[str, dict] = {}
-        for trigger in ready:
+        for trigger in graph_def.find_triggers():
             inputs[trigger.id] = {} # initially set as {} as triggers needs no input
 
         for node_id, node_def in graph_def.nodes.items():

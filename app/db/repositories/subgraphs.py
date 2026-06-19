@@ -29,8 +29,8 @@ def get_graph(db: Session, *, user_id: str, graph_id: str) -> SubgraphDefinition
     )
 
 
-def list_valid_graphss(db: Session, *, user_id: str) -> list[str]:
-    rows = db.query(SubgraphDefinition.id).filter(...).all()
+def list_valid_graphs(db: Session, *, user_id: str) -> list[str]:
+    rows = db.query(SubgraphDefinition).filter_by(user_id=user_id).all()
     return [r.id for r in rows]
 
 def get_subgraph_def(db: Session, user_id: str, graph_id: str) -> SubgraphDef | None:

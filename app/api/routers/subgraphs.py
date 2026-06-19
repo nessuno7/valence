@@ -7,7 +7,7 @@ from app.db.session import get_db
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.db.repositories.subgraphs import get_subgraph_def
 from app.api.deps import MOCK_USER_ID
-from app.workflow_engine.core.subgraph_def import SubgraphDef
+from app.workflow_engine.core.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.nodes.registry import resolve
@@ -32,12 +32,18 @@ valid = True
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
 """
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID) -> Ok | Err: 
+def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID) -> Ok | Err:
     b = SubgraphBuilder("_", partial(get_subgraph_def, db, user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
-    res = b.validate_with_errors()
-    return res
+    # SubgraphBuilder.validate_with_errors is the recursive function, so the hard
+    # errors are caught here at its top-level call (not inside the method).
+    try:
+        return b.validate_with_errors()
+    except SubgraphCycleError as e:
+        return Err([f"Subgraph cycle: {' -> '.join(e.cycle)}"])
+    except SubgraphNotFoundError as e:
+        return Err([f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"])
 
 
 class GraphPayload(BaseModel):
@@ -62,7 +68,7 @@ def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     valid = True
     validation_errors = []
     match validation:
-        case Ok(internal_mapping):
+        case Ok(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None
@@ -88,7 +94,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
     valid = True
     validation_errors = []
     match validation:
-        case Ok(internal_mapping):
+        case Ok(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None
@@ -107,7 +113,7 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     valid = True
     validation_errors = []
     match validation:
-        case Ok(internal_mapping):
+        case Ok(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None

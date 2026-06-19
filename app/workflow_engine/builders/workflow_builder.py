@@ -27,9 +27,9 @@ from ..core.graph_meta import GraphMeta
 from ..nodes.file import BaseFileNode
 from pydantic import BaseModel
 from ..nodes.subgraph import BaseSubgraphNode
-from .subgraph_builder import SubgraphBuilder
+from .subgraph_builder import SubgraphBuilder, Ok, Err
 from functools import partial
-from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphMappingNotSavedError
+from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphMappingNotSavedError, SubgraphCycleError
 
 class GraphBuilder:
     def __init__(self, name: str, func):
@@ -63,34 +63,63 @@ class GraphBuilder:
         return [
             node_id for node_id, node_def in self._nodes.items()
             if issubclass(resolve(node_def.type), BaseFileNode)
-        ]
-    
-    def recursive_schema_population(self):
+        ] 
+
+    def define_internal_mapping(self, _seen) -> None | Err: # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time
         for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
-                nested_sub = self._get_subgraph_def(node_def.config["subgraph_id"])
-
+                sid = node_def.config["subgraph_id"]
+                if sid in _seen:                                   # ← it's an ancestor of itself
+                    # _seen is the ordered path of ancestors; slice from the first
+                    # occurrence of sid to get the exact loop (excludes ancestors
+                    # that aren't part of the cycle).
+                    raise SubgraphCycleError(list(_seen[_seen.index(sid):]) + [sid])
+                nested_sub = self._get_subgraph_def(sid)
                 if nested_sub is None:
-                    raise SubgraphNotFoundError(f"subgraph '{node_def.config['subgraph_id']}' not found")
-                
-                nest_builder = SubgraphBuilder("_", self._get_subgraph_def)
-                nest_builder._nodes = nested_sub.nodes
-                nest_builder._edges = nested_sub.edges
+                    raise SubgraphNotFoundError(sid)
 
-                if nested_sub.mapping is None:
-                    raise SubgraphMappingNotSavedError(f"subgraph '{node_def.config['subgraph_id']}' has no saved internal mapping")
-                nest_builder._internal_mapping = nested_sub.mapping
-                
-                nest_builder.recursive_schema_population() # once that the schema is built I can populate the self._subgraph_schema
+                sub_builder = SubgraphBuilder("_", self._get_subgraph_def) # recursing now to find the actual mapping
+                sub_builder._edges = nested_sub.edges
+                sub_builder._nodes = nested_sub.nodes
 
-                self._all_input_schemas[node_id] = nest_builder._subgraph_schema.external_input_ports # node_id.port is the name of the port
-                self._all_output_schemas[node_id] = nest_builder._subgraph_schema.external_output_slots
+                match sub_builder.validate_with_errors(_seen + (sid,)):
+                    case Ok(schema, _):
+                        self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
+                        self._all_output_schemas[node_id] = schema.external_output_slots
+                    case Err(err):
+                        return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])                
             else:
-                self._all_input_schemas[node_id] = node_type.contract.input_ports
+                self._all_input_schemas[node_id] = node_type.contract.input_ports # consider savng the types of subgrphs edge on db or under dict for nodes UX
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
-        # self.populate_subgraph_schema() # populate the subgraph schema, nont neede for normal graph
-    
+
+        return None
+
+    def prune_dead_edges(self) -> list[EdgeDef]:
+        """Drop edges wired to a port/slot that no longer exists — e.g. a referenced
+        subgraph changed its boundary, leaving an edge pointing at a vanished port.
+        The canvas can't render such an edge, so it's invisible deadweight the user
+        can't remove. Mutates self._edges; returns the removed edges.
+
+        No-op unless every node's ports were resolved into the schema maps (i.e.
+        validation didn't short-circuit on a cycle / missing subgraph) — otherwise we
+        can't tell a dead edge from one whose endpoint we simply never resolved.
+        Call after validate_with_errors / define_internal_mapping."""
+        if not (self._all_input_schemas.keys() >= self._nodes.keys()
+                and self._all_output_schemas.keys() >= self._nodes.keys()):
+            return []
+        kept: list[EdgeDef] = []
+        removed: list[EdgeDef] = []
+        for e in self._edges:
+            out = self._all_output_schemas.get(e.from_node_id, {})
+            inp = self._all_input_schemas.get(e.to_node_id, {})
+            if e.from_slot in out and e.to_port in inp:
+                kept.append(e)
+            else:
+                removed.append(e)
+        self._edges = kept
+        return removed
+
     def validate_with_errors(self) -> list[str]:
         """
         Full scan — collects every problem and returns them as strings. Empty list means valid.
@@ -99,8 +128,18 @@ class GraphBuilder:
         # recursive_schema_population raises SubgraphNotFoundError / SubgraphMappingNotSavedError
         # when a nested subgraph is missing or was saved without a mapping. Those are hard
         # errors, not validation findings — let them propagate; do NOT continue validating.
-        self.recursive_schema_population()
-        
+        # Cycle / missing-subgraph are serious config errors — they short-circuit
+        # and are surfaced alone (caught here at the top, since GraphBuilder is never
+        # recursive). The recursive SubgraphBuilder keeps raising them untouched.
+        try:
+            match self.define_internal_mapping(()):
+                case Err(err):
+                    return err
+        except SubgraphCycleError as e:
+            return [f"Subgraph cycle: {' -> '.join(e.cycle)}"]
+        except SubgraphNotFoundError as e:
+            return [f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"]
+
         errors = []
         t = False
         s = False

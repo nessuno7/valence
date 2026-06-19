@@ -16,6 +16,11 @@ from .registry import all_nodes, resolve
 from .file import BaseFileNode
 from .sink import BaseCloudSinkNode
 from .subgraph import BaseSubgraphNode
+from app.db.repositories.subgraphs import list_graphs
+from app.db.session import SessionLocal
+from ..core.subgraph_def import SubgraphDef
+from functools import lru_cache
+
 # TODO: handle missing schema in subgraph (mus fecth from db)
 
 def _type_name(annotation) -> str:
@@ -102,17 +107,13 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         return spec
     
 
-# must call this fucnton every time a subgraph gets updates
-# or leave it up to user to find graphs that used to work to not work anymore
-
-def build_catalog() -> dict:
+# Static node types come from the registry and never change at runtime, so build
+# the palette once and cache it. Only the dynamic (subgraph) catalog is rebuilt
+# per request — see build_dynamic_catalog.
+@lru_cache(maxsize=1)
+def build_static_catalog() -> dict:
     """Full node palette: ordered categories + every registered node's spec."""
-    nodes = [_build_spec(name, cls) for name, cls in all_nodes().items() if not issubclass(cls, BaseSubgraphNode)]
-
-    subgraph_ids = get_subgraph_def()
-    # from subgraph_ids build the subgraphs
-    # for each subgraph add it as a node type (you can get the port names from the internal mapping)
-
+    nodes = [_build_spec(name, cls) for name, cls in all_nodes().items() if not issubclass(cls, BaseSubgraphNode)]     
 
     # Category order = first appearance in registration order (see
     # nodes/__init__.py import order). No hand-maintained list to keep in sync.
@@ -122,3 +123,48 @@ def build_catalog() -> dict:
             categories.append(spec["category"])
 
     return {"categories": categories, "nodes": nodes}
+
+
+def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str) -> dict:
+    # Each subgraph gets a distinct catalog type "base_subgraph.{subgraph_id}" so the
+    # frontend tells them apart by type; on the backend resolve() maps that back to the
+    # registered "base_subgraph" class (the specific subgraph rides in
+    # config["subgraph_id"]). Ports come from the saved boundary mapping; a subgraph
+    # saved invalid has mapping=None → no ports (it can still be a self-contained
+    # trigger→sink subgraph that only emits to the UX terminal).
+    mapping = subgraph_def.mapping
+    inputs = [
+        {"name": port, "fields": []}
+        for port in (mapping.internal_input_mapping if mapping else {})
+    ]
+    outputs = [
+        {"name": slot, "fields": []}
+        for slot in (mapping.internal_output_mapping if mapping else {})
+    ]
+
+    return {
+        "type": f"base_subgraph.{subgraph_id}",
+        "category": "subgraph",
+        "label": name,
+        "description": BaseSubgraphNode.description,
+        "inputs": inputs,
+        "outputs": outputs,
+        "configFields": [],
+        "subgraph_id": subgraph_id,
+    }
+
+
+def build_dynamic_catalog(user_id: str) -> dict:
+    """Subgraph palette — rebuilt every call so it reflects the current rows
+    (additions, edits, deletes). Lists ALL of the user's subgraphs regardless of
+    validity; invalid ones still show (port-less when mapping is None) and only get
+    flagged when a graph that uses them is validated/saved."""
+    nodes = []
+    with SessionLocal() as db:
+        for row in list_graphs(db, user_id=user_id):
+            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, mapping=row.mapping)
+            nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
+
+    categories = ["subgraph"] if nodes else []
+    return {"categories": categories, "nodes": nodes}
+

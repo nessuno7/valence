@@ -6,13 +6,19 @@ from dataclasses import dataclass, field
 
 class SubgraphNotFoundError(Exception):
     """A node references a subgraph id that does not exist."""
+    def __init__(self, subgraph_id: str):
+        self.subgraph_id = subgraph_id
+        super().__init__(f"subgraph '{subgraph_id}' not found")
 
 
 class SubgraphMappingNotSavedError(Exception):
     """A nested subgraph exists but has no saved internal mapping (it was saved invalid)."""
 
 class SubgraphCycleError(Exception):
-    """A subgraph transitively contains itself."""
+    """A subgraph transitively contains itself. `cycle` is the ordered loop of subgraph ids."""
+    def __init__(self, cycle: list[str]):
+        self.cycle = cycle
+        super().__init__("subgraph cycle: " + " -> ".join(cycle))
     
 '''
 Wrapper to define a graph

@@ -198,9 +198,9 @@ class SubgraphExecutor:
     async def run(self, subgraph_def: SubgraphDef, subgraph_inputs: dict, previous_subgraphs: dict[str, SubgraphDef], user_id: str) -> dict[str, dict]:
         self.initialize_all_dicts(subgraph_def)
 
-        ready: list[NodeDef] = subgraph_def.find_triggers()
+        ready: list[NodeDef] = []
         inputs: dict[str, dict] = {}
-        for trigger in ready:
+        for trigger in subgraph_def.find_triggers():
             inputs[trigger.id] = {} # initially set as {} as triggers needs no input
 
         for port, data in subgraph_inputs.items(): # ort will be in the form: "node_id.port"
