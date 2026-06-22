@@ -1,93 +1,197 @@
 # ai-pipeline
 
+A visual **workflow engine**: users build node-based pipelines (DAGs) on a React
+canvas, and the backend executes them durably on **Temporal**. Nodes are typed
+(Pydantic contracts); edges are validated for schema compatibility before a run.
+The headline feature in active development is **subgraphs** — reusable pipelines
+that can be dropped into another graph as a single node and run as a Temporal
+**child workflow**.
 
+> This README is written primarily as a context primer (for humans and for
+> Claude across sessions). It reflects the state on branch `master` as of the
+> subgraph work ("Partially tested subgraphs").
 
-## Getting started
+---
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Tech stack
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- **Backend:** Python 3.14, FastAPI (`app/main.py`, routers under `app/api/routers`),
+  Temporal (`temporalio`) for durable workflow execution, SQLAlchemy + Pydantic.
+- **Workflow engine:** `app/workflow_engine/` (the heart of the project).
+- **Storage:** S3-compatible object store (`app/cloud_storage/object_store.py`) for
+  file intermediates and outputs; a relational DB for graphs/subgraphs/runs.
+- **Frontend:** React + TypeScript + Vite + React Flow (`frontend/src/`). The node
+  palette is generated from the backend catalog — no hand-maintained mirror.
+- **Worker:** `app/workflow_engine/worker/run_worker.py` hosts the Temporal worker
+  (registers the workflows + activities).
 
-## Add your files
+---
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## Core concepts & data model
 
-```
-cd existing_repo
-git remote add origin https://gitlab.com/coriweb/ai-pipeline.git
-git branch -M master
-git push -uf origin master
-```
+### Nodes (`app/workflow_engine/`)
+- **`core/contract.py` — `NodeContract`**: declares a node's typed boundary:
+  - `input_ports: dict[str, type[BaseModel]]` — port name → Pydantic schema. ALL
+    input ports must be satisfied before a node runs.
+  - `output_slots: dict[str, type[BaseModel]]` — slot name → its own schema (slots
+    can carry different shapes, e.g. a gate's `geq`/`les`). Single-output nodes use
+    `{"default": Model}`. Sinks have `output_slots={}` (no edges out).
+  - `config_schema: type[BaseModel] | None` — user-supplied config.
+- **`nodes/base.py` — `BaseNode`** (ABC): `parse_inputs`/`parse_config` validate
+  against the contract; `execute(inputs, configs)` is the node body; `file_keygen`
+  scopes intermediates under `runs/{root_run_id}/…` (see "File scoping" below).
+  Carries UI metadata (`category`, `label`, `description`, `config_labels`).
+- **Node families** (`app/workflow_engine/nodes/`): `trigger`, `processor`, `gate`,
+  `merger`, `loop`, `user` (awaits user input), `file` (file upload trigger),
+  `sink` / cloud sink, `subgraph`. Each concrete node `@register_node("v1_…")`s
+  itself into the registry (`nodes/registry.py`, `resolve()` maps type-string →
+  class). Contracts live in `schemas/common_contracts.py` and `schemas/file_schema.py`.
+- **Loop nodes** use fixed port names `start` (iter 1) and `loop` (iter ≥2), and
+  slots `break`/`continue`. The executor special-cases them (see below).
 
-## Integrate with your tools
+### Graph definitions (`core/`)
+- **`node.py` — `NodeDef`**: `{id, type, config}`. For a subgraph node,
+  `config["subgraph_id"]` points at the referenced subgraph.
+- **`edge.py` — `EdgeDef`**: `{from_node_id, from_slot, to_node_id, to_port}`.
+- **`graph_def.py` — `GraphDef`** / **`subgraph_def.py` — `SubgraphDef`**: hold
+  `nodes: dict[id, NodeDef]` + `edges: list[EdgeDef]`. Helpers: `find_triggers()`
+  (nodes with no incoming edge), `next_node_ids()`, `slot_port_map(from,to)`.
+- **`SubgraphDef` extras**: `sub_schema: SubgraphSchema` and `mapping:
+  InternalMapping` (both resolved by the builder, persisted to DB).
+  - `SubgraphSchema.external_input_ports` / `external_output_slots`: the subgraph's
+    *boundary* — keyed by the string `"{inner_node_id}.{port_or_slot}"`, value is the
+    Pydantic schema.
+  - `InternalMapping.internal_input_mapping` / `internal_output_mapping`: maps each
+    boundary key `"{inner_node_id}.{port}"` → `InputKey/OutputKey(node_id, port/slot)`,
+    i.e. which inner node+port an external port routes to. Also `terminal_outputs`
+    (inner sink ids).
 
-* [Set up project integrations](https://gitlab.com/coriweb/ai-pipeline/-/settings/integrations)
+### Builders (`builders/`)
+- **`workflow_builder.py` — `GraphBuilder`** (top-level graph) and
+  **`subgraph_builder.py` — `SubgraphBuilder`** (reusable subgraph).
+- `validate_with_errors()` collects ALL problems as strings (empty ⇒ valid):
+  checks config validity, **edge schema compatibility** (`from` slot schema must be
+  the *same object* as `to` port schema), unconnected ports/slots, invalid cycles
+  (a cycle is only legal if a loop node properly drives it), and presence of a
+  trigger/start and a sink/output.
+- **Subgraph boundary inference** (`define_internal_mapping`): any inner port/slot
+  with no internal edge becomes an *external* boundary port/slot named
+  `"{inner_node_id}.{port}"`. It recurses into nested subgraph nodes (resolving each
+  via `_get_subgraph_def`), detects **subgraph cycles** (`SubgraphCycleError`), and
+  builds `_all_input_schemas` / `_all_output_schemas` per node (subgraph nodes have
+  no `.contract`, so their ports come from the nested boundary). `prune_dead_edges()`
+  drops edges pointing at boundary ports that vanished after a subgraph edit.
+- **Nested naming**: boundary keys compose left-to-right — a port exposed through two
+  levels looks like `"outerNode.innerNode.port"`.
 
-## Collaborate with your team
+### Catalog (`nodes/catalog.py`)
+Introspects the registry + contracts into JSON for the frontend palette
+(`GET /node-types`). `build_static_catalog()` is cached (registry never changes at
+runtime). `build_dynamic_catalog(user_id)` is rebuilt per request and lists the
+user's subgraphs as palette nodes typed `base_subgraph.{subgraph_id}` — their
+input/output port *names* come from the saved `InternalMapping` keys
+(`"{inner_node_id}.{port}"`). `resolve()` maps that type back to the registered
+`base_subgraph` class; the specific subgraph rides in `config["subgraph_id"]`.
+`valid: mapping is not None` flags subgraphs last saved invalid.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+---
 
-## Test and Deploy
+## Execution (`engine/`)
 
-Use the built-in continuous integration in GitLab.
+Two workflow classes, **same scheduling loop**:
+- **`executor.py` — `GraphExecutor`**: the ROOT workflow (`run(graph_def, user_id)`).
+- **`subgraph_executor.py` — `SubgraphExecutor`**: a subgraph run as a CHILD
+  workflow (`run(subgraph_def, subgraph_inputs, previous_subgraphs, user_id,
+  root_node_id)`).
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+### Scheduling loop (both executors)
+Not a topological sort — a readiness-driven async loop:
+1. Seed `inputs[trigger.id] = {}` for triggers; seed `_required_ports[node]` (a
+   normal node's = its contract input ports; a subgraph node's = the nested
+   subgraph's `internal_input_mapping.keys()`).
+2. A node is **ready** when `_required_ports[node].issubset(inputs[node])`.
+3. Each ready node is wrapped in an `asyncio.Task`:
+   - subgraph node → `start_child_workflow(SubgraphExecutor.run, …)` (child handle
+     tracked; `ParentClosePolicy.REQUEST_CANCEL` so the tree tears down together);
+   - loop node → `node_runner` with `loop_count`;
+   - user-input node → `_await_input` (blocks on a `provide_input` signal);
+   - else → `node_runner` activity.
+4. `workflow.wait(FIRST_COMPLETED)` (also races a force-pause waiter). On completion,
+   map the finished node's `output` to downstream ports via `slot_port_map`, merge
+   into `inputs[to_node]`, and enqueue newly-ready nodes. Loops are special-cased
+   (re-enqueued on any input; `loop` input is popped each iteration so they
+   hot-restart). Loop until no ready/pending tasks remain.
 
-***
+### node_runner (`activities/node_runner.py`)
+The activity that actually runs a node: `resolve(type)()`, sets `_run_id`, calls
+`execute`. `ValidationError` and missing-object `ClientError` → non-retryable
+`ApplicationError`; transient storage errors retry (max 3 attempts).
 
-# Editing this README
+### Pause / resume / cancel
+- **soft pause**: stop launching new tasks, let in-flight finish.
+- **force pause**: cancel in-flight activity tasks, re-queue them, park until resume.
+  Child workflows are signalled (not cancelled directly).
+- Signals propagate to children via stored handles. (Full tree cancel-on-terminate
+  is a known TODO — see `text-files/important-modifications-2026-06-16.md` #2.)
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### Subgraph input/output wiring (the child-node boundary)
+- **Into a child**: the parent passes `inputs[subgraph_node_id]` as `subgraph_inputs`.
+  Its keys are boundary names `"{inner_node_id}.{port}"` (because the parent's edges
+  target those catalog port names, and `_required_ports` expects them). The child's
+  `run()` does: `input_key = mapping.internal_input_mapping["{inner}.{port}"]` then
+  `inputs[input_key.node_id][input_key.port] = data` — routing each external input to
+  the correct inner node+port. Nesting composes the same way.
+- **Out of a child**: the child returns
+  `{"output": workflow_output, "message": sink_payloads, "updated_subgraph_list":
+  previous_subgraphs}`. `output` is keyed by boundary slot `"{inner}.{slot}"`; the
+  parent maps those onward. Inner sink payloads are surfaced to the user prefixed by
+  the subgraph node id (`"{subgraph_node_id}.{inner_sink_id}"`).
+- **`previous_subgraphs`** is a cache of already-fetched `SubgraphDef`s threaded
+  through the tree so nested subgraphs aren't re-fetched from the DB.
+- **User input inside a subgraph** (WIP, change #3): the child relays a
+  `subgraph_input` signal up to the ROOT, which runs the single 3-attempt validation
+  loop and signals the validated config back down via `provide_input`. The root keys
+  these awaiting requests by `root_node_id` (a `deque` queue).
 
-## Suggestions for a good README
+### File scoping (important subtlety)
+All file intermediates live under `runs/{ROOT_run_id}/…` — the SAME prefix at every
+nesting level (set via `_run_id`, threaded into `file_keygen`). Only the ROOT cleans
+up (`cleanup_run_files`); child `_cleanup_files()` is a deliberate no-op, otherwise a
+file produced inside a child and read by a parent sink would be deleted too early.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+---
 
-## Name
-Choose a self-explaining name for your project.
+## API (`app/api/routers/`)
+- `graphs.py` — CRUD + validate top-level graphs.
+- `subgraphs.py` — CRUD + validate subgraphs (persists `mapping`).
+- `node_types.py` — serves the catalog (static + dynamic/subgraph palette).
+- `workflow_runs.py` — start/query/pause/resume/terminate runs, `provide_input`,
+  status; reads live state from the workflow `status()` query and terminal state from
+  Temporal.
+- `cloud_files.py` — file upload/download (presigned), backs file trigger/sink nodes.
+- `layouts.py` — canvas layout persistence.
+- DB access via `app/db/repositories/` (`graphs`, `subgraphs`, `workflow_runs`,
+  `cloud_files`); models in `app/db/models.py`.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Frontend (`frontend/src/`)
+- `nodes/catalog.ts` — `NodeSpec` shape (mirrors backend catalog JSON).
+- `nodes/PipelineNode.tsx` — renders a node with its input/output handles.
+- `components/` — `Palette`, `Canvas`, `NodeConfigForm`, `RunControls`, `InputModal`
+  (user-input prompts), `ValidationErrors`, `FileUploadField`, etc.
+- `store/useGraphStore.ts` — graph state; `api/client.ts` + `api/types.ts` — backend
+  client.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+---
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## Running / testing
+- Tests: `tests/` (`test_graph_builder.py`, `test_workflow_integration.py`,
+  `conftest.py`). Run with `pytest`.
+- Worker: run `app/workflow_engine/worker/run_worker.py` against a Temporal server.
+- API: `uvicorn app.main:app` (FastAPI).
+- Frontend: `cd frontend && npm install && npm run dev` (Vite).
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Where things are still in flux
+See `text-files/important-modifications-2026-06-16.md` for three planned changes:
+1. (Mostly done) per-slot output schemas — `output_slots` is now a dict.
+2. Full workflow-tree cancellation on terminate/force-pause.
+3. User input from inside a child workflow (signal up to parent) — partially wired.

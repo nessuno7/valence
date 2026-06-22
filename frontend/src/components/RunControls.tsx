@@ -276,23 +276,30 @@ export default function RunControls() {
           <div className="run-output">
             <strong>Output:</strong>
             <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-              {Object.entries(run.result).map(([nodeId, val]) => (
+              {Object.entries(run.result).map(([nodeId, fields]) => (
                 <li key={nodeId} className="small">
-                  <code>{nodeId}</code>:{" "}
-                  {isFileOutput(val) ? (
-                    <>
-                      {val.filename}{" "}
-                      <button
-                        className="link-button"
-                        onClick={() => handleDownload(nodeId)}
-                        title={`Download ${val.filename}`}
-                      >
-                        ⬇ Download
-                      </button>
-                    </>
-                  ) : (
-                    String(val)
-                  )}
+                  <code>{nodeId}</code>
+                  <ul style={{ margin: "2px 0 0", paddingLeft: 16 }}>
+                    {Object.entries(fields).map(([fname, fval]) => (
+                      <li key={fname} className="small">
+                        <strong>{fname}</strong>:{" "}
+                        {isFileOutput(fval) ? (
+                          <>
+                            {fval.filename}{" "}
+                            <button
+                              className="link-button"
+                              onClick={() => handleDownload(nodeId)}
+                              title={`Download ${fval.filename}`}
+                            >
+                              ⬇ Download
+                            </button>
+                          </>
+                        ) : (
+                          String(fval)
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </li>
               ))}
             </ul>

@@ -100,6 +100,11 @@ const TINT: Record<NonNullable<PipelineNodeData["runTint"]>, string> = {
 };
 
 export default function PipelineNode({ id, data, selected }: NodeProps<PipelineNode>) {
+  // Subscribe to catalogVersion so the node re-renders when the catalog is
+  // (re)loaded — otherwise getSpec() is read once and a subgraph node keeps a
+  // stale spec (blank name) after its subgraph is created/renamed. Mirrors Palette.
+  // (Consumed via data-catalog-version on the wrapper below so it isn't unused.)
+  const catalogVersion = useGraphStore((s) => s.catalogVersion);
   const spec = getSpec(data.nodeType);
   const toggleNodePorts = useGraphStore((s) => s.toggleNodePorts);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -171,6 +176,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
   return (
     <div
       className={isInvalid ? "pn pn-invalid" : "pn"}
+      data-catalog-version={catalogVersion}
       style={{
         border: `${borderWidth}px solid ${borderColor}`,
         borderRadius: 8,
@@ -218,7 +224,9 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
         {spec.label}
       </div>
       <div className="pn-type" style={{ fontSize: 10, color: "#6b7280" }}>
-        {spec.type}
+        {/* Subgraph types are "base_subgraph.{uuid}" — show just the family so the
+            raw id doesn't leak; the title above already shows the subgraph name. */}
+        {spec.subgraph_id ? "base_subgraph" : spec.type}
       </div>
 
       <NodeTooltip spec={spec} />

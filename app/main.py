@@ -11,7 +11,7 @@ import os
 from pydantic import ValidationError
 from pathlib import Path
 
-from app.workflow_engine.engine.executor import GrapExecutor
+from app.workflow_engine.engine.executor import GraphExecutor
 from app.db.session import create_tables
 from app.api.routers.graphs import router as graphs_router
 from app.api.routers.workflow_runs import router as runs_router
@@ -70,7 +70,7 @@ async def debug_start_workflow(request: Request):
     from tests.helpers import build_v1_example  # lazy import — test helper, debug endpoint only
     graph = build_v1_example()
     handle = await request.app.state.temporal.start_workflow(
-        GrapExecutor.run,
+        GraphExecutor.run,
         graph,
         id=f"v1-example-{uuid.uuid4()}",
         task_queue="graph-executor",

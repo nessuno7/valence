@@ -9,7 +9,7 @@ import {
   type Connection,
   addEdge,
 } from "@xyflow/react";
-import type { EdgeDef, GraphPayload, NodeDef, OutputValue, RunPhaseBackend } from "../api/types";
+import type { AwaitingEntry, EdgeDef, GraphPayload, NodeDef, RunPhaseBackend, SinkOutput } from "../api/types";
 import { getSpec } from "../nodes/catalog";
 import type { PipelineNodeData } from "../nodes";
 
@@ -27,14 +27,14 @@ export type RunState = {
   // Per-node id lists for canvas tinting. Empty arrays = no tint (white).
   pendingNodeIds: string[];
   completedNodeIds: string[];
-  // User-input nodes currently blocking on the user: node_id -> the upstream
-  // payload that arrived at the node. Key present = awaiting (grey + clickable).
-  awaitingInput: Record<string, Record<string, unknown>>;
+  // User-input nodes currently blocking on the user: node_id -> the awaiting
+  // envelope ({ incoming, node_type }). Key present = awaiting (grey + clickable).
+  awaitingInput: Record<string, AwaitingEntry>;
   // For a failed run: the node id that raised (shown in the failure banner).
   failedNode: string | null;
   // For a completed run: sink node id → that sink's output (message string, or a
   // FileRef for cloud-output sinks). Shown under the status string. Null when not completed.
-  result: Record<string, OutputValue> | null;
+  result: Record<string, SinkOutput> | null;
   error: string | null;
 };
 
@@ -116,9 +116,9 @@ type StoreState = {
     pending: number,
     pendingNodes: string[],
     completedNodes: string[],
-    awaitingInput: Record<string, Record<string, unknown>>,
+    awaitingInput: Record<string, AwaitingEntry>,
     failedNode: string | null,
-    result: Record<string, OutputValue> | null,
+    result: Record<string, SinkOutput> | null,
   ) => void;
   setRunError: (msg: string) => void;
   resetRun: () => void;

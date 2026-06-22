@@ -49,7 +49,7 @@ v1_merger_cntr = NodeContract(
 
 # sink: last node of the chain, outputs data to terminal.
 # A sink has no graph edges out, so output_slots is empty. Its terminal payload
-# (what's shown to the user) travels out-of-band as a {"kind", "data"} envelope —
+# (what's shown to the user) travels out-of-band as a dict of named fields —
 # see the sink nodes' execute() and the executor's is_sink branch.
 v1_sink_cntr = NodeContract(
     input_ports={"default": TriggerOutput},

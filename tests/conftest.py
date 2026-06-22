@@ -11,7 +11,7 @@ from temporalio.client import WorkflowExecutionStatus
 from app.db.models import Base
 from app.db.session import get_db
 from app.main import app
-from app.workflow_engine.engine.executor import GrapExecutor
+from app.workflow_engine.engine.executor import GraphExecutor
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def db(db_engine):
 @pytest.fixture
 def mock_temporal():
     async def _query(q, **kw):
-        if q == GrapExecutor.status:
+        if q == GraphExecutor.status:
             # Mirror the new structured shape from executor.status()
             return {
                 "phase": "running",

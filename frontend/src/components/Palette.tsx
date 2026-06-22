@@ -65,7 +65,9 @@ export default function Palette() {
               }}
               style={{ borderColor: spec.valid === false ? "#dc2626" : categoryColor(cat) }}
             >
-              <div className="palette-card-type">{spec.type}</div>
+              {/* Subgraph types are "base_subgraph.{uuid}" — show just the family;
+                  the title below shows the subgraph name. */}
+              <div className="palette-card-type">{spec.subgraph_id ? "base_subgraph" : spec.type}</div>
               <div className="palette-card-title">{spec.label}</div>
               {spec.valid === false && (
                 <div style={{ color: "#dc2626", fontSize: 11, fontWeight: 700, marginTop: 2 }}>

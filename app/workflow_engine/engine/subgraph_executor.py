@@ -5,8 +5,7 @@ Main workflow
 from temporalio import workflow
 from datetime import timedelta
 import asyncio
-from pydantic import ValidationError 
-from uuid import uuid4
+from pydantic import ValidationError
 from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
 from temporalio.common import RetryPolicy
 from temporalio.workflow import ChildWorkflowHandle, ParentClosePolicy
@@ -39,7 +38,7 @@ class SubgraphExecutor:
         self._provided_inputs: dict = {}
         self._awaiting: dict[str, dict] = {} # node_id -> incoming input payload; only present while a node is actively asking
         self.MAX_ATTEMPTS=3
-        self._final_msg_to_user: dict[str, dict] = {} # node_id -> sink terminal envelope {"kind", "data"}
+        self._final_msg_to_user: dict[str, dict] = {} # sink id -> its named-field output dict (subgraph-internal sinks prefixed by the subgraph node id)
         self._sink_node_ids: set[str] = set()
         self._needs_file_cleanup=False
         self._subgraph_node_ids = set() # TODO: ADD TO EXECUTRO.PY AS WELL
@@ -47,7 +46,8 @@ class SubgraphExecutor:
         self._workflow_output: dict[str, dict] = {} # output, output_slot name (node_id.slot), dict actual output
         self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
         self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
-    
+        self._run_id: str = ""  # the ROOT run id (shared by all nested workflows) for file scoping
+
     @workflow.query
     def completed_tasks(self):
         return self._completed_tasks
@@ -147,12 +147,12 @@ class SubgraphExecutor:
                 self._needs_file_cleanup = True
                 break
      
-    async def _await_input(self, node_def, inputs):
+    async def _await_input(self, node_def, inputs, root_node_id):
         root = workflow.info().root
                             
         unique_node_def = node_def.model_copy(update={"id": f"{workflow.info().workflow_id}.{node_def.id}"})
         handle = workflow.get_external_workflow_handle(root.workflow_id, run_id=root.run_id)
-        await handle.signal("subgraph_input", args=[unique_node_def, self._awaiting[node_def.id], workflow.info().workflow_id])
+        await handle.signal("subgraph_input", args=[unique_node_def, self._awaiting[node_def.id], workflow.info().workflow_id, root_node_id])
         await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
         
         self._awaiting.pop(node_def.id)
@@ -161,7 +161,7 @@ class SubgraphExecutor:
 
         return await workflow.execute_activity(
             node_runner,
-            args=[node_def, inputs.get(node_def.id, {})], # upstream input for v1_user_multiplier; {} for the trigger
+            args=[node_def, inputs.get(node_def.id, {}), self._run_id], # upstream input for v1_user_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
@@ -179,23 +179,28 @@ class SubgraphExecutor:
         return await handle
 
     async def _cleanup_files(self) -> None:
-        if not self._needs_file_cleanup:
-            return None
-        try:
-            await workflow.execute_activity(
-                cleanup_run_files,
-                args=[workflow.info().workflow_id],
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(maximum_attempts=1),
-            )
-        except Exception:
-            # Best-effort: leftover intermediates are reaped by the 2-day ILM rule.
-            # Never flip a run's outcome or mask the real error on cleanup failure.
-            workflow.logger.warning("run-file cleanup failed; relying on bucket expiry")
+        # No-op in subgraph (child) workflows. All intermediates — including ones a
+        # child produces that flow out to a parent node — live under the shared
+        # runs/{root_id}/ prefix and are cleaned ONCE by the root when the whole run
+        # ends. A child must NOT delete them on its own completion, or a parent sink
+        # reading a child-produced file would hit NoSuchKey. Kept as a method so the
+        # run() call sites stay identical to the root executor.
+        return None
 
 
     @workflow.run
-    async def run(self, subgraph_def: SubgraphDef, subgraph_inputs: dict, previous_subgraphs: dict[str, SubgraphDef], user_id: str) -> dict[str, dict]:
+    async def run(
+                self,
+                subgraph_def: SubgraphDef,
+                subgraph_inputs: dict,
+                previous_subgraphs: dict[str, SubgraphDef],
+                user_id: str,
+                root_node_id:str
+            ) -> dict[str, dict]:
+        # The root run id (same at every nesting level) scopes file intermediates;
+        # fall back to own id if somehow run without a parent.
+        root = workflow.info().root
+        self._run_id = root.workflow_id if root else workflow.info().workflow_id
         self.initialize_all_dicts(subgraph_def)
 
         ready: list[NodeDef] = []
@@ -229,6 +234,9 @@ class SubgraphExecutor:
         for node_id, data in inputs.items():
             if self._required_ports[node_id].issubset(data): 
                 ready.append(subgraph_def.nodes[node_id]) # ready is list of NodeDef
+            elif self.is_loop_node(node_id):
+                if "start" in inputs[node_id]: # if start port is in input then loop can start
+                    ready.append(subgraph_def.nodes[node_id]) 
 
         # async task execution (no need for topological search of DAG):
         # 1- each node_runner wrapped in asyncio task
@@ -249,8 +257,8 @@ class SubgraphExecutor:
                             handle = await workflow.start_child_workflow(
                                 SubgraphExecutor.run,
                                 args=[previous_subgraphs[node_def.config["subgraph_id"]],
-                                    inputs[node_def.id], previous_subgraphs, user_id],
-                                id=f"sub-{uuid4()}",
+                                    inputs[node_def.id], previous_subgraphs, user_id, root_node_id],
+                                id=f"sub-{workflow.uuid4()}",
                                 parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,   # A: tree tears down cleanly if I close
                             )
                             self._child_handles[node_def.id] = handle
@@ -261,7 +269,7 @@ class SubgraphExecutor:
                             task = asyncio.create_task(
                                 workflow.execute_activity(
                                     node_runner,
-                                    args=[node_def, inputs[node_def.id], self._loop_run_count[node_def.id]],
+                                    args=[node_def, inputs[node_def.id], self._run_id, self._loop_run_count[node_def.id]],
                                     start_to_close_timeout=timedelta(seconds=30),
                                     retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                                 )
@@ -269,13 +277,13 @@ class SubgraphExecutor:
                         elif self.is_input_node(node_def.id):
                             self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this is the current inputs at node to show to frontend
                             task = asyncio.create_task(
-                                self._await_input(node_def, inputs)
+                                self._await_input(node_def, inputs, root_node_id)
                             )
                         else:
                             task = asyncio.create_task(
                                 workflow.execute_activity(
                                     node_runner,
-                                    args=[node_def, inputs[node_def.id]],
+                                    args=[node_def, inputs[node_def.id], self._run_id],
                                     start_to_close_timeout=timedelta(seconds=30),
                                     retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                                 )
@@ -340,10 +348,14 @@ class SubgraphExecutor:
                         # deleted and only the "start" slot remains filled
                         # this allows loop to hot restart from the beginning of the loop
                     elif self.is_sink_node(node_def.id):
-                        self._final_msg_to_user[node_def.id] = output # sink returns its terminal envelope {"kind", "data"}
+                        self._final_msg_to_user[node_def.id] = output # sink returns its named-field output dict
                     elif self.is_subgraph_node(node_def.id):
                         previous_subgraphs = previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
-                        self._final_msg_to_user[node_def.id] = output["message"]
+                        # Surface the child's sink outputs, prefixed by this subgraph
+                        # node id so internal sinks still show (and stay distinct)
+                        # rather than nesting the child's whole message dict.
+                        for inner_id, fields in output["message"].items():
+                            self._final_msg_to_user[f"{node_def.id}.{inner_id}"] = fields
                         output = output["output"]
                         self._child_handles.pop(node_def.id, None)
                         self._child_tasks.discard(task)

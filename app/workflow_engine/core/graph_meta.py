@@ -45,8 +45,8 @@ class GraphMeta:
             for nodeid in cycle_set:
                 input_in_loop = False
                 output_in_loop = False
-                input_out_loop = False
-                output_out_loop = False
+                input_out_loop = True
+                output_out_loop = True
                 
                 # these varbel are not checked because it is up to the user's common sense 
                 # bad_continue_outside = False # the continue port of the loop node is also outside the loop
@@ -55,22 +55,22 @@ class GraphMeta:
                 # bad_start_from_in = False # start slot is connected to a node inside the loop
                 
                 if issubclass(resolve(self.graph_def.nodes[nodeid].type), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to 
-                    if not output_in_loop or not output_out_loop:
+                    if not output_in_loop or output_out_loop:
                         for _, s, data in self.G.out_edges(nodeid, data=True):
                             if data["from_slot"] == "continue":
                                 if s in cycle_set:
                                     output_in_loop=True
                             elif data["from_slot"] == "break":
-                                if s not in cycle_set:
-                                    output_out_loop=True
-                    if not input_in_loop or not input_out_loop:
+                                if s in cycle_set: # this only check if it is attached wrong (does not check whether it is attached at all due to subgraph edgecase)
+                                    output_out_loop=False
+                    if not input_in_loop or input_out_loop:
                         for p, _, data in self.G.in_edges(nodeid, data=True):
                             if data["to_port"] == "loop":
                                 if p in cycle_set:
                                     input_in_loop=True
                             elif data["to_port"] == "start":
-                                if p not in cycle_set:
-                                    input_out_loop=True
+                                if p in cycle_set: # this only check if it is attached wrong (does not check whether it is attached at all due to subgraph edgecase)
+                                    input_out_loop=False
 
                     if input_in_loop and output_in_loop and input_out_loop and output_out_loop:
                         break

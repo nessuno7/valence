@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.db.repositories import graphs as graphs_repo
+from app.db.repositories import subgraphs as subgraph_repo
 from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
 from app.cloud_storage.object_store import ObjectStore, get_object_store
@@ -47,7 +48,9 @@ def presign_upload(
 
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if graph_row is None:
-        raise HTTPException(status_code=404, detail="Graph not found")
+        graph_row = subgraph_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
+        if graph_row is None:
+            raise HTTPException(status_code=404, detail="Graph or subgraph not found")
     
     if node_id not in graph_row.nodes:
         raise HTTPException(status_code=404, detail="Node not found in graph")
@@ -112,7 +115,9 @@ def complete_upload(
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     
     if graph_row is None:
-        raise HTTPException(status_code=404, detail="Graph not found")
+        graph_row = subgraph_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
+        if graph_row is None:
+            raise HTTPException(status_code=404, detail="Graph or subgraph not found")
     
     if node_id not in graph_row.nodes:
         raise HTTPException(status_code=404, detail="Node not found in graph")

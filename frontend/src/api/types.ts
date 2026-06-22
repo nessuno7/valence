@@ -71,10 +71,13 @@ export type PresignResponse = {
   upload_url: string;
 };
 
-// A single sink's output in a run result: either a plain message string (most
-// sinks) or a FileRef for a cloud-output sink (v1_file_download_sink), which the
-// UI renders as a Download button.
-export type OutputValue = string | FileRef;
+// One field's value inside a sink's output: a scalar shown as text, or a FileRef
+// (for a cloud-output sink's file field) which the UI renders as a Download button.
+export type OutputValue = string | number | boolean | FileRef;
+
+// A sink's output in a run result: a dict of named fields shown in the terminal,
+// keyed by field name. Cloud-output sinks include a FileRef-valued field.
+export type SinkOutput = Record<string, OutputValue>;
 
 // Backend phase enum — machine-readable workflow state. Stay in sync with
 // GrapExecutor.status() in app/workflow_engine/engine/executor.py.
@@ -89,6 +92,15 @@ export type RunPhaseBackend =
   | "terminated"
   | "timed_out";
 
+// What a blocking user-input node exposes while it waits. `incoming` is the
+// upstream payload that arrived at the node (empty for triggers); `node_type` is
+// the node type whose config schema the modal form is built from — for a
+// subgraph-internal node that's the INNER user node, not the subgraph wrapper.
+export type AwaitingEntry = {
+  incoming: Record<string, unknown>;
+  node_type: string;
+};
+
 export type RunStatus = {
   phase: RunPhaseBackend;
   pending: number;
@@ -96,15 +108,17 @@ export type RunStatus = {
   pending_nodes: string[];   // node IDs currently in flight  (blue tint)
   completed_nodes: string[]; // node IDs that finished successfully (green tint)
   message: string;
-  // node ID -> upstream payload, for user-input nodes currently blocking on
-  // the user. Presence here = "this node is asking for input" (grey tint).
-  awaiting_input: Record<string, Record<string, unknown>>;
+  // node ID -> the awaiting envelope, for user-input nodes currently blocking on
+  // the user. Presence here = "this node is asking for input" (grey tint). For a
+  // node living inside a subgraph the key is the SUBGRAPH node on the canvas, and
+  // node_type is the inner user node's type so the modal can render its form.
+  awaiting_input: Record<string, AwaitingEntry>;
   // For a failed run: the node id that raised (from the ApplicationError details).
   failed_node?: string | null;
-  // For a completed run: the workflow return value, keyed by sink node id →
-  // that sink's output (message string, or a FileRef for cloud-output sinks).
-  // Absent/empty for non-terminal or failed runs.
-  result?: Record<string, OutputValue> | null;
+  // For a completed run: keyed by sink node id → that sink's named-field output
+  // (subgraph-internal sinks are prefixed by the subgraph node id, e.g.
+  // "sg.inner_sink"). Absent/empty for non-terminal or failed runs.
+  result?: Record<string, SinkOutput> | null;
 };
 
 // A row from GET /runs/graph/{graph_id} — one past run of a graph. `status` is
@@ -118,5 +132,5 @@ export type RunSummary = {
   failed_node?: string | null;
   error_message?: string | null;
   finished_at?: string | null;
-  result?: Record<string, OutputValue> | null;
+  result?: Record<string, SinkOutput> | null;
 };

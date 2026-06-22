@@ -35,7 +35,7 @@ with workflow.unsafe.imports_passed_through():
     from ..nodes.loop import BaseLoopNode
 
 @activity.defn
-async def node_runner(node_def: NodeDef, input: dict, loop_count: int = None): #input dict should have already been normalized, it will also be checked in runner
+async def node_runner(node_def: NodeDef, input: dict, run_id: str = None, loop_count: int = None): #input dict should have already been normalized, it will also be checked in runner
     # Temporal serializes arguments to JSON between the workflow and the activity
     # makes sure node_def is correct in case you pass in dict insetad of NodeDef obejct
     if isinstance(node_def, dict):
@@ -43,6 +43,9 @@ async def node_runner(node_def: NodeDef, input: dict, loop_count: int = None): #
 
     node_class = resolve(node_def.type) # finds the node class that was saved in the registry by calling @register_node()
     node = node_class() # instantiating a new object of the node class
+    # The ROOT run id (same for every nested subgraph) — file_keygen uses it to
+    # scope intermediates under one prefix the root cleans up once.
+    node._run_id = run_id
 
     try:
         if issubclass(node_class, BaseLoopNode):

@@ -10,13 +10,20 @@ import { useGraphStore } from "../store/useGraphStore";
 export default function InputModal() {
   const nodeId = useGraphStore((s) => s.inputModalNodeId);
   const node = useGraphStore((s) => s.nodes.find((n) => n.id === nodeId));
-  const incoming = useGraphStore((s) => (nodeId ? s.run.awaitingInput[nodeId] : undefined));
+  const entry = useGraphStore((s) => (nodeId ? s.run.awaitingInput[nodeId] : undefined));
   const workflowId = useGraphStore((s) => s.run.workflowId);
   const closeInputModal = useGraphStore((s) => s.closeInputModal);
   const clearSelection = useGraphStore((s) => s.clearSelection);
   const setApiError = useGraphStore((s) => s.setApiError);
 
-  const spec = node ? getSpec(node.data.nodeType) : undefined;
+  // The upstream payload to display (empty for triggers).
+  const incoming = entry?.incoming;
+  // Build the form from the AWAITING node's type, not the canvas node's: when the
+  // node lives inside a subgraph the clicked (grey) node is the subgraph wrapper —
+  // which has no config fields — while entry.node_type is the inner user node.
+  // entry is absent only on a stale render; fall back to the canvas node's type.
+  const formType = entry?.node_type ?? node?.data.nodeType;
+  const spec = formType ? getSpec(formType) : undefined;
 
   const [values, setValues] = useState<Record<string, string>>({});
   const [warning, setWarning] = useState<string | null>(null);

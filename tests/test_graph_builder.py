@@ -7,7 +7,7 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from tests.helpers import build_v1_example, no_subgraph_lookup
-from app.workflow_engine.engine.executor import GrapExecutor
+from app.workflow_engine.engine.executor import GraphExecutor
 from app.api.deps import MOCK_USER_ID
 
 
@@ -192,7 +192,7 @@ def test_run_example_workflow():
         # GrapExecutor.run(self, graph_def, user_id) takes two args now, so they
         # must be passed via args=[...] (a bare positional only fills graph_def).
         result = await client.execute_workflow(
-            GrapExecutor.run,
+            GraphExecutor.run,
             args=[graph, MOCK_USER_ID],
             id=f"v1-example-{uuid.uuid4()}",
             task_queue="graph-executor",
@@ -200,10 +200,10 @@ def test_run_example_workflow():
         return result
 
     result = asyncio.run(_run())
-    # run() returns the per-sink terminal payloads keyed by sink node id
-    # (self._final_msg_to_user). Each sink emits a {"kind", "data"} envelope.
+    # run() returns the per-sink outputs keyed by sink node id
+    # (self._final_msg_to_user). Each sink emits a dict of named fields.
     assert isinstance(result, dict)
     assert "sink" in result, f"expected sink output in result: {result}"
-    envelope = result["sink"]
-    assert isinstance(envelope, dict) and envelope["kind"] == "text", envelope
-    assert "number:" in envelope["data"]
+    fields = result["sink"]
+    assert isinstance(fields, dict), fields
+    assert "number" in fields and "name" in fields, fields

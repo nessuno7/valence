@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from temporalio.workflow import ParentClosePolicy, ChildWorkflowHandle
 from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
 from temporalio.common import RetryPolicy
+from collections import deque
 
 with workflow.unsafe.imports_passed_through():
     from ..core.graph_def import GraphDef
@@ -27,7 +28,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.subgraph_def import SubgraphDef
 
 @workflow.defn
-class GrapExecutor:
+class GraphExecutor:
 
     def __init__(self):
         self._soft_paused = False
@@ -39,15 +40,16 @@ class GrapExecutor:
         self._loop_node_ids : set[str] = set()
         self._user_input_ids: set[str] = set()
         self._provided_inputs: dict = {}
-        self._awaiting: dict[str, dict] = {} # node_id -> incoming input payload; only present while a node is actively asking
+        self._awaiting: dict[str, deque[dict]] = {} # node_id -> queue of incoming input payload; only present while a node is actively asking
         self.MAX_ATTEMPTS=3
-        self._final_msg_to_user: dict[str, dict] = {} # node_id -> sink terminal envelope {"kind", "data"}
+        self._final_msg_to_user: dict[str, dict] = {} # sink id -> its named-field output dict (subgraph-internal sinks prefixed by the subgraph node id)
         self._sink_node_ids: set[str] = set()
         self._needs_file_cleanup=False
         self._subgraph_node_ids: set[str] = set()
         self._required_ports: dict[str, set[str]] = {}
-        self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle, 
-        self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities 
+        self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
+        self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
+        self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
 
     @workflow.query
     def completed_tasks(self):
@@ -106,7 +108,14 @@ class GrapExecutor:
             "pending_nodes": sorted(nd.id for nd in self._pending.values()),
             "completed_nodes": sorted(self._completed_node_ids),
             "message": message,
-            "awaiting_input": self._awaiting, # {node_id: incoming_payload} for nodes currently awaiting user input
+            # node_id -> {incoming, node_type}: the FULL envelope the frontend needs.
+            # node_type is the (inner) user node's type, which the modal uses to build
+            # the form — for a subgraph-internal node the canvas node is the wrapper
+            # (no config fields), so dropping node_type left the form empty.
+            "awaiting_input": {
+                node_id: {"incoming": queue[0]["incoming"], "node_type": queue[0]["node_type"]}
+                for node_id, queue in self._awaiting.items()
+            },
         }
     
     def is_loop_node(self, node_id:str):
@@ -149,8 +158,14 @@ class GrapExecutor:
             if issubclass(resolve(l_node_def.type), BaseFileNode): # files are saved only if there is an intial file trigger
                 self._needs_file_cleanup = True
                 break
-    
-     
+
+        # A subgraph may write intermediates into the shared runs/{root_id}/ prefix
+        # even if the root graph has no file node. Only the root cleans up (children
+        # no-op their cleanup), so clean whenever subgraphs are present.
+        if self._subgraph_node_ids:
+            self._needs_file_cleanup = True
+
+
     async def _await_input(self, node_def, inputs):
         # The frontend submits this node's runtime config via the provide_input
         # signal; we re-validate every submission against the node's config_schema.
@@ -178,14 +193,17 @@ class GrapExecutor:
                         non_retryable=True,
                     ) from e
                 # Keep asking: surface the rejected value, wait for a new submission.
-                self._awaiting[node_def.id] = config
+                self._awaiting[node_def.id][0]["incoming"] = config
 
-        self._awaiting.pop(node_def.id, None)
+        self._awaiting[node_def.id].popleft() # the queue moves on to the next one
+        if not self._awaiting[node_def.id]:  # no more queued requests for this node → drop the key
+            del self._awaiting[node_def.id]  # (else status()'s queue[0] hits an empty deque → IndexError)
+
         node_def.update_config(config) # user input config that has just been validated
 
         return await workflow.execute_activity(
             node_runner,
-            args=[node_def, inputs.get(node_def.id, {})],  # upstream input for v1_user_multiplier; {} for the trigger
+            args=[node_def, inputs.get(node_def.id, {}), self._run_id],  # upstream input for v1_user_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
@@ -194,8 +212,9 @@ class GrapExecutor:
     async def provide_input(self, node_id: str, user_input: dict):
         if node_id in self._awaiting:
             self._provided_inputs[node_id] = user_input
+            
     
-    async def _await_subgraph_input(self, node_def, subgraph_id):
+    async def _await_subgraph_input(self, node_def: NodeDef, subgraph_id: str, root_node_id: str):
         # Centralised validation for a user-input node living inside a subgraph
         # (child workflow). The child relays the request up here via the
         # subgraph_input signal and simply blocks; we run the SAME retry loop as
@@ -205,23 +224,25 @@ class GrapExecutor:
         # config is collected we signal it back down to the child.
         schema = resolve(node_def.type).contract.config_schema
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
-            await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
-            config = self._provided_inputs.pop(node_def.id)
+            await workflow.wait_condition(lambda: root_node_id in self._provided_inputs)
+            config = self._provided_inputs.pop(root_node_id)
             try:
                 schema.model_validate(config)
                 break
             except ValidationError as e:
                 if attempt >= self.MAX_ATTEMPTS:
-                    self._awaiting.pop(node_def.id, None)
+                    self._awaiting[root_node_id].popleft()
                     raise ApplicationError(
-                        f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
-                        node_def.id, str(e),
+                        f"User input for node '{root_node_id}' invalid after {self.MAX_ATTEMPTS} attempts",
+                        root_node_id, str(e),
                         type="UserInputInvalid",
                         non_retryable=True,
                     ) from e
-                self._awaiting[node_def.id] = config
+                self._awaiting[root_node_id][0]["incoming"] = config
 
-        self._awaiting.pop(node_def.id, None)
+        self._awaiting[root_node_id].popleft() # the queue moves on to the next one
+        if not self._awaiting[root_node_id]:  # no more queued requests → drop the key
+            del self._awaiting[root_node_id] # (else status()'s queue[0] hits an empty deque → IndexError)
 
         handle = workflow.get_external_workflow_handle_for(
             subgraph_executor.SubgraphExecutor.run,          # binds the workflow type
@@ -230,9 +251,11 @@ class GrapExecutor:
         await handle.signal(subgraph_executor.SubgraphExecutor.provide_input, args=[node_def.id, config]) # singal back to the workflow the new config
 
     @workflow.signal
-    async def subgraph_input(self, unique_node_def, inputs, subgraph_id: str):
-        self._awaiting[unique_node_def.id] = inputs # this contains the input from the node in child workflow, to print to frontend
-        await self._await_subgraph_input(unique_node_def, subgraph_id)
+    async def subgraph_input(self, unique_node_def: NodeDef, inputs, subgraph_id: str, root_node_id: str):
+        queue = self._awaiting.setdefault(root_node_id, deque()) # if queue does not exists make a new one
+        queue.append({"incoming": inputs, "node_type": unique_node_def.type, "child_node_id": unique_node_def.id}) # this contains the input from the node in child workflow, to print to frontend
+        await workflow.wait_condition(lambda: self._awaiting[root_node_id][0]["child_node_id"] == unique_node_def.id) # wait until the input is hot
+        await self._await_subgraph_input(unique_node_def, subgraph_id, root_node_id) # incoming inpt guaranteed to be for this unique_node_def 
         
     async def _await_child(self, handle) -> dict:
         # A ChildWorkflowHandle is awaitable but NOT a coroutine, so it can't be passed
@@ -258,6 +281,7 @@ class GrapExecutor:
 
     @workflow.run
     async def run(self, graph_def: GraphDef, user_id: str) -> dict:
+        self._run_id = workflow.info().workflow_id  # this IS the root run; children inherit it for file scoping
         self.initialize_all_dicts(graph_def)
 
         previous_subgraphs: dict[str, SubgraphDef] = {}
@@ -307,7 +331,7 @@ class GrapExecutor:
                             handle = await workflow.start_child_workflow(
                                 subgraph_executor.SubgraphExecutor.run,
                                 args=[previous_subgraphs[node_def.config["subgraph_id"]],
-                                    inputs[node_def.id], previous_subgraphs, user_id],
+                                    inputs[node_def.id], previous_subgraphs, user_id, node_def.id],
                                 id=f"sub-{workflow.uuid4()}",
                                 parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,   # A: tree tears down cleanly if I close
                             )
@@ -319,13 +343,15 @@ class GrapExecutor:
                             task = asyncio.create_task(
                                 workflow.execute_activity(
                                     node_runner,
-                                    args=[node_def, inputs[node_def.id], self._loop_run_count[node_def.id]],
+                                    args=[node_def, inputs[node_def.id], self._run_id, self._loop_run_count[node_def.id]],
                                     start_to_close_timeout=timedelta(seconds=30),
                                     retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                                 )
                             )
                         elif self.is_input_node(node_def.id):
-                            self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this signal to the frontend via signal that the node is awating user input
+                            queue = self._awaiting.setdefault(node_def.id, deque()) # if queue does not exists make a new one
+                            queue.append({"incoming": inputs.get(node_def.id, {}), "node_type": node_def.type}) # this contains the input from the node in child workflow, to print to frontend
+                            # no need to awaiting the node to be in fornt of queu, as it always is
                             task = asyncio.create_task(
                                 self._await_input(node_def, inputs)
                             )
@@ -333,7 +359,7 @@ class GrapExecutor:
                             task = asyncio.create_task(
                                 workflow.execute_activity(
                                     node_runner,
-                                    args=[node_def, inputs[node_def.id]],
+                                    args=[node_def, inputs[node_def.id], self._run_id],
                                     start_to_close_timeout=timedelta(seconds=30),
                                     retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                                 )
@@ -407,10 +433,14 @@ class GrapExecutor:
                         # deleted and only the "start" slot remains filled
                         # this allows loop to hot restart from the beginning of the loop
                     elif self.is_sink_node(node_def.id):
-                        self._final_msg_to_user[node_def.id] = output # sink returns its terminal envelope {"kind", "data"}
+                        self._final_msg_to_user[node_def.id] = output # sink returns its named-field output dict
                     elif self.is_subgraph_node(node_def.id):
                         previous_subgraphs = previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
-                        self._final_msg_to_user[node_def.id] = output["message"]
+                        # Surface the child's sink outputs, prefixed by this subgraph
+                        # node id so internal sinks still show (and stay distinct)
+                        # rather than nesting the child's whole message dict.
+                        for inner_id, fields in output["message"].items():
+                            self._final_msg_to_user[f"{node_def.id}.{inner_id}"] = fields
                         output = output["output"]
                         self._child_handles.pop(node_def.id, None)
                         self._child_tasks.discard(task)

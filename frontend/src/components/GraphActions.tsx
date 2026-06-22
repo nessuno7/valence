@@ -108,11 +108,13 @@ export default function GraphActions() {
           ? await updateGraph(loadedGraphId!, payload)
           : await createGraph(payload);
       }
-      setValidationErrors(res.validation_errors ?? []);
       if (!canUpdate) {
-        // newly created — adopt the id + kind so subsequent saves update in place
+        // newly created — adopt the id + kind so subsequent saves update in place.
+        // Must run BEFORE setValidationErrors: setLoadedGraph resets validationErrors
+        // to [], so setting them after is what makes them survive (mirrors the load handlers).
         setLoadedGraph(res.id, res.name, nodes, edges, targetKind);
       }
+      setValidationErrors(res.validation_errors ?? []);
       setDirty(false);
       if (targetKind === "subgraph") await refreshCatalog();
       await refreshLists();

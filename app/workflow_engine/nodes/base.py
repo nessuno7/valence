@@ -63,8 +63,13 @@ class BaseNode(ABC):
     
     def file_keygen(self, filename): # only call once per activity
         from temporalio import activity
-        from uuid import uuid4 
-        return f"runs/{activity.info().workflow_id}/{uuid4().hex}/{filename}"
+        from uuid import uuid4
+        # Scope every intermediate to the ROOT run (set by node_runner), not the
+        # immediate workflow — otherwise a file produced inside a subgraph child
+        # is deleted when that child finishes, before a parent node can read it.
+        # All nested workflows share runs/{root_id}/, cleaned once by the root.
+        run_id = getattr(self, "_run_id", None) or activity.info().workflow_id
+        return f"runs/{run_id}/{uuid4().hex}/{filename}"
     
     @abstractmethod
     async def execute(self, inputs: dict, configs: dict | None) -> dict:

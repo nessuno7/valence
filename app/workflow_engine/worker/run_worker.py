@@ -12,7 +12,7 @@ from ...core.config import settings
 warnings.filterwarnings("ignore", message="ActivityError exception in shielded future")
 
 with workflow.unsafe.imports_passed_through():
-    from ..engine.executor import GrapExecutor
+    from ..engine.executor import GraphExecutor
     from ..engine.subgraph_executor import SubgraphExecutor
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
@@ -36,7 +36,7 @@ async def main():
     worker = Worker(
         client,
         task_queue="graph-executor",
-        workflows=[GrapExecutor, SubgraphExecutor],
+        workflows=[GraphExecutor, SubgraphExecutor],
         activities=[node_runner, cleanup_run_files, get_subgraph],
         activity_executor=activity_executor,
         max_concurrent_activities=ACTIVITY_CONCURRENCY,

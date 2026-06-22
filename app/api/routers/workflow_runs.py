@@ -20,7 +20,7 @@ from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graph_def import GraphDef
-from app.workflow_engine.engine.executor import GrapExecutor
+from app.workflow_engine.engine.executor import GraphExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.sink import BaseCloudSinkNode
@@ -52,7 +52,7 @@ async def _query_status(handle) -> dict | None:
     # status() now returns {phase, pending, completed, message} — single
     # round trip, no need for the separate completed_tasks query.
     try:
-        return await handle.query(GrapExecutor.status, rpc_timeout=timedelta(seconds=5))
+        return await handle.query(GraphExecutor.status, rpc_timeout=timedelta(seconds=5))
     except RPCError as e:
         if e.status == RPCStatusCode.DEADLINE_EXCEEDED:
             return None
@@ -214,7 +214,7 @@ async def start_run(
 
 
     handle = await _get_client(request).start_workflow(
-        GrapExecutor.run,
+        GraphExecutor.run,
         args=[graph_def, MOCK_USER_ID],
         id=workflow_id,
         task_queue=TASK_QUEUE,
@@ -283,18 +283,23 @@ async def download_output(
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)
-    # Resolve (and cache) the terminal result, then pull this node's output.
+    # Resolve (and cache) the terminal result, then pull this node's output. A
+    # sink's output is now a dict of named fields; find the FileRef-shaped one.
     status = await _resolve_status(handle, client, db, workflow_id=workflow_id, user_id=MOCK_USER_ID)
-    entry = (status.get("result") or {}).get(node_id)
-    if not isinstance(entry, dict) or "key" not in entry:
+    fields = (status.get("result") or {}).get(node_id)
+    file_ref = next(
+        (v for v in fields.values() if isinstance(v, dict) and "key" in v and "filename" in v),
+        None,
+    ) if isinstance(fields, dict) else None
+    if file_ref is None:
         raise HTTPException(status_code=404, detail=f"No downloadable file output for node '{node_id}'")
 
     # The object may have expired (2-day lifecycle rule) even though the result
     # still references it — surface that cleanly instead of a broken URL.
-    if store.stat(entry["key"]) is None:
+    if store.stat(file_ref["key"]) is None:
         raise HTTPException(status_code=410, detail="Output file has expired and is no longer available")
 
-    url = store.presign_get(entry["key"], entry.get("filename", "download"))
+    url = store.presign_get(file_ref["key"], file_ref.get("filename", "download"))
     return {"url": url}
 
 
@@ -332,7 +337,7 @@ async def pause_run(workflow_id: str, request: Request, db: Session = Depends(ge
     if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    await _get_client(request).get_workflow_handle(workflow_id).signal(GrapExecutor.pause)
+    await _get_client(request).get_workflow_handle(workflow_id).signal(GraphExecutor.pause)
     return {"paused": True}
 
 
@@ -342,7 +347,7 @@ async def force_pause_run(workflow_id: str, request: Request, db: Session = Depe
     if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    await _get_client(request).get_workflow_handle(workflow_id).signal(GrapExecutor.force_pause)
+    await _get_client(request).get_workflow_handle(workflow_id).signal(GraphExecutor.force_pause)
     return {"force_paused": True}
 
 
@@ -352,7 +357,7 @@ async def resume_run(workflow_id: str, request: Request, db: Session = Depends(g
     if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    await _get_client(request).get_workflow_handle(workflow_id).signal(GrapExecutor.resume)
+    await _get_client(request).get_workflow_handle(workflow_id).signal(GraphExecutor.resume)
     return {"resumed": True}
 
 
@@ -420,5 +425,5 @@ async def provide_input(
         )
 
     # 3. deliver the value to the workflow — same signal mechanism as pause/resume
-    await handle.signal(GrapExecutor.provide_input, args=[body.node_id, body.value])
+    await handle.signal(GraphExecutor.provide_input, args=[body.node_id, body.value])
     return {"provided": True, "node_id": body.node_id}

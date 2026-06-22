@@ -178,6 +178,18 @@ class GraphBuilder:
             is_sink = issubclass(resolve(node_def.type), BaseSinkNode)
             if issubclass(resolve(node_def.type), BaseTriggerNode):
                 t = True
+            elif issubclass(resolve(node_def.type), BaseSubgraphNode):
+                # A subgraph node has no contract; its ports come from the nested
+                # boundary. A valid subgraph is guaranteed to have an internal
+                # trigger OR external input ports (and an internal sink OR external
+                # output slots). So empty external ports/slots ⇒ the subgraph is
+                # self-starting / self-terminating and satisfies the graph's
+                # trigger/sink requirement on its own (the runtime already runs it
+                # this way via find_triggers + empty required_ports).
+                if not input_port_contracts:
+                    t = True
+                if not output_slot_contracts:
+                    s = True
             elif is_sink:
                 s = True
 

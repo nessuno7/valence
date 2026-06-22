@@ -40,11 +40,15 @@ export type NodeSpec = {
 };
 
 // ── live state, populated by loadCatalog() ─────────────────────────
-// These are `let` exports (live bindings): consumers that import them see the
-// values after loadCatalog() resolves. main.tsx awaits it before first render.
-export let NODE_CATALOG: NodeSpec[] = [];
-export let CATEGORY_ORDER: Category[] = [];
-let SPEC_BY_TYPE: Record<string, NodeSpec> = {};
+// Stable container references that loadCatalog() MUTATES IN PLACE (never
+// reassigns). Reassigning an `export let` is a footgun: getSpec() reads
+// SPEC_BY_TYPE via closure so it always sees the latest, but a component that
+// imported NODE_CATALOG can keep a stale array reference — which made palette
+// cards go blank while the config panel (getSpec) showed the right name. With a
+// single, never-replaced array/object, every consumer sees fresh contents.
+export const NODE_CATALOG: NodeSpec[] = [];
+export const CATEGORY_ORDER: Category[] = [];
+const SPEC_BY_TYPE: Record<string, NodeSpec> = {};
 
 export function getSpec(type: string): NodeSpec | undefined {
   return SPEC_BY_TYPE[type];
@@ -76,7 +80,9 @@ type CatalogResponse = { categories: Category[]; nodes: NodeSpec[] };
 // the caller (main.tsx) can surface it instead of rendering an empty palette.
 export async function loadCatalog(): Promise<void> {
   const data = (await getNodeTypes()) as CatalogResponse;
-  NODE_CATALOG = data.nodes;
-  CATEGORY_ORDER = data.categories;
-  SPEC_BY_TYPE = Object.fromEntries(data.nodes.map((s) => [s.type, s]));
+  // Mutate in place — see the note on the declarations above.
+  NODE_CATALOG.splice(0, NODE_CATALOG.length, ...data.nodes);
+  CATEGORY_ORDER.splice(0, CATEGORY_ORDER.length, ...data.categories);
+  for (const k of Object.keys(SPEC_BY_TYPE)) delete SPEC_BY_TYPE[k];
+  for (const s of data.nodes) SPEC_BY_TYPE[s.type] = s;
 }

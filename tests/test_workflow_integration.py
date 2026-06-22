@@ -375,7 +375,7 @@ def test_graph_with_subgraph_node_runs_and_emits_terminal_output():
 
     status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
     assert "COMPLETED" in status["message"]
-    # the sink emitted a terminal envelope → proves nodes ran (not "0 completed")
+    # the sink emitted its named-field output → proves nodes ran (not "0 completed")
     result = status.get("result") or {}
     assert "sink" in result, f"expected sink terminal output, got: {result}"
-    assert result["sink"]["kind"] == "text"
+    assert "number" in result["sink"] and "name" in result["sink"], result["sink"]

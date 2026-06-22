@@ -1,4 +1,5 @@
 # CRUD endpoints for graph definitions
+import os
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -6,11 +7,14 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.db.repositories.subgraphs import get_subgraph_def
+from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id
 from app.api.deps import MOCK_USER_ID
+from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.core.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.file import BaseFileNode
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Ok, Err
 from functools import partial
 
@@ -50,6 +54,34 @@ def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_I
         return Err([f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"])
 
 
+def _file_warnings(graph_def: SubgraphDef, db: Session, store: ObjectStore, *, graph_id: str, user_id: str = MOCK_USER_ID) -> list[str]:
+    """Non-blocking readiness check: same file logic as the get_subgraph activity,
+    but it collects warnings instead of raising. Kept OUT of validation_errors so a
+    missing/expired upload never flips the subgraph invalid (mapping=None) — it's
+    run-time readiness, not a structural defect. Stale rows are pruned (mirrors the
+    GET /files endpoint) so a re-upload is requested cleanly."""
+    warnings: list[str] = []
+    for node_id, node_def in graph_def.nodes.items():
+        if not issubclass(resolve(node_def.type), BaseFileNode):
+            continue
+        row = is_file_uploaded(db=db, graph_id=graph_id, node_id=node_id, user_id=user_id)
+        if row is None:
+            warnings.append(f"Node '{node_id}' (file input): no file uploaded")
+            continue
+        if store.stat(row.key) is None:
+            delete_file_by_id(db, user_id=user_id, file_id=row.id)
+            warnings.append(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
+            continue
+        supported = resolve(node_def.type).supported_formats
+        ext = os.path.splitext(row.filename)[1].lower()
+        if ext not in [fmt.lower() for fmt in supported]:
+            warnings.append(
+                f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
+                f"extension '{ext or '(none)'}' (allowed: {supported})"
+            )
+    return warnings
+
+
 class GraphPayload(BaseModel):
     name: str
     nodes: dict[str, NodeDef]
@@ -65,7 +97,7 @@ def _validate_node_types(nodes: dict[str, NodeDef]):
 
 
 @router.post("/", status_code=201)
-def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
+def create_graph(body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
     _validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
     validation = _check_structure(graph_def, db=db)
@@ -79,7 +111,9 @@ def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
             validation_errors = errors
             valid= False
     row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+    # Uploads are keyed by the subgraph id, which only exists after save → check now.
+    file_warnings = _file_warnings(graph_def, db, store, graph_id=row.id)
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.get("/")
@@ -89,7 +123,7 @@ def list_graphs(db: Session = Depends(get_db)):
 
 
 @router.get("/{graph_id}")
-def get_graph(graph_id: str, db: Session = Depends(get_db)):
+def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
     row = subgraphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
@@ -104,12 +138,13 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
             graph_def.mapping = None
             validation_errors = errors
             valid= False
-    
-    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors}
+
+    file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
+    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.put("/{graph_id}")
-def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
+def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
     _validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
 
@@ -127,7 +162,8 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     row = subgraphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+    file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.delete("/{graph_id}", status_code=204)

@@ -20,7 +20,7 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
     <div>
       <h3 style={{ marginTop: 0 }}>{spec.label}</h3>
       <div className="muted small">
-        id: <code>{node.id}</code> · type: <code>{spec.type}</code>
+        id: <code>{node.id}</code> · type: <code>{spec.subgraph_id ? "base_subgraph" : spec.type}</code>
       </div>
       <p className="small">{spec.description}</p>
 

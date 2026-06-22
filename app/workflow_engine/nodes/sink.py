@@ -37,10 +37,10 @@ class v1Sink(BaseSinkNode):
                                                  # Port is still default even if in previous gate returns leq and geq 
                                                  # Mapping is handled by edges 
         
-        message = f"number: {number},  name: {decision}"
-        print(message)
-        # Terminal payload: no graph slots, just the envelope shown to the user.
-        return {"kind": "text", "data": message}
+        print(f"number: {number},  name: {decision}")
+        # Terminal payload: named fields shown to the user in the terminal (no
+        # graph slots — a sink has no edges out).
+        return {"number": number, "name": decision}
 
 
 @register_node("v1_file_head_sink")
@@ -85,8 +85,8 @@ class v1FileHeadSink(BaseSinkNode):
 
         preview = df[column].head(n).to_string(index=False)
         print(preview)
-        # Terminal payload: the column preview, as a text envelope.
-        return {"kind": "text", "data": preview}
+        # Terminal payload: named fields shown to the user in the terminal.
+        return {"column": column, "preview": preview}
     
 @register_node("v1_file_download_sink")
 class v1FileDownloadSink(BaseCloudSinkNode):
@@ -119,6 +119,7 @@ class v1FileDownloadSink(BaseCloudSinkNode):
             size_bytes=src.size_bytes,
         )
         print(f"Saved output to {dst_key}")
-        # Terminal payload: the saved FileRef, as a file envelope. Lands in the
-        # workflow result (run.result) so a download endpoint can presign this key.
-        return {"kind": "file", "data": saved.model_dump()}
+        # Terminal payload: a named "file" field holding the saved FileRef. Lands
+        # in the workflow result (run.result); the download endpoint finds the
+        # FileRef-shaped field and presigns its key.
+        return {"file": saved.model_dump()}
