@@ -28,6 +28,7 @@ data/*.sqlite3
 
 # Claude Code local state
 .claude/
+CLAUDE.md
 
 # Playwright MCP artifacts (snapshots, console logs, screenshots)
 .playwright-mcp/

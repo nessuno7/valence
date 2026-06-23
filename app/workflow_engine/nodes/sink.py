@@ -11,7 +11,7 @@ from .base import BaseNode
 from .registry import register_node
 from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
-from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, FileRef
+from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 
 class BaseSinkNode(BaseNode):
     category = "sink"
@@ -123,3 +123,62 @@ class v1FileDownloadSink(BaseCloudSinkNode):
         # in the workflow result (run.result); the download endpoint finds the
         # FileRef-shaped field and presigns its key.
         return {"file": saved.model_dump()}
+
+
+@register_node("v1_folder_download_sink")
+class v1FolderDownloadSink(BaseCloudSinkNode):
+    contract = v1_folder_download_sink_cntr
+    label = "Sink: save folder to cloud"
+    description = "Zips every file in the incoming folder into a single downloadable archive in durable cloud storage (overwriting the previous output)."
+
+    async def execute(self, inputs, configs=None):
+        # Heavy / non-deterministic deps imported lazily inside the activity.
+        import io
+        import os
+        import uuid
+        import zipfile
+        from app.core.config import settings
+        from ...cloud_storage.object_store import get_object_store
+
+        folder: FolderRef = self.parse_inputs(inputs)["default"]   # FolderRef from upstream
+        cfg = self.parse_config(configs)                           # OutputSinkConfig: dest_prefix (server-seeded)
+
+        store = get_object_store()
+
+        # Build the archive in memory. Each file is fetched in turn (one file held
+        # at a time), but the finished zip is held whole for the upload — fine for
+        # the current per-folder cap; revisit if folders get much larger.
+        buf = io.BytesIO()
+        used: set[str] = set()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in folder.files:
+                # De-dup arcnames so two files sharing a name don't clobber each
+                # other on extraction (FolderRef carries no relative path).
+                arcname, stem_ext, i = f.filename, os.path.splitext(f.filename), 1
+                while arcname in used:
+                    arcname = f"{stem_ext[0]} ({i}){stem_ext[1]}"
+                    i += 1
+                used.add(arcname)
+                zf.writestr(arcname, store.download(f.key))
+        data = buf.getvalue()
+
+        # Overwrite like the file sink: clear any previous output for this node,
+        # then upload the new archive. dest_prefix is always a seeded
+        # "outputs/{graph_id}/{node_id}/" (never empty), so this can't wipe the bucket.
+        store.delete_prefix(cfg.dest_prefix)
+        zip_name = "folder.zip"
+        dst_key = f"{cfg.dest_prefix}{zip_name}"
+        store.upload(dst_key, data, content_type="application/zip")
+
+        saved = FileRef(
+            id=uuid.uuid4().hex,
+            bucket=settings.s3_bucket,
+            key=dst_key,
+            filename=zip_name,
+            content_type="application/zip",
+            size_bytes=len(data),
+        )
+        print(f"Saved folder archive ({len(folder.files)} files) to {dst_key}")
+        # Same shape as the file sink: a FileRef-shaped field in the result so the
+        # download endpoint finds it and presigns the .zip.
+        return {"archive": saved.model_dump()}

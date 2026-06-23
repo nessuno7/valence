@@ -8,18 +8,19 @@ that can be dropped into another graph as a single node and run as a Temporal
 **child workflow**.
 
 > This README is written primarily as a context primer (for humans and for
-> Claude across sessions). It reflects the state on branch `master` as of the
-> subgraph work ("Partially tested subgraphs").
+> Claude across sessions). It reflects the state on branch `master` during the
+> subgraph work (latest commit fixes subgraph upload/validation edge cases).
 
 ---
 
 ## Tech stack
 
-- **Backend:** Python 3.14, FastAPI (`app/main.py`, routers under `app/api/routers`),
+- **Backend:** Python 3.11, FastAPI (`app/main.py`, routers under `app/api/routers`),
   Temporal (`temporalio`) for durable workflow execution, SQLAlchemy + Pydantic.
 - **Workflow engine:** `app/workflow_engine/` (the heart of the project).
 - **Storage:** S3-compatible object store (`app/cloud_storage/object_store.py`) for
-  file intermediates and outputs; a relational DB for graphs/subgraphs/runs.
+  file intermediates and outputs; a relational DB for graphs/subgraphs/runs
+  (SQLite via async SQLAlchemy / aiosqlite).
 - **Frontend:** React + TypeScript + Vite + React Flow (`frontend/src/`). The node
   palette is generated from the backend catalog — no hand-maintained mirror.
 - **Worker:** `app/workflow_engine/worker/run_worker.py` hosts the Temporal worker
@@ -65,6 +66,10 @@ that can be dropped into another graph as a single node and run as a Temporal
     boundary key `"{inner_node_id}.{port}"` → `InputKey/OutputKey(node_id, port/slot)`,
     i.e. which inner node+port an external port routes to. Also `terminal_outputs`
     (inner sink ids).
+- **`graph_meta.py` — `GraphMeta`**: wraps a `GraphDef` into a NetworkX `DiGraph`
+  for topology analysis. `find_invalid_cycles()` (called by the builder) flags cycles
+  not properly driven by a loop node; also exposes `find_cycles`, `is_acyclic`,
+  `descendants`, `topological_layers`.
 
 ### Builders (`builders/`)
 - **`workflow_builder.py` — `GraphBuilder`** (top-level graph) and
@@ -132,7 +137,7 @@ The activity that actually runs a node: `resolve(type)()`, sets `_run_id`, calls
 - **force pause**: cancel in-flight activity tasks, re-queue them, park until resume.
   Child workflows are signalled (not cancelled directly).
 - Signals propagate to children via stored handles. (Full tree cancel-on-terminate
-  is a known TODO — see `text-files/important-modifications-2026-06-16.md` #2.)
+  is a known TODO — see `text-files/ideas.txt`.)
 
 ### Subgraph input/output wiring (the child-node boundary)
 - **Into a child**: the parent passes `inputs[subgraph_node_id]` as `subgraph_inputs`.
@@ -177,7 +182,8 @@ file produced inside a child and read by a parent sink would be deleted too earl
 - `nodes/catalog.ts` — `NodeSpec` shape (mirrors backend catalog JSON).
 - `nodes/PipelineNode.tsx` — renders a node with its input/output handles.
 - `components/` — `Palette`, `Canvas`, `NodeConfigForm`, `RunControls`, `InputModal`
-  (user-input prompts), `ValidationErrors`, `FileUploadField`, etc.
+  (user-input prompts), `ValidationErrors`, `FileUploadField`, `GraphActions`,
+  `RightPanel`, etc.
 - `store/useGraphStore.ts` — graph state; `api/client.ts` + `api/types.ts` — backend
   client.
 
@@ -185,13 +191,15 @@ file produced inside a child and read by a parent sink would be deleted too earl
 
 ## Running / testing
 - Tests: `tests/` (`test_graph_builder.py`, `test_workflow_integration.py`,
-  `conftest.py`). Run with `pytest`.
+  `test_graphs_api.py`, `test_subgraphs.py`, `test_runs_api.py`,
+  `test_repositories.py`, `test_terminal_status.py`; shared fixtures in
+  `conftest.py` / `helpers.py`). Run with `pytest`.
 - Worker: run `app/workflow_engine/worker/run_worker.py` against a Temporal server.
 - API: `uvicorn app.main:app` (FastAPI).
 - Frontend: `cd frontend && npm install && npm run dev` (Vite).
 
 ## Where things are still in flux
-See `text-files/important-modifications-2026-06-16.md` for three planned changes:
+See `text-files/ideas.txt` for the running roadmap/TODO list. The notable in-flight items:
 1. (Mostly done) per-slot output schemas — `output_slots` is now a dict.
 2. Full workflow-tree cancellation on terminate/force-pause.
 3. User input from inside a child workflow (signal up to parent) — partially wired.

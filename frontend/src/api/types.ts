@@ -71,6 +71,20 @@ export type PresignResponse = {
   upload_url: string;
 };
 
+// A folder-input node's attached upload: many FileRefs grouped as one folder.
+// Mirrors file_schema.py FolderRef.
+export type FolderRef = {
+  files: FileRef[];
+};
+
+// Folder presign: one upload URL per file (same order as the request's `files`),
+// plus the batch_id used to complete the whole folder. Mirrors the cloud_files
+// router's FolderPresignResponse.
+export type FolderPresignResponse = {
+  batch_id: string;
+  files_responses: PresignResponse[];
+};
+
 // One field's value inside a sink's output: a scalar shown as text, or a FileRef
 // (for a cloud-output sink's file field) which the UI renders as a Download button.
 export type OutputValue = string | number | boolean | FileRef;

@@ -6,7 +6,7 @@ import httpx
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
-from tests.helpers import build_v1_example, no_subgraph_lookup
+from tests.helpers import build_v1_example, build_v1_folder_pipeline, no_subgraph_lookup
 from app.workflow_engine.engine.executor import GraphExecutor
 from app.api.deps import MOCK_USER_ID
 
@@ -177,6 +177,48 @@ def test_good_graph():
     assert builder.validate() is True
     assert builder.validate_with_errors() == [], \
         f"Expected no errors for valid graph: {builder.validate_with_errors()}"
+
+
+def test_folder_pipeline_valid():
+    # folder_trigger -> folder_loop (file_filter body) -> folder_download_sink.
+    # Exercises the folder node contracts wiring and the loop cycle recognition
+    # for a BaseFolderLoop (continue/loop/break/start ports).
+    g = build_v1_folder_pipeline()
+    builder = GraphBuilder("v1_folder_pipeline", no_subgraph_lookup)
+    builder._nodes, builder._edges = g.nodes, g.edges
+    assert builder.validate() is True
+    assert builder.validate_with_errors() == [], \
+        f"Expected no errors for valid folder pipeline: {builder.validate_with_errors()}"
+
+
+def test_folder_pipeline_with_filter_config_builds():
+    # Build-only: folder input -> folder loop -> file_filter (column="number",
+    # keep rows > 5) -> folder download sink. Asserts the graph validates and the
+    # processor carries the requested config; nothing is executed.
+    g = build_v1_folder_pipeline(column="number", threshold=5)
+    builder = GraphBuilder("v1_folder_pipeline_number_gt_5", no_subgraph_lookup)
+    builder._nodes, builder._edges = g.nodes, g.edges
+
+    assert builder.validate() is True
+    assert builder.validate_with_errors() == [], builder.validate_with_errors()
+    assert g.nodes["filt"].config == {"column": "number", "threshold": 5}
+
+
+def test_folder_to_file_port_schema_mismatch():
+    # folder_trigger emits a FolderRef; a file_head_sink "default" port expects a
+    # FileRef. Wiring them must be rejected as a schema mismatch (FolderRef is a
+    # distinct contract from FileRef, not an interchangeable list).
+    builder = (
+        GraphBuilder("v1_folder_mismatch", no_subgraph_lookup)
+        .add_node("ft", "v1_folder_trigger")
+        .add_node("hs", "v1_file_head_sink")
+        .add_edge("ft", "default", "hs", "default")
+    )
+    assert builder.validate() is False
+    errors = builder.validate_with_errors()
+    assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
+    assert _has_error(errors, "FolderRef"), f"Expected 'FolderRef' in errors: {errors}"
+    assert _has_error(errors, "FileRef"), f"Expected 'FileRef' in errors: {errors}"
 
 
 @skip_if_offline

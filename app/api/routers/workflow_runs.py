@@ -10,12 +10,13 @@ from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from functools import partial
+from botocore.exceptions import ClientError
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
-from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id
+from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id, list_uploaded_batches, is_folder_uploaded,delete_batch, delete_completed_for_batch
 from app.cloud_storage.object_store import ObjectStore, get_object_store
-from app.workflow_engine.schemas.file_schema import FileRef
+from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
@@ -24,8 +25,7 @@ from app.workflow_engine.engine.executor import GraphExecutor
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.sink import BaseCloudSinkNode
-
-
+from app.workflow_engine.nodes.folder import BaseFolderNode
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -165,38 +165,103 @@ async def start_run(
     # error), and seed the resolved FileRef into the node's config so execute()
     # can emit it. The is_file_uploaded row is reused as the seed (no 2nd query).
     for node_id in b.get_file_nodes():
-        row = is_file_uploaded(db=db, graph_id=graph_id, node_id=node_id, user_id=MOCK_USER_ID)
-        if row is None:
-            errors.append(f"Node '{node_id}' (file input): no file has been uploaded")
-            continue
-
-        # The row says 'uploaded', but the object may have expired (2-day lifecycle
-        # rule). Verify it's really there before seeding the FileRef — otherwise the
-        # run starts and fails late on NoSuchKey. Clean the stale row and ask for a
-        # re-upload instead.
-        if client.stat(row.key) is None:
-            delete_file_by_id(db, user_id=MOCK_USER_ID, file_id=row.id)
-            errors.append(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
-            continue
-
         supported = resolve(graph_def.nodes[node_id].type).supported_formats
-        ext = os.path.splitext(row.filename)[1].lower()
-        if ext not in [fmt.lower() for fmt in supported]:
-            errors.append(
-                f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
-                f"extension '{ext or '(none)'}' (allowed: {supported})"
-            )
+
+        if issubclass(resolve(b._nodes[node_id].type), BaseFolderNode):
+            # Folder trigger: a folder is one `batch_id` grouping many uploaded
+            # files. Walk batches newest-first and seed the first that is fully
+            # intact (every object still present) and valid. A batch with any
+            # expired object is unusable as a whole — drop it and fall back to an
+            # older intact one (mirrors get_current_file). Only error if none
+            # survive.
+            batch_ids = list_uploaded_batches(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id)
+            if not batch_ids:
+                errors.append(f"Node '{node_id}' (file input): no folder has been uploaded")
+                continue
+
+            seeded = False
+            for batch_id in batch_ids:
+                rows = is_folder_uploaded(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id, batch_id=batch_id)
+
+                # any object gone → whole folder unusable: drop this batch, try older
+                if any(client.stat(row.key) is None for row in rows):
+                    for key in delete_batch(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id, batch_id=batch_id):
+                        try:
+                            client.delete(key)
+                        except ClientError:
+                            pass
+                    continue
+
+                bad = [
+                    row.filename
+                    for row in rows
+                    if os.path.splitext(row.filename)[1].lower() not in [fmt.lower() for fmt in supported]
+                ]
+                if bad:
+                    errors.append(
+                        f"Node '{node_id}' (file input): unsupported file(s) {bad} (allowed: {supported})"
+                    )
+                    seeded = True  # a present, current batch — don't also report "expired"
+                    break
+
+                folder = FolderRef(files=[
+                    FileRef(
+                        id=row.id,
+                        bucket=row.bucket,
+                        key=row.key,
+                        filename=row.filename,
+                        content_type=row.content_type,
+                        size_bytes=row.size_bytes,
+                    )
+                    for row in rows
+                ])
+                # this batch is the current folder: drop every other batch for the node
+                old_keys = delete_completed_for_batch(db, user_id=MOCK_USER_ID, graph_id=graph_id, node_id=node_id, exclude_batch_id=batch_id)
+                for key in old_keys:
+                    try:
+                        client.delete(key)
+                    except ClientError:
+                        pass
+                graph_def.nodes[node_id].update_config(folder.model_dump())
+                seeded = True
+                break
+
+            if not seeded:
+                errors.append(f"Node '{node_id}' (file input): all uploaded files have expired — please re-upload")
             continue
 
-        file_ref = FileRef(
-            id=row.id,
-            bucket=row.bucket,
-            key=row.key,
-            filename=row.filename,
-            content_type=row.content_type,
-            size_bytes=row.size_bytes,
-        )
-        graph_def.nodes[node_id].update_config(file_ref.model_dump())
+        else:
+            row = is_file_uploaded(db=db, graph_id=graph_id, node_id=node_id, user_id=MOCK_USER_ID)
+            if row is None:
+                errors.append(f"Node '{node_id}' (file input): no file has been uploaded")
+                continue
+
+            # The row says 'uploaded', but the object may have expired (2-day lifecycle
+            # rule). Verify it's really there before seeding the FileRef — otherwise the
+            # run starts and fails late on NoSuchKey. Clean the stale row and ask for a
+            # re-upload instead.
+            if client.stat(row.key) is None:
+                delete_file_by_id(db, user_id=MOCK_USER_ID, file_id=row.id)
+                errors.append(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
+                continue
+
+            ext = os.path.splitext(row.filename)[1].lower()
+            if ext not in [fmt.lower() for fmt in supported]:
+                errors.append(
+                    f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
+                    f"extension '{ext or '(none)'}' (allowed: {supported})"
+                )
+                continue
+
+            file_ref = FileRef(
+                id=row.id,
+                bucket=row.bucket,
+                key=row.key,
+                filename=row.filename,
+                content_type=row.content_type,
+                size_bytes=row.size_bytes,
+            )
+            graph_def.nodes[node_id].update_config(file_ref.model_dump())
 
     # Cloud-output sinks persist their file under a durable, per-node prefix so it
     # survives run cleanup and stays downloadable. Seed that destination into the

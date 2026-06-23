@@ -19,11 +19,12 @@ with workflow.unsafe.imports_passed_through():
     from ..activities.file_cleanup import cleanup_run_files
     from ..activities.get_subgraph import get_subgraph
     from ..nodes.registry import resolve
-    from ..nodes.loop import BaseLoopNode
+    from ..nodes.loop import BaseLoopNode, BaseFolderLoop
     from ..nodes.user import BaseUserNode
     from ..nodes.sink import BaseSinkNode
     from ..nodes.file import BaseFileNode
     from ..nodes.subgraph import BaseSubgraphNode
+    from ..schemas.file_schema import FolderRef
     from . import subgraph_executor
     from ..core.subgraph_def import SubgraphDef
 
@@ -50,6 +51,7 @@ class GraphExecutor:
         self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
         self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
         self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
+        self._updated_folder_ref: dict[str, FolderRef] = {}
 
     @workflow.query
     def completed_tasks(self):
@@ -410,7 +412,7 @@ class GraphExecutor:
                     except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
                         pass
 
-                await workflow.sleep(timedelta(seconds=2)) # TODO: remove this for production, used for easier debugging 
+                await workflow.sleep(timedelta(seconds=1)) # TODO: remove this for production, used for easier debugging 
 
                 for task in done:
                     node_def = self._pending.pop(task, None)
@@ -427,7 +429,14 @@ class GraphExecutor:
                         ) from e
                         
                     if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
-                        run_count, output = output                      # unpack tuple
+                        if issubclass(resolve(node_def.type), BaseFolderLoop):
+                            run_count, update_index, updated_file_ref, output = output
+
+                            if update_index >=0 and updated_file_ref is not None: # add the 
+                                self._updated_folder_ref[node_def.id].files[update_index] = updated_file_ref
+
+                        else:
+                            run_count, output = output                      # unpack tuple
                         self._loop_run_count[node_def.id] = run_count
                         inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
                         # deleted and only the "start" slot remains filled
@@ -467,6 +476,11 @@ class GraphExecutor:
                         if self.is_loop_node(to_node_id):
                             if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
                                 self._loop_run_count[to_node_id] = 0
+                                if issubclass(resolve(next_node_def.type), BaseFolderLoop):
+                                    self._updated_folder_ref[to_node_id] = FolderRef.model_validate(inputs[to_node_id]["start"])
+                            if issubclass(resolve(next_node_def.type), BaseFolderLoop) and self._loop_run_count[to_node_id] > 0:
+                                inputs[to_node_id]["start"] = self._updated_folder_ref[to_node_id].model_dump() # if BaseFolderLoop seed the changed FolderRef with new FileRef
+                                
                             ready.append(next_node_def)
                             self._completed_node_ids.discard(next_node_def.id)
                         else:

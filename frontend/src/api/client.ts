@@ -1,6 +1,8 @@
 import axios, { AxiosError } from "axios";
 import type {
   FileRef,
+  FolderRef,
+  FolderPresignResponse,
   GraphFull,
   GraphListItem,
   GraphPayload,
@@ -207,5 +209,45 @@ export async function getCurrentFile(
   nodeId: string,
 ): Promise<FileRef | null> {
   const r = await http.get<FileRef | null>(`/graphs/${graphId}/nodes/${nodeId}/files`);
+  return r.data;
+}
+
+// ── Folder uploads (folder-input nodes) ────────────────────────────
+// Same presign → PUT → complete flow as a single file, but the whole folder is
+// presigned at once. Each entry's `filename` MUST be the file's path RELATIVE to
+// the picked folder (from File.webkitRelativePath), so the backend preserves the
+// directory layout under the batch (uploads/.../{batch_id}/{relpath}).
+export async function presignFolderUpload(
+  graphId: string,
+  nodeId: string,
+  files: { filename: string; content_type: string; size_bytes: number }[],
+): Promise<FolderPresignResponse> {
+  const r = await http.post<FolderPresignResponse>(
+    `/graphs/${graphId}/nodes/${nodeId}/files:presign`,
+    { files },
+  );
+  return r.data;
+}
+
+// Complete a folder upload. The path id is the batch_id (not a file id); the
+// backend verifies every object landed and returns the assembled FolderRef.
+export async function completeFolderUpload(
+  graphId: string,
+  nodeId: string,
+  batchId: string,
+): Promise<FolderRef> {
+  const r = await http.post<FolderRef>(
+    `/graphs/${graphId}/nodes/${nodeId}/files/${batchId}:complete`,
+  );
+  return r.data;
+}
+
+// The node's current uploaded folder, or null (folder-input nodes). Same endpoint
+// as getCurrentFile, but the node returns a FolderRef.
+export async function getCurrentFolder(
+  graphId: string,
+  nodeId: string,
+): Promise<FolderRef | null> {
+  const r = await http.get<FolderRef | null>(`/graphs/${graphId}/nodes/${nodeId}/files`);
   return r.data;
 }

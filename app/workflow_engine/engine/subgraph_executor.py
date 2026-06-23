@@ -325,7 +325,7 @@ class SubgraphExecutor:
                     except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
                         pass
 
-                await workflow.sleep(timedelta(seconds=2)) # TODO: remove this for production, used for easier debugging 
+                await workflow.sleep(timedelta(seconds=1)) # TODO: remove this for production, used for easier debugging 
 
                 for task in done:
                     node_def = self._pending.pop(task, None)

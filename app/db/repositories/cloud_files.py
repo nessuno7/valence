@@ -19,6 +19,7 @@ def save_file_req(
     filename: str,
     content_type: str,
     size_bytes: int,
+    batch_id: str | None
 ) -> CloudFiles:
     row = CloudFiles(
         id = file_id,
@@ -32,7 +33,8 @@ def save_file_req(
         content_type = content_type,
         size_bytes  = size_bytes, # at this point size is the client-claimed value; replaced on :complete
         etag        = None,
-        uploaded_at = None # set to func.now() on :complete
+        uploaded_at = None, # set to func.now() on :complete
+        batch_id = batch_id
     )
     db.add(row)
     db.commit()
@@ -47,12 +49,45 @@ def get_file_req(db: Session, *, user_id: str, file_id: str, status: str) -> Clo
         .first()
     )
 
+def get_file_reqs(db: Session, *, user_id: str, batch_id: str, status: str) -> list[CloudFiles] | None:
+    return (
+        db.query(CloudFiles)
+        .filter_by(batch_id=batch_id, user_id=user_id, status=status)
+        .all()
+    ) # does not use .first() s return whole list
+
 def is_file_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str) -> CloudFiles | None:
     return (
         db.query(CloudFiles)
         .filter_by(node_id=node_id, user_id=user_id, graph_id=graph_id, status="uploaded") # filter by user to avoid leaking files to other users?
         .first()
     )
+
+def is_folder_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str, batch_id:str) -> list[CloudFiles] | None:
+    return (
+        db.query(CloudFiles)
+        .filter_by(node_id=node_id, user_id=user_id, graph_id=graph_id, batch_id=batch_id, status="uploaded") # filter by user to avoid leaking files to other users?
+        .all() # list[0] return the last upload element
+    )
+
+def list_uploaded_batches(db: Session, *, user_id: str, graph_id: str, node_id: str) -> list[str]:
+    """Distinct `uploaded` batch ids for this node, newest first (ordered by the
+    most recent uploaded_at within each batch). Lets the reader walk batches
+    latest -> oldest and pick the first intact one."""
+    rows = (
+        db.query(CloudFiles.batch_id)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.status == "uploaded",
+            CloudFiles.batch_id.isnot(None),
+        )
+        .group_by(CloudFiles.batch_id)
+        .order_by(func.max(CloudFiles.uploaded_at).desc()) # orders by thelast file aupload_at 
+        .all()
+    )
+    return [r.batch_id for r in rows]
 
 
 def delete_file_by_id(db: Session, *, user_id: str, file_id: str) -> None:
@@ -104,6 +139,90 @@ def delete_completed_for_node(
             CloudFiles.node_id == node_id,
             CloudFiles.status == "uploaded",
             CloudFiles.id != exclude_file_id,
+        )
+        .all()
+    )
+    keys = [r.key for r in rows]
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return keys
+
+def delete_batch(
+    db: Session,
+    *,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    batch_id: str,
+) -> list[str]:
+    """Delete every row of `batch_id` for this (user, graph, node), whatever its
+    status — used to roll back a folder upload whose :complete failed partway.
+    Returns the storage keys so the caller can delete the objects from MinIO."""
+    rows = (
+        db.query(CloudFiles)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.batch_id == batch_id,
+        )
+        .all()
+    )
+    keys = [r.key for r in rows]
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return keys
+
+def delete_completed_for_batch(
+    db: Session,
+    *,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    exclude_batch_id: str,
+) -> list[str]:
+    """Delete every `uploaded` row for this (user, graph, node) belonging to a
+    *different* batch than `exclude_batch_id` — the batches being replaced, keeping
+    the one we just promoted.
+
+    Returns the storage keys of the deleted rows so the caller can remove the
+    objects from MinIO. The DB rows are committed here; the object deletes are
+    the endpoint's job."""
+    rows = (
+        db.query(CloudFiles)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.status == "uploaded",
+            CloudFiles.batch_id != exclude_batch_id,
+        )
+        .all()
+    )
+    keys = [r.key for r in rows]
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return keys
+
+def delete_pending_for_batch(
+    db: Session,
+    *,
+    user_id: str,
+    graph_id: str,
+    node_id: str,
+    exclude_batch_id: str, 
+):
+    rows = (
+        db.query(CloudFiles)
+        .filter(
+            CloudFiles.user_id == user_id,
+            CloudFiles.graph_id == graph_id,
+            CloudFiles.node_id == node_id,
+            CloudFiles.status == "pending",
+            CloudFiles.batch_id != exclude_batch_id,
         )
         .all()
     )

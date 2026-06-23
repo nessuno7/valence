@@ -77,7 +77,11 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
       {/* ── end port schemas ───────────────────────────────────────── */}
 
       {spec.fileInput ? (
-        <FileUploadField nodeId={node.id} supportedFormats={spec.supportedFormats ?? []} />
+        <FileUploadField
+          nodeId={node.id}
+          supportedFormats={spec.supportedFormats ?? []}
+          isFolder={spec.category === "folder"}
+        />
       ) : spec.configFields.length === 0 ? (
         <p className="muted small">This node has no configuration.</p>
       ) : (

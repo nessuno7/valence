@@ -6,6 +6,8 @@ from tests.helpers import (
     build_v1_simple_loop,
     build_v1_nested_loop,
     build_v1_user_input,
+    build_v1_two_user_inputs,
+    build_v1_loop_with_user_input,
 )
 
 BASE_URL = "http://localhost:8000"
@@ -128,10 +130,12 @@ def _poll_for_awaiting_value(workflow_id: str, node_id: str, expected: dict,
     # submission the workflow echoes the rejected value back into awaiting_input,
     # so this lets the test confirm a submission was consumed before sending the
     # next one — without it, rapid signals could collapse into a single attempt.
+    # awaiting_input[node_id] is an envelope {"incoming", "node_type"}; the rejected
+    # value lands in `incoming`, so compare against that (not the whole envelope).
     deadline = time.time() + timeout
     while time.time() < deadline:
         status = _get_status(workflow_id)
-        if (status.get("awaiting_input") or {}).get(node_id) == expected:
+        if (status.get("awaiting_input") or {}).get(node_id, {}).get("incoming") == expected:
             return status
         time.sleep(POLL_INTERVAL)
     pytest.fail(
@@ -333,6 +337,57 @@ def test_user_input_invalid_fails_workflow():
     status = _poll_for_phase(workflow_id, "failed")
     assert status["failed_node"] == "u1"
     assert "UserInputInvalid" in status["message"]
+
+
+@skip_if_offline
+def test_multiple_user_inputs_await_concurrently():
+    # Two user_trigger nodes have no upstream inputs, so both park in
+    # awaiting_input at the same time. The workflow only completes once *both*
+    # receive a valid value — exercises multiple nodes awaiting input at once.
+    graph_id = _create_graph_from(build_v1_two_user_inputs(), "v1_two_user_inputs")
+    workflow_id = _start_run(graph_id)
+
+    _poll_for_awaiting(workflow_id, "u1")
+    status = _poll_for_awaiting(workflow_id, "u2")
+    awaiting = status.get("awaiting_input") or {}
+    assert "u1" in awaiting and "u2" in awaiting, f"both nodes should await at once: {awaiting}"
+
+    assert _provide_input(workflow_id, "u1", {"number": 1, "name": "ada"}).status_code == 200
+    assert _provide_input(workflow_id, "u2", {"number": 2, "name": "lin"}).status_code == 200
+
+    status = _poll_for_status(workflow_id, "COMPLETED")
+    assert "COMPLETED" in status["message"]
+
+
+@skip_if_offline
+def test_user_input_inside_loop_asked_each_iteration():
+    # A user_multiplier sits in the loop body, so it parks awaiting input on every
+    # `continue`. We feed it once per iteration until the loop breaks on max_iters
+    # and the graph completes — exercises repeated user input within one loop.
+    g = build_v1_loop_with_user_input(max_iters=3, condition=1000)
+    graph_id = _create_graph_from(g, "v1_loop_with_user_input")
+    workflow_id = _start_run(graph_id)
+
+    # The loop multiplies the items each pass, so each fresh await carries a
+    # different `incoming` payload — only provide when it changes, so we count one
+    # provide per iteration (never collapsing two into the same await).
+    deadline = time.time() + LOOP_POLL_TIMEOUT
+    provided = 0
+    last_incoming = None
+    while time.time() < deadline:
+        status = _get_status(workflow_id)
+        if "COMPLETED" in status["message"]:
+            break
+        incoming = (status.get("awaiting_input") or {}).get("um", {}).get("incoming")
+        if incoming is not None and incoming != last_incoming:
+            last_incoming = incoming
+            if _provide_input(workflow_id, "um", {"condition": 2}).status_code == 200:
+                provided += 1
+        time.sleep(POLL_INTERVAL)
+
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+    assert provided >= 2, f"expected the loop body to ask for input multiple times, got {provided}"
 
 
 # ──────────────────────────────────────────────────────────────────────────────

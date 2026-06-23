@@ -1,6 +1,5 @@
 {
-  "include": ["app", "tests"],
+  "typeCheckingMode": "off",
   "venvPath": ".",
   "venv": ".venv",
-  "typeCheckingMode": "off"
 }

@@ -11,6 +11,7 @@ class FileRef(BaseModel):
     content_type: str
     size_bytes: int
 
+
 v1_file_trigger_cntr = NodeContract(
     input_ports={},
     output_slots={"default": FileRef},
@@ -24,9 +25,6 @@ v1_file_head_sink_cntr = NodeContract(
     output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
     config_schema=TriggerOutput,
 )
-
-
-
 
 class FileFilterConfig(BaseModel):
     column: str    # name of the integer column to test
@@ -42,7 +40,6 @@ v1_file_filter_cntr = NodeContract(
     config_schema=FileFilterConfig,
 )
 
-
 class OutputSinkConfig(BaseModel):
     dest_prefix: str  # server-seeded at run start: "outputs/{graph_id}/{node_id}/"
 
@@ -52,6 +49,32 @@ class OutputSinkConfig(BaseModel):
 # by start_run (server-controlled, not user input); the catalog hides it.
 v1_file_download_sink_cntr = NodeContract(
     input_ports={"default": FileRef},
+    output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
+    config_schema=OutputSinkConfig,
+)
+
+class FolderRef(BaseModel):
+    files: list[FileRef]
+
+v1_folder_trigger_cntr = NodeContract(
+    input_ports={},
+    output_slots={"default": FolderRef},
+    config_schema=FolderRef, 
+)
+
+#loop contract to loop though all the files in a folder
+folder_loop_cntr = NodeContract(
+    input_ports = {"start": FolderRef, "loop": FileRef},
+    output_slots = {"break": FolderRef, "continue": FileRef}
+) # config schema is none becausee the loop just has to go through all the files
+
+# folder output/download sink (terminal): zips every file in the incoming folder
+# into a single archive under the durable outputs/{graph_id}/{node_id}/ prefix,
+# overwriting any previous output — so it survives run cleanup and downloads as
+# one .zip. Mirrors v1_file_download_sink; reuses OutputSinkConfig (dest_prefix
+# is server-seeded at run start, hidden by the catalog).
+v1_folder_download_sink_cntr = NodeContract(
+    input_ports={"default": FolderRef},
     output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
     config_schema=OutputSinkConfig,
 )

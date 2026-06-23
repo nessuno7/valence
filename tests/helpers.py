@@ -119,6 +119,97 @@ def build_v1_user_input() -> GraphDef:
     )
 
 
+def build_v1_folder_pipeline(column: str = "number", threshold: int = 5) -> GraphDef:
+    '''
+    Folder pipeline exercising the folder nodes end to end (structure only):
+
+      ft (folder_trigger) ──► loop.start
+      loop.continue ──► filt (file_filter) ──► loop.loop          (per-file cycle)
+      loop.break ──► sink (folder_download_sink)
+
+    The folder loop emits one FileRef at a time on `continue`, the body returns a
+    processed FileRef on `loop`, and `break` emits the accumulated FolderRef which
+    the download sink zips. ft's FolderRef config and sink's dest_prefix are
+    server-seeded at run start, so neither is set here (and config validation skips
+    BaseFileNode / BaseCloudSinkNode).
+    '''
+    return (
+        GraphBuilder("v1_folder_pipeline", no_subgraph_lookup)
+
+        .add_node("ft",   "v1_folder_trigger")
+        .add_node("loop", "folder_loop")
+        .add_node("filt", "v1_file_filter", config={"column": column, "threshold": threshold})
+        .add_node("sink", "v1_folder_download_sink")
+
+        .add_edge("ft",   "default",  "loop", "start")
+        .add_edge("loop", "continue", "filt", "default")
+        .add_edge("filt", "default",  "loop", "loop")
+        .add_edge("loop", "break",    "sink", "default")
+
+        .build()
+    )
+
+
+def build_v1_two_user_inputs() -> GraphDef:
+    '''
+    Two independent user-input triggers, each feeding its own sink. Both have no
+    upstream inputs, so both park in awaiting_input at the same time — exercises
+    multiple nodes awaiting user input concurrently.
+
+      u1 (user_trigger) ──► s1 (sink)
+      u2 (user_trigger) ──► s2 (sink)
+    '''
+    return (
+        GraphBuilder("v1_two_user_inputs", no_subgraph_lookup)
+
+        .add_node("u1", "v1_user_trigger")
+        .add_node("u2", "v1_user_trigger")
+        .add_node("s1", "v1_sink")
+        .add_node("s2", "v1_sink")
+
+        .add_edge("u1", "default", "s1", "default")
+        .add_edge("u2", "default", "s2", "default")
+
+        .build()
+    )
+
+
+def build_v1_loop_with_user_input(max_iters: int = 3, condition: int = 1000) -> GraphDef:
+    '''
+    A user-input node sitting inside a loop body, so it is asked once per
+    iteration — exercises repeated user input within the same loop.
+
+      t2 (items=[1,2,3]) ──► loop.start
+      loop.continue ──► um (user_multiplier) ──► loop.loop          (cycle)
+      loop.break ──► merger.int_list
+      t1 ──► merger.str_int
+      merger ──► sink
+
+    `um` multiplies each item by its runtime-supplied multiplier (config.condition).
+    With condition (sum threshold) high and a small max_iters, the loop breaks on
+    the iteration count, and `um` parks awaiting input on each continue.
+    '''
+    return (
+        GraphBuilder("v1_loop_with_user_input", no_subgraph_lookup)
+
+        .add_node("t1",   "v1_trigger_1")
+        .add_node("t2",   "v1_trigger_2")
+        .add_node("loop", "v1_loop", config={"condition": condition, "max_iters": max_iters})
+        .add_node("um",   "v1_user_multiplier")
+        .add_node("m1",   "v1_merger")
+        .add_node("sink", "v1_sink")
+
+        .add_edge("t2",   "default",  "loop", "start")
+        .add_edge("loop", "continue", "um",   "default")
+        .add_edge("um",   "default",  "loop", "loop")
+        .add_edge("loop", "break",    "m1",   "int_list")
+        .add_edge("t1",   "default",  "m1",   "str_int")
+        .add_edge("m1",   "default",  "sink", "default")
+
+        .build()
+    )
+
+
 def build_v1_example() -> GraphDef:
     '''
     Example graph that exercises all v1 node types:

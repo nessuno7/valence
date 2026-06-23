@@ -66,5 +66,6 @@ class CloudFiles(Base):
     size_bytes  = Column(Integer, nullable=False)
     etag        = Column(String, nullable=True)
     uploaded_at  = Column(DateTime, nullable=True)
+    batch_id = Column(String, index=True, nullable=True)
 
 

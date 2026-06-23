@@ -30,6 +30,8 @@ class v1FileTrigger(BaseFileNode, BaseTriggerNode):
         return {slot: data for slot, data in outputs.items()}
 
 
+
+
 # FileRef -> FileRef processor. Inherits BaseProcessorNode (category = "processor")
 # and lives in file.py to keep file-aware nodes together. Deliberately NOT a
 # BaseFileNode: that marker means "takes a user upload" and would wire in the
