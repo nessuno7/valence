@@ -8,6 +8,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from tests.helpers import build_v1_example, build_v1_folder_pipeline, no_subgraph_lookup
 from app.workflow_engine.engine.executor import GraphExecutor
+from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.api.deps import MOCK_USER_ID
 
 
@@ -231,11 +232,11 @@ def test_run_example_workflow():
             data_converter=pydantic_data_converter,
         )
         graph = build_v1_example()
-        # GrapExecutor.run(self, graph_def, user_id) takes two args now, so they
-        # must be passed via args=[...] (a bare positional only fills graph_def).
+        # GraphExecutor.run(self, workflow_input) now takes a single BaseExecutorInput
+        # carrying the graph def + user id.
         result = await client.execute_workflow(
             GraphExecutor.run,
-            args=[graph, MOCK_USER_ID],
+            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID),
             id=f"v1-example-{uuid.uuid4()}",
             task_queue="graph-executor",
         )

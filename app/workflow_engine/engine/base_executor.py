@@ -1,0 +1,464 @@
+'''
+Main workflow 
+'''
+
+
+from temporalio import workflow
+from datetime import timedelta
+import asyncio
+from pydantic import ValidationError
+from temporalio.workflow import ParentClosePolicy, ChildWorkflowHandle
+from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
+from temporalio.common import RetryPolicy
+from collections import deque
+from abc import ABC, abstractmethod
+
+with workflow.unsafe.imports_passed_through():
+    from ..core.graph_def import GraphDef
+    from ..core.node import NodeDef
+    from ..activities.node_runner import node_runner
+    from ..activities.file_cleanup import cleanup_run_files
+    from ..activities.get_subgraph import get_subgraph
+    from ..nodes.registry import resolve
+    from ..nodes.loop import BaseLoopNode, BaseFolderLoop
+    from ..nodes.user import BaseUserNode
+    from ..nodes.sink import BaseSinkNode
+    from ..nodes.file import BaseFileNode
+    from ..nodes.subgraph import BaseSubgraphNode
+    from ..schemas.file_schema import FolderRef, FileRef  # FileRef used in _handle_loop_output annotation
+    from ..core.subgraph_def import SubgraphDef
+    from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
+
+# NOTE: no @workflow.defn here — only the concrete subclasses are registered
+# workflows. The single @workflow.run lives on run() below and is inherited.
+class BaseExecutor(ABC):
+
+    def __init__(self):
+        # QUERIES
+        self._soft_paused = False
+        self._force_paused = False
+        self._completed_tasks = 0
+        self._pending: dict[asyncio.Task, NodeDef] = {} # running tasks → their node
+        self._completed_node_ids: set[str] = set() # list of completed node ids
+        
+        # LOOP
+        self._loop_run_count : dict[str, int] = {} # maps loop node id to its run count
+        self._loop_node_ids : set[str] = set()
+        
+        # USER INPUT
+        self._user_input_ids: set[str] = set()
+        self._provided_inputs: dict = {}
+        self._awaiting: dict = {} #  just a dict (typed differently between graph and subgraph executor)
+        self.MAX_ATTEMPTS=3
+        
+        # WORKFLOW OUTPUT
+        self._final_msg_to_user: dict[str, dict] = {} # sink id -> its named-field output dict (subgraph-internal sinks prefixed by the subgraph node id)
+        self._sink_node_ids: set[str] = set()
+
+        #SUBGRAPHS
+        self._subgraph_node_ids: set[str] = set()
+        self._required_ports: dict[str, set[str]] = {}
+        self._previous_subgraphs: dict[str, SubgraphDef] = {}
+        self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
+        self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
+        self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
+        self._user_id: str = ""
+        self.IS_SUBGRAPH = False
+
+        # FOLDERS
+        self._updated_folder_ref: dict[str, FolderRef] = {}
+
+       
+
+    @workflow.query
+    def completed_tasks(self):
+        return self._completed_tasks
+    
+    @workflow.signal
+    async def resume(self):
+        self._soft_paused= False
+        self._force_paused = False
+        await asyncio.gather(*(h.signal("resume")
+                           for h in self._child_handles.values()))
+
+    @workflow.signal
+    async def pause(self):
+        self._soft_paused= True
+        await asyncio.gather(*(h.signal("pause")
+                           for h in self._child_handles.values()))
+
+    @workflow.signal
+    async def force_pause(self):
+        self._force_paused = True
+        await asyncio.gather(*(h.signal("force_pause")
+                           for h in self._child_handles.values()))
+
+    @abstractmethod
+    def _set_awaiting_input(self) -> dict:
+        ...
+
+    @workflow.query
+    def status(self):
+        # Structured response: 'phase' is the machine-readable state (consumed
+        # by the API/frontend state machine), `message` is the human string
+        # (shown in the UI). `pending`/`completed` are exposed directly so
+        # callers don't have to parse them out of the message.
+        # Terminal states (completed/failed/cancelled/…) are NOT reported here —
+        # the router derives those from Temporal's execution status (describe()/
+        # result()). This query only describes a *live* workflow, so it only ever
+        # returns running/paused phases.
+        n_pending = len(self._pending)
+        if self._force_paused:
+            phase = "force_paused"
+            message = f"FORCE PAUSED — {self._completed_tasks} tasks completed, {n_pending} cancelled"
+        elif self._soft_paused and n_pending > 0:
+            phase = "soft_pausing"
+            message = f"SOFT PAUSING — waiting for {n_pending} in-flight task(s) to finish"
+        elif self._soft_paused:
+            phase = "soft_paused"
+            message = f"SOFT PAUSED — {self._completed_tasks} tasks completed"
+        else:
+            phase = "running"
+            message = f"RUNNING — {n_pending} in flight, {self._completed_tasks} completed"
+        return {
+            "phase": phase,
+            "pending": n_pending,
+            "completed": self._completed_tasks,
+            # Per-node id lists for the canvas tinting (sorted so JSON output
+            # is deterministic; sets aren't JSON-serializable directly).
+            "pending_nodes": sorted(nd.id for nd in self._pending.values()),
+            "completed_nodes": sorted(self._completed_node_ids),
+            "message": message,
+            # node_id -> {incoming, node_type}: the FULL envelope the frontend needs.
+            # node_type is the (inner) user node's type, which the modal uses to build
+            # the form — for a subgraph-internal node the canvas node is the wrapper
+            # (no config fields), so dropping node_type left the form empty.
+            "awaiting_input": self._set_awaiting_input(),
+        }
+    
+    def is_loop_node(self, node_id:str):
+        return node_id in self._loop_node_ids
+    
+    def is_input_node(self, node_id:str):
+        return node_id in self._user_input_ids
+
+    def is_sink_node(self, node_id:str):
+        return node_id in self._sink_node_ids
+    
+    def is_subgraph_node(self, node_id:str):
+        return node_id in self._subgraph_node_ids
+
+    def _initialize_all_dicts(self, graph_def: GraphDef | SubgraphDef): # TODO: when these two classes will have a parent class, swithc to that one
+        self._loop_node_ids : set[str] = {
+            l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
+            if issubclass(resolve(l_node_def.type), BaseLoopNode)
+        }
+
+        self._user_input_ids : set[str] = {
+            u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
+            if issubclass(resolve(u_node_def.type), BaseUserNode)
+        }
+
+        self._sink_node_ids : set[str] = {
+            s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
+            if issubclass(resolve(s_node_def.type), BaseSinkNode)
+        }
+
+        self._subgraph_node_ids: set[str] = {
+            s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
+            if issubclass(resolve(s_node_def.type), BaseSubgraphNode)
+        }
+
+        for id in self._loop_node_ids:
+            self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
+
+    async def _cleanup_files(self): # TODO: graphexecutro will have to override
+        if not self.IS_SUBGRAPH:
+            try:
+                await workflow.execute_activity(
+                    cleanup_run_files,
+                    args=[workflow.info().workflow_id],
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RetryPolicy(maximum_attempts=1),
+                )
+            except Exception:
+                # Best-effort: leftover intermediates are reaped by the 2-day ILM rule.
+                # Never flip a run's outcome or mask the real error on cleanup failure.
+                workflow.logger.warning("run-file cleanup failed; relying on bucket expiry")
+
+    @abstractmethod
+    async def _await_input(self, node_def, inputs):
+        ...
+
+    @workflow.signal
+    @abstractmethod
+    async def provide_input(self, node_id: str, user_input: dict):
+        ...
+
+    async def _await_child(self, handle) -> dict:
+        # A ChildWorkflowHandle is awaitable but NOT a coroutine, so it can't be passed
+        # straight to asyncio.create_task. Wrapping the await lets the child run as a
+        # concurrent task and lets cancellation propagate into the child.
+        return await handle
+
+    @abstractmethod
+    async def _initialize_inputs(self):
+        ...
+
+    @abstractmethod
+    def _populate_triggers(self):
+        # appends all nodes whose inputs are complete to the ready list
+        # (triggers have no required ports, so inputs[trigger.id]={} satisfies them).
+        # Without this seeding the while loop below never starts → 0 nodes run.
+        ...
+
+    @abstractmethod
+    def _initialize_fields(self, w_input):
+        ...
+
+    async def _start_subgraph(self, inputs: dict, node_def: NodeDef):
+        # Lazy import to break the base ↔ subgraph_executor import cycle
+        # (subgraph_executor subclasses BaseExecutor).
+        from . import subgraph_executor
+        child_workflow_input = SubgraphExecutorInput(
+            graph_def = self._previous_subgraphs[node_def.config["subgraph_id"]],
+            user_id=self._user_id,
+            subgraph_inputs=inputs[node_def.id],
+            previous_subgraphs=self._previous_subgraphs,
+            graph_root_node_id=node_def.id,
+        )
+
+        handle = await workflow.start_child_workflow(
+            subgraph_executor.SubgraphExecutor.run,
+            arg=child_workflow_input,
+            id=f"sub-{workflow.uuid4()}",
+            parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,   # A: tree tears down cleanly if I close
+        )
+        self._child_handles[node_def.id] = handle
+        task = asyncio.create_task(self._await_child(handle))
+        self._child_tasks.add(task) 
+        self._pending[task] = node_def
+
+        return task
+    
+    async def _start_loop(self, inputs: dict, node_def: NodeDef):
+        return asyncio.create_task(
+                    workflow.execute_activity(
+                        node_runner,
+                        args=[node_def, inputs[node_def.id], self._run_id, self._loop_run_count[node_def.id]],
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                    )
+                )
+    @abstractmethod
+    async def _start_input_node(self, inputs: dict, node_def:NodeDef):
+        ...
+    
+    async def _start_ready_nodes(self, inputs:dict, ready:list[NodeDef]):
+        for node_def in ready:
+            if self.is_subgraph_node(node_def.id):
+                task = await self._start_subgraph(inputs, node_def)
+            elif  self.is_loop_node(node_def.id):
+                task = await self._start_loop(inputs, node_def)
+            elif self.is_input_node(node_def.id):
+                task = await self._start_input_node(inputs, node_def)
+            else:
+                task = asyncio.create_task(
+                    workflow.execute_activity(
+                        node_runner,
+                        args=[node_def, inputs[node_def.id], self._run_id],
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
+                    )
+                )
+            self._pending[task] = node_def # all started tasks are saved in pending
+        ready.clear() # clear the caller's list in place (rebinding `ready = []` would leave it untouched → nodes re-run every iteration)
+
+    async def _force_pause_handling(self, pause_task: asyncio.Future[None], done: set[asyncio.Task], ready: list[NodeDef]):
+        if pause_task in done:
+            tasks_to_cancel = [t for t in self._pending
+                                if t not in done and t not in self._child_tasks] # child tasks are already frce paused throughy the handle
+            for task in tasks_to_cancel:
+                task.cancel()
+            results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+            for task, res in zip(tasks_to_cancel, results):
+                if isinstance(res, BaseException):
+                    is_cancel = isinstance(res, asyncio.CancelledError) or (
+                        isinstance(res, ActivityError)
+                        and isinstance(res.__cause__, CancelledError)
+                    )
+                    if not is_cancel:
+                        raise res  # genuine failure during the drain → fail the workflow
+                # Cancelled-during-force-pause: re-queue so it runs next batch after resume.
+                ready.append(self._pending[task])
+            self._pending.clear()
+            await workflow.wait_condition(lambda: not self._force_paused)
+        else:
+            pause_task.cancel()
+            try:
+                await pause_task
+            except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
+                pass
+
+    def _handle_loop_output(self, output: tuple[int, dict] | tuple[int, int, FileRef | None, dict], node_def: NodeDef, inputs: dict) -> dict[str, dict]:
+        if issubclass(resolve(node_def.type), BaseFolderLoop):
+            run_count, update_index, updated_file_ref, output_ = output
+
+            if update_index >=0 and updated_file_ref is not None: # add the 
+                self._updated_folder_ref[node_def.id].files[update_index] = updated_file_ref
+        else:
+            run_count, output_ = output                      # unpack tuple
+        self._loop_run_count[node_def.id] = run_count
+        inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
+        return output_
+        # deleted and only the "start" slot remains filled
+        # this allows loop to hot restart from the beginning of the loop
+
+    def _handle_subgraph_output(self, output: dict[str, dict], node_def:NodeDef, task) -> dict[str, dict]:
+        self._previous_subgraphs = self._previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
+        # Surface the child's sink outputs, prefixed by this subgraph
+        # node id so internal sinks still show (and stay distinct)
+        # rather than nesting the child's whole message dict.
+        for inner_id, fields in output["message"].items():
+            self._final_msg_to_user[f"{node_def.id}.{inner_id}"] = fields
+        output_ = output["output"]
+        self._child_handles.pop(node_def.id, None)
+        self._child_tasks.discard(task) 
+        return output_
+
+    def _set_subgraph_output(self, output, node_def, _def):
+        if self.IS_SUBGRAPH:
+            for slot in output:
+                slot_name = f"{node_def.id}.{slot}"
+                if slot_name in _def.mapping.internal_output_mapping: # TODO, remove OutpyutKey, and make it a set
+                    self._workflow_output[slot_name] = output[slot]
+        
+    def _output_routing(self, to_node_id:str, inputs:dict, next_node_def:NodeDef, ready:list[NodeDef]):
+        if self.is_loop_node(to_node_id):
+            if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
+                self._loop_run_count[to_node_id] = 0
+                if issubclass(resolve(next_node_def.type), BaseFolderLoop):
+                    self._updated_folder_ref[to_node_id] = FolderRef.model_validate(inputs[to_node_id]["start"])
+            if issubclass(resolve(next_node_def.type), BaseFolderLoop) and self._loop_run_count[to_node_id] > 0:
+                inputs[to_node_id]["start"] = self._updated_folder_ref[to_node_id].model_dump() # if BaseFolderLoop seed the changed FolderRef with new FileRef
+                
+            ready.append(next_node_def)
+            self._completed_node_ids.discard(next_node_def.id)
+        else:
+            if self._required_ports[to_node_id].issubset(inputs[to_node_id]): 
+                ready.append(next_node_def)
+                self._completed_node_ids.discard(next_node_def.id)
+
+    @abstractmethod
+    def _set_workflow_output(self):
+        ...
+
+    # Shared scheduling loop. NOT decorated with @workflow.run — Temporal requires
+    # each concrete workflow class to declare its own @workflow.run, so the
+    # subclasses each expose a thin run() that delegates here.
+    async def _run_impl(
+                self,
+                workflow_input: BaseExecutorInput
+            ) -> dict:
+        ready: list[NodeDef] = []
+        inputs: dict[str, dict] = {}
+        _def =  workflow_input.graph_def
+        self._initialize_fields(workflow_input)
+        await self._initialize_inputs(
+            inputs=inputs,
+            graph_def=_def
+        )
+        self._populate_triggers(
+            ready=ready,
+            inputs=inputs,
+            graph_def=_def
+        )
+
+        # async task execution (no need for topological search of DAG):
+        # 1- each node_runner wrapped in asyncio task
+        # all tasks that can run are wrapped singulalry in asyncio tasks
+        # 2- they get trasnferred to pedning dict
+        # 3- wait until one task finishes (async.wait)
+        # 4- process the output, and see which otehr tasks can be run, append them to ready
+        # 5- loop as long as there are ready or pending tasks
+        try:
+            while ready or self._pending: # check that there ar some tasks running or waiting to run
+                # soft pause: wait for all in-flight tasks to finish before holding
+                if self._soft_paused and not self._pending:
+                    await workflow.wait_condition(lambda: not self._soft_paused)
+
+                if not self._soft_paused:   
+                    await self._start_ready_nodes(inputs, ready)
+
+                # wait until either a task finishes or until force puase is triggered
+                pause_task = asyncio.ensure_future(workflow.wait_condition(lambda: self._force_paused))
+                done, _ = await workflow.wait(
+                    [*self._pending.keys(), pause_task],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+
+                # TODO: replace with function error handling
+                await self._force_pause_handling(pause_task, done, ready)
+                #await workflow.sleep(timedelta(seconds=1)) # TODO: remove this for production, used for easier debugging 
+
+                for task in done:
+                    node_def = self._pending.pop(task, None)
+                    if node_def is None:
+                        continue # skips whole iteration if key has been popped already
+                    try:
+                        output = task.result()
+                    except ActivityError as e:
+                        raise ApplicationError(
+                            f"Node '{node_def.id}' failed after retries",
+                            node_def.id, str(e.cause) if e.cause else str(e),
+                            type="NodeExecutionFailed",
+                            non_retryable=True,
+                        ) from e
+                    
+                     # TODO: make function _handle_outputs
+                    if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
+                       output = self._handle_loop_output(output, node_def, inputs)
+                    elif self.is_sink_node(node_def.id):
+                        self._final_msg_to_user[node_def.id] = output # sink returns its named-field output dict
+                    elif self.is_subgraph_node(node_def.id):
+                        output = self._handle_subgraph_output(output, node_def, task)
+
+                    self._completed_tasks += 1
+                    self._completed_node_ids.add(node_def.id)
+
+                    next_node_ids = _def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
+                    
+                    # current node defintion: node_def
+                    # loop through the slots of subgraph_def
+                    # use subgraph_def.mapping[f"node_id.slot"] to find the Output key
+                    # double check that node_id = outpu_key.node_di, same with slot
+                    # add wrkflow_output[f"node_id.slot"] = 
+                    self._set_subgraph_output(output, node_def, _def)
+                    for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output
+                        key_map = _def.slot_port_map(from_node_id=node_def.id, to_node_id=to_node_id)
+                        input_ = {key_map.get(k, k): v for k, v in output.items() if k in key_map} # this utmatically filter for only the output that is input od the to_node
+                        
+                        if not input_: # prevents concurrent loops
+                            continue
+                        
+                        # merges new partial input with some input partially filled out previously   
+                        next_node_def = _def.nodes[to_node_id] 
+
+                        # checks that input dictionary contains all the necessary keys
+                        # each key is a port, and each port has an input schema
+                        # input schema is not checked, but if it is incomplete will throw a ValidationError in node_runner
+                        inputs[to_node_id] = inputs.get(to_node_id, {}) | input_ # still still needed for both when loop gets called yby previous loop node
+                        
+                        # TODO: replace with function _output_routing
+                        self._output_routing(to_node_id, inputs, next_node_def, ready)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._cleanup_files())   # shielded: survives the pending cancel
+            raise
+        except ApplicationError:
+            await self._cleanup_files()                   # failed: clean then propagate (stays FAILED)
+            raise
+        
+        await self._cleanup_files()   # completed: clean before returning
+
+        # TODO: replace with generic method for building workflow output
+        return self._set_workflow_output()

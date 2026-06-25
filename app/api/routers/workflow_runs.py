@@ -22,6 +22,7 @@ from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graph_def import GraphDef
 from app.workflow_engine.engine.executor import GraphExecutor
+from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.sink import BaseCloudSinkNode
@@ -295,7 +296,7 @@ async def start_run(
 
     handle = await _get_client(request).start_workflow(
         GraphExecutor.run,
-        args=[graph_def, MOCK_USER_ID],
+        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID),
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),
