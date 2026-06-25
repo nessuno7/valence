@@ -40,6 +40,29 @@ v1_file_filter_cntr = NodeContract(
     config_schema=FileFilterConfig,
 )
 
+class GroupingConfig(BaseModel):
+    column: str    # name of the company-name (ragione sociale) column to group on
+
+# ragione-sociale grouper (FileRef -> FileRef processor): runs the vendored
+# entity-resolution pipeline over `column` and emits a single .xlsx with two
+# sheets — the grouped rows (with a group_id) and the pairs the rules couldn't
+# auto-resolve, queued for human review.
+v1_grouping_cntr = NodeContract(
+    input_ports={"default": FileRef},
+    output_slots={"default": FileRef},
+    config_schema=GroupingConfig,
+)
+
+# apply-grouping-review (FileRef -> FileRef processor): takes the reviewed .xlsx
+# produced by the grouper (a 'Grouped' sheet + a 'Review' sheet with the human's
+# decisions) and re-clusters the grouped rows from those decisions, emitting a
+# fresh workbook. No config — sheet names and the decision column are fixed by
+# the grouper's output format.
+v1_group_apply_cntr = NodeContract(
+    input_ports={"default": FileRef},
+    output_slots={"default": FileRef},
+)
+
 class OutputSinkConfig(BaseModel):
     dest_prefix: str  # server-seeded at run start: "outputs/{graph_id}/{node_id}/"
 

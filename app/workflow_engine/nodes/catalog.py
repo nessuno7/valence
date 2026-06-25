@@ -35,7 +35,17 @@ def _type_name(annotation) -> str:
     return str(annotation)
 
 
+# FileRef / FolderRef are opaque payload handles, not records the user wires up
+# field-by-field. Render each as a SINGLE entry (its type) rather than exploding
+# the model's scalar fields (id, bucket, key, ...), so a file port shows as just
+# a "FileRef" — matching how a folder port reads as one "FolderRef".
+_OPAQUE_REFS = {"FileRef": "file", "FolderRef": "folder"}
+
+
 def _fields_of(model: type[BaseModel]) -> list[dict]:
+    label = _OPAQUE_REFS.get(model.__name__)
+    if label is not None:
+        return [{"name": label, "type": model.__name__}]
     return [
         {"name": name, "type": _type_name(info.annotation)}
         for name, info in model.model_fields.items()

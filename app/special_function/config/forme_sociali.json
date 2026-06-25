@@ -1,0 +1,55 @@
+{
+  "one_word": {
+    "SS": ["Società Semplice"],
+    "SNC": ["Società in Nome Collettivo"],
+    "SAS": ["Società in Accomandita Semplice"],
+    "SRL": ["Società a Responsabilità Limitata"],
+    "SRLS": ["Società a Responsabilità Limitata Semplificata"],
+    "SRLU": ["Società a Responsabilità Limitata Unipersonale"],
+    "SPA": ["Società per Azioni"],
+    "SAPA": ["Società in Accomandita per Azioni"],
+    "SAGL": ["Società a Garanzia Limitata (forma svizzera, non italiana)"],
+
+    "SC": ["Società Cooperativa"],
+    "SCRL": ["Società Cooperativa a Responsabilità Limitata"],
+    "SCARL": ["Società Cooperativa a Responsabilità Limitata"],
+    "SCPA": ["Società Cooperativa per Azioni"],
+    "SCARA": ["Società Cooperativa a Responsabilità illimitAtA"],
+    "SCARPA": ["Società Cooperativa a Responsabilità illimitata per Azioni"],
+    "SCAPA": ["Società Cooperativa in Accomandita per Azioni"],
+
+    "SF": ["Società di Fatto"],
+    "SI": ["Società Irregolare"],
+    "SM": ["Società di Mutuo Soccorso"],
+    "STP": ["Società tra Professionisti"],
+    "SE": ["Società Europea (Societas Europaea)"],
+    "SCE": ["Società Cooperativa Europea"],
+    "GEIE": ["Gruppo Europeo di Interesse Economico"],
+
+    "DI": ["Ditta Individuale / Impresa Individuale"],
+    "IF": ["Impresa Familiare"],
+
+    "CO": ["Consorzio"],
+    "CC": ["Consorzio con Attività Esterna"],
+    "CS": ["Consorzio Senza Attività Esterna"],
+    "CF": ["Consorzio Fidi"],
+    "RC": ["Contratto di Rete con Soggettività Giuridica"],
+
+    "AC": ["Associazione"],
+    "AR": ["Associazione Riconosciuta"],
+    "ANR": ["Associazione Non Riconosciuta"],
+    "PA": ["Associazione in Partecipazione"],
+    "FO": ["Fondazione"],
+
+    "EP": ["Ente Pubblico Economico"],
+    "EE": ["Ente Ecclesiastico Civilmente Riconosciuto"],
+    "AZ": ["Azienda Speciale"],
+    "AM": ["Azienda Municipale"],
+
+    "ST": ["Soggetto Estero"]
+  },
+
+  "two_word": {
+    "CO VO": ["Comitato"]
+  }
+}

@@ -49,6 +49,13 @@ that can be dropped into another graph as a single node and run as a Temporal
   class). Contracts live in `schemas/common_contracts.py` and `schemas/file_schema.py`.
 - **Loop nodes** use fixed port names `start` (iter 1) and `loop` (iter ≥2), and
   slots `break`/`continue`. The executor special-cases them (see below).
+- **`app/special_function/`** — a vendored business-name grouping (entity
+  resolution) library, used by the `grouping_forma_sociale` node to exercise a
+  more complex, real-world node beyond the toy `v1_*` examples. It is bundled
+  in-tree only for now; **in production this will be published as a separate
+  Python package (its own git repo) and imported as a dependency** rather than
+  vendored here. Import it lazily inside a node's `execute()` (it pulls in
+  polars/rapidfuzz, which must not load in the Temporal workflow sandbox).
 
 ### Graph definitions (`core/`)
 - **`node.py` — `NodeDef`**: `{id, type, config}`. For a subgraph node,

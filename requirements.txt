@@ -20,6 +20,16 @@ pandas>=2.2.0          # CSV/Excel -> DataFrame in the file-head sink
 openpyxl>=3.1.0        # .xlsx reader backend for pandas
 xlrd>=2.0.1            # .xls reader backend for pandas
 
+# ── Business-name grouping (app/special_function, vendored) ─────
+# Deps for the vendored entity-resolution code. polars + rapidfuzz are the base;
+# string-grouper (scikit-learn/scipy) is only the TF-IDF candidate backend used
+# above 5000 unique names -- drop it if your datasets stay smaller. pandas is
+# already pulled in above for tabular parsing.
+polars>=1.0
+rapidfuzz>=3.0
+string_grouper>=0.6    # TF-IDF backend for large (>5000-name) datasets
+pyarrow>=15.0          # polars<->pandas bridge (pl.from_pandas / to_pandas) in the file nodes
+
 # ── Utilities ───────────────────────────────────────────────────
 python-dotenv>=1.0.0
 httpx>=0.27.0          # async HTTP client (handy for integration tests)

@@ -6,7 +6,7 @@ from .base import BaseNode
 from .trigger import BaseTriggerNode
 from .processor import BaseProcessorNode
 from .registry import register_node
-from ..schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, FileRef
+from ..schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 
 class BaseFileNode(BaseNode):
     supported_formats = [".xls", ".xlsx",".csv", ".pdf", ".doc", ".docx", ".txt"]
@@ -109,4 +109,175 @@ class v1FileFilter(BaseProcessorNode):
         outputs["default"] = new_ref.model_dump()          # already a validated FileRef (the "default" slot schema)
         return {slot: data for slot, data in outputs.items()}
 
+
+@register_node("grouping_forma_sociale")
+class v1FileGrouper(BaseProcessorNode):
+    contract = v1_grouping_cntr
+    label = "File: group by ragione sociale"
+    description = ("Groups rows that refer to the same company (ragione sociale). "
+                   "Emits one .xlsx: a 'Grouped' sheet with a group_id column, and a "
+                   "'Review' sheet of uncertain pairs the rules couldn't auto-resolve.")
+    config_labels = {"column": "Company-name column"}
+
+    _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    # Review sheet ordering: the real ask queue (within/cross) first, then the
+    # review-only flags. Unknown kinds sink to the bottom.
+    _KIND_ORDER = {"within": 0, "cross": 1, "tiny": 2, "ambiguous": 3}
+
+    async def execute(self, inputs, configs=None):
+        # Heavy / non-deterministic deps imported lazily so they never load in the
+        # workflow sandbox — only here, inside the activity that runs us.
+        import io
+        import os
+        from uuid import uuid4
+        import pandas as pd
+        import polars as pl
+        from temporalio.exceptions import ApplicationError
+        from ...cloud_storage.object_store import get_object_store
+        from ...special_function import pipeline as grouping
+
+        src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
+        cfg = self.parse_config(configs)             # GroupingConfig: column
+
+        store = get_object_store()
+        # Missing object raises ClientError, classified non-retryable in node_runner.
+        raw = store.download(src.key)
+
+        ext = os.path.splitext(src.filename)[1].lower()
+        if ext == ".csv":
+            pdf = pd.read_csv(io.BytesIO(raw))
+        elif ext in (".xls", ".xlsx"):
+            pdf = pd.read_excel(io.BytesIO(raw))
+        else:
+            # Deterministic: the file format won't change on retry.
+            raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
+
+        column = cfg.column
+        if column not in pdf.columns:
+            # Deterministic: wrong column name, retrying won't help.
+            raise ApplicationError(
+                f"Column '{column}' not found. Available columns: {list(pdf.columns)}",
+                non_retryable=True,
+            )
+
+        # Run the vendored, polars-first entity-resolution pipeline. It returns the
+        # input rows + a group_id, and the list of flagged (uncertain) pairs.
+        df = pl.from_pandas(pdf).with_columns(pl.col(column).cast(pl.Utf8).fill_null(""))
+        grouped, flagged = grouping.run(df, column)
+
+        # --- Sheet 1: grouped rows -------------------------------------------------
+        # group_id first, then the user's original columns, then the parse-derived
+        # ones; drop the pipeline's purely-internal working columns.
+        internal = {"idx", "norm"}
+        ordered = ["group_id", *pdf.columns, "legal_form", "business_name", "descriptor"]
+        keep: list[str] = []
+        for c in ordered:
+            if c in grouped.columns and c not in internal and c not in keep:
+                keep.append(c)
+        grouped_pd = grouped.select(keep).to_pandas()
+
+        # --- Sheet 2: review queue -------------------------------------------------
+        # Every flagged pair (within / cross / tiny / ambiguous), ask kinds first,
+        # then highest-similarity first within a kind. `manual_decision` is an empty
+        # column for the reviewer to fill in by hand (true/false).
+        flagged_sorted = sorted(
+            flagged, key=lambda f: (self._KIND_ORDER.get(f["kind"], 99), -f["score"])
+        )
+        review_cols = ["kind", "a", "a_form", "b", "b_form", "score", "decision"]
+        review_pd = pd.DataFrame(flagged_sorted, columns=review_cols)
+        review_pd["manual_decision"] = ""
+
+        # One workbook, two sheets.
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as xl:
+            grouped_pd.to_excel(xl, sheet_name="Grouped", index=False)
+            review_pd.to_excel(xl, sheet_name="Review", index=False)
+        body = buf.getvalue()
+
+        # file_keygen -> runs/{workflow_id}/{uuid}/<name>; call once per activity.
+        out_filename = f"{os.path.splitext(src.filename)[0]}_grouped.xlsx"
+        key = self.file_keygen(out_filename)
+        store.upload(key, body, self._XLSX_MIME)
+
+        new_ref = FileRef(
+            id=uuid4().hex,            # logical id; no cloud_files DB row for derived files
+            key=key,
+            filename=out_filename,
+            content_type=self._XLSX_MIME,
+            size_bytes=len(body),
+        )                              # bucket defaults to settings.s3_bucket (where upload wrote)
+        return {"default": new_ref.model_dump()}
+
+
+@register_node("grouping_apply_decisions")
+class v1FileGroupApply(BaseProcessorNode):
+    contract = v1_group_apply_cntr
+    label = "File: apply grouping review"
+    description = ("Reads the reviewed grouping workbook (.xlsx) and re-clusters its "
+                   "'Grouped' sheet from the human decisions in the 'Review' sheet "
+                   "(yes = merge the pair, no/blank = leave separate).")
+
+    _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    async def execute(self, inputs, configs=None):
+        # Heavy / non-deterministic deps imported lazily so they never load in the
+        # workflow sandbox — only here, inside the activity that runs us.
+        import io
+        import os
+        from uuid import uuid4
+        import pandas as pd
+        import polars as pl
+        from temporalio.exceptions import ApplicationError
+        from ...cloud_storage.object_store import get_object_store
+        from ...special_function import pipeline as grouping
+
+        src = self.parse_inputs(inputs)["default"]   # reviewed .xlsx FileRef
+
+        ext = os.path.splitext(src.filename)[1].lower()
+        if ext not in (".xls", ".xlsx"):
+            # Deterministic: this node consumes the grouper's workbook, not a CSV.
+            raise ApplicationError(
+                f"Expected the reviewed .xlsx from the grouper, got '{ext}'",
+                non_retryable=True,
+            )
+
+        store = get_object_store()
+        # Missing object raises ClientError, classified non-retryable in node_runner.
+        raw = store.download(src.key)
+
+        sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None)  # {name: DataFrame}
+        if "Grouped" not in sheets or "Review" not in sheets:
+            # Deterministic: wrong workbook shape, retrying won't help.
+            raise ApplicationError(
+                f"Workbook must have 'Grouped' and 'Review' sheets; got {list(sheets)}",
+                non_retryable=True,
+            )
+        grouped_pd, review_pd = sheets["Grouped"], sheets["Review"]
+
+        # Pure logic lives in the vendored package; node only does the Excel I/O.
+        updated = grouping.apply_decisions(
+            pl.from_pandas(grouped_pd), pl.from_pandas(review_pd)
+        ).to_pandas()
+
+        # Same two-sheet workbook: regrouped 'Grouped', review preserved verbatim
+        # (decisions stay visible, and the file can be re-reviewed and re-applied).
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as xl:
+            updated.to_excel(xl, sheet_name="Grouped", index=False)
+            review_pd.to_excel(xl, sheet_name="Review", index=False)
+        body = buf.getvalue()
+
+        # file_keygen -> runs/{workflow_id}/{uuid}/<name>; call once per activity.
+        out_filename = f"{os.path.splitext(src.filename)[0]}_applied.xlsx"
+        key = self.file_keygen(out_filename)
+        store.upload(key, body, self._XLSX_MIME)
+
+        new_ref = FileRef(
+            id=uuid4().hex,            # logical id; no cloud_files DB row for derived files
+            key=key,
+            filename=out_filename,
+            content_type=self._XLSX_MIME,
+            size_bytes=len(body),
+        )                              # bucket defaults to settings.s3_bucket (where upload wrote)
+        return {"default": new_ref.model_dump()}
 

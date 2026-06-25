@@ -84,10 +84,25 @@ async def debug_start_workflow(request: Request):
 async def validation_error_handler(request: Request, exc: ValidationError):
     return JSONResponse(status_code=422, content={"detail": "Validation failed", "errors": exc.errors()})
 
+# Transient transport failures (the worker was briefly too busy to answer, a
+# stream reset surfaced as "h2 protocol error: http2 error", or the server was
+# momentarily unavailable). These cluster while a loop keeps the worker busy and
+# do NOT mean the request truly failed — a 503 tells the caller to retry, which a
+# polling client already does, instead of a 500 that paints a fatal error.
+_TRANSIENT_RPC_CODES = frozenset({
+    RPCStatusCode.DEADLINE_EXCEEDED,
+    RPCStatusCode.UNAVAILABLE,
+    RPCStatusCode.INTERNAL,
+    RPCStatusCode.UNKNOWN,
+    RPCStatusCode.CANCELLED,
+})
+
 @app.exception_handler(RPCError)
 async def temporal_rpc_error_handler(request: Request, exc: RPCError):
     if "workflow execution already completed" in str(exc):
         raise HTTPException(status_code=409, detail="Workflow already completed — cannot send signals to a finished workflow")
     if "not found" in str(exc).lower():
         raise HTTPException(status_code=404, detail="Workflow not found")
+    if exc.status in _TRANSIENT_RPC_CODES:
+        raise HTTPException(status_code=503, detail=f"Temporal temporarily unavailable: {exc}")
     raise HTTPException(status_code=500, detail=str(exc))

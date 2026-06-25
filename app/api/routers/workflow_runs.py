@@ -48,13 +48,28 @@ async def _check_worker_running(client) -> bool:
     return len(resp.pollers) > 0
 
 
+# Transport/transient query failures: the worker was too slow to answer (deadline),
+# the connection hiccuped (a reset stream surfaces as "h2 protocol error: http2
+# error"), or the server was briefly unavailable. None of these mean the workflow
+# failed — they cluster while a loop keeps the worker busy and query tasks expire.
+# Resolve them all to None so the caller takes the graceful "transient" path (503
+# + worker-up check) instead of letting the error become a 500.
+_TRANSIENT_QUERY_CODES = frozenset({
+    RPCStatusCode.DEADLINE_EXCEEDED,
+    RPCStatusCode.UNAVAILABLE,
+    RPCStatusCode.INTERNAL,
+    RPCStatusCode.UNKNOWN,
+    RPCStatusCode.CANCELLED,
+})
+
+
 async def _query_status(handle) -> dict | None:
     # status() now returns {phase, pending, completed, message} — single
     # round trip, no need for the separate completed_tasks query.
     try:
         return await handle.query(GraphExecutor.status, rpc_timeout=timedelta(seconds=5))
     except RPCError as e:
-        if e.status == RPCStatusCode.DEADLINE_EXCEEDED:
+        if e.status in _TRANSIENT_QUERY_CODES:
             return None
         raise
 

@@ -78,33 +78,37 @@ BUGS IN UI (ALL FIXED):
 
 15- (DONE) user input in child workflows 
 
-16- input di cartelle intere
+16- (DONE) input di cartelle intere
 
 
 -> caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
 
+18- API 
 
+17- try reamking th whole structure with prefect
+
+18- web scraping with SearXNG (connect MCP with openclaw)
+
+19- map() node for file
+    function
 
 extra: implement logs through langfuse / connessioni tramite websocket 
-
 (UNIVERSAL LOG) Opentelemtry: natively supported by temporal
 Langfuse: to use if LLM API calls
 
+
 Impeccable for UI design (react node)
 context7 for contex specific agent
+Playwright for test simulation, then check with playwright
 
-react workflow (next.js)
 
 In Claude.Md instruct to map the whole strcutre of the project
 for every task create an  md file with the prompt conatining the isntruction used to create the feature
 add a file explaining wha t the tool does
 
-Playwright for test simulation, then check with playwright
 
-IMPORTANT TODO LATER:
-    when checking through graph builder if graph works -> rturn erro message saying where it is wrong
 
 
 

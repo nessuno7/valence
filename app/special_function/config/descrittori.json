@@ -1,0 +1,26 @@
+{
+  "socio_unico": {
+    "patterns": ["(?:a )?socio unico", "unipersonale?"],
+    "verdict": "ask"
+  },
+  "insolvency": {
+    "patterns": ["in liquidazione", "in fallimento", "in concordato.*"],
+    "verdict": "ask"
+  },
+  "divisione": {
+    "patterns": ["divisione .+"],
+    "verdict": "ask"
+  },
+  "filiale": {
+    "patterns": ["filiale.*", "sede secondaria"],
+    "verdict": "ask"
+  },
+  "gia": {
+    "patterns": ["gia .+"],
+    "verdict": "ask"
+  },
+  "benefit": {
+    "patterns": ["societa benefit", "benefit"],
+    "verdict": "auto"
+  }
+}

@@ -26,7 +26,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
 
 .DEFAULT_GOAL  := help
 .PHONY: help \
-        build up up-d down restart ps logs logs-app logs-temporal logs-db \
+        build build-worker up up-d down restart ps logs logs-app logs-temporal logs-db \
         shell shell-temporal \
         dev \
         db-shell db-reset \
@@ -50,6 +50,10 @@ help:   ## Show this help message
 
 build:  ## Build (or rebuild) Docker images
 	$(COMPOSE) build
+
+build-worker:  ## Rebuild the worker image and recreate just the worker container
+	$(COMPOSE) build $(WORKER_SVC)
+	$(COMPOSE) up -d --no-deps $(WORKER_SVC)
 
 up-build:     ## Start all services in the foreground (logs visible)
 	$(COMPOSE) up --build -d

@@ -30,6 +30,13 @@ export default function RunControls() {
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
 
   const pollRef = useRef<number | null>(null);
+  // Consecutive failed status polls. A live run's status query can hiccup
+  // transiently — the worker is briefly too busy to answer (503), or the API is
+  // mid-reload ("network error") — while the workflow runs on fine. Swallow a
+  // few of these so they don't flash a banner; only surface after the failures
+  // persist (≈ a real worker-down / stuck run), and reset on the first success.
+  const pollFailRef = useRef(0);
+  const POLL_FAIL_LIMIT = 5;
 
   // Past runs of the loaded graph, most recent first (backend-ordered).
   const [runHistory, setRunHistory] = useState<RunSummary[]>([]);
@@ -55,14 +62,22 @@ export default function RunControls() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedGraphId, run.workflowId, run.phase]);
 
-  // Poll status every 1s while a run is active.
+  // Poll status while a run is active. Self-scheduling (NOT setInterval): each
+  // poll waits for the previous one to settle before scheduling the next, so a
+  // slow status query during a long activity can't pile up overlapping requests
+  // that flood the worker's query queue and all time out together (which froze
+  // the node tints on a stale frame). The 1s gap is measured after completion.
   useEffect(() => {
     if (!run.workflowId) return;
     if (run.phase === "completed" || run.phase === "failed" || run.phase === "cancelled") return;
 
+    let cancelled = false;
+    pollFailRef.current = 0;  // fresh run / phase change → start tolerant again
+
     const tick = async () => {
       try {
         const s = await getRunStatus(run.workflowId!);
+        pollFailRef.current = 0;  // recovered → drop any pending transient error
         setRunStatus(
           s.phase,
           s.message,
@@ -75,14 +90,21 @@ export default function RunControls() {
           s.result ?? null,
         );
       } catch (err) {
-        setRunError(toApiError(err).message);
+        // Tolerate a few consecutive failures before surfacing — a single
+        // transient hiccup mid-loop shouldn't paint (and then clear) a banner.
+        pollFailRef.current += 1;
+        if (pollFailRef.current >= POLL_FAIL_LIMIT) {
+          setRunError(toApiError(err).message);
+        }
+      } finally {
+        if (!cancelled) pollRef.current = window.setTimeout(tick, 1000);
       }
     };
     tick();
-    pollRef.current = window.setInterval(tick, 1000);
     return () => {
+      cancelled = true;
       if (pollRef.current !== null) {
-        window.clearInterval(pollRef.current);
+        window.clearTimeout(pollRef.current);
         pollRef.current = null;
       }
     };
