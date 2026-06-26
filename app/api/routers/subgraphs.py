@@ -1,41 +1,20 @@
-# CRUD endpoints for graph definitions
-import os
+# CRUD endpoints for subgraph definitions
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from functools import partial
 
 from app.db.session import get_db
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.db.repositories.subgraphs import get_subgraph_def
-from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id
 from app.api.deps import MOCK_USER_ID
+from app.api.routers._common import GraphPayload, validate_node_types
 from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.core.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
-from app.workflow_engine.core.node import NodeDef
-from app.workflow_engine.core.edge import EdgeDef
-from app.workflow_engine.nodes.registry import resolve
-from app.workflow_engine.nodes.file import BaseFileNode
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
-from functools import partial
 from app.workflow_engine.builders.file_seeding import seed_graph
 
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
-# TODO: MUST MODIFY ALL vlidate_with_error() calls for subgraphBuilder
-# example is:
-"""
-valid = True
-    validation_errors = []
-    match validation:
-        case Ok(internal_mapping):
-            graph_def.mapping = internal_mapping
-        case Err(errors):
-            graph_def.mapping = None
-            validation_errors = errors
-            valid= False
-    row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
-"""
 
 def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> OkSubgraph | Err:
     b = SubgraphBuilder(partial(get_subgraph_def, db, user_id))
@@ -73,38 +52,27 @@ def _file_warnings(graph_def: SubgraphDef, db: Session, store: ObjectStore, *, g
     return warnings
 
 
-class GraphPayload(BaseModel):
-    name: str
-    nodes: dict[str, NodeDef]
-    edges: list[EdgeDef]
-
-
-def _validate_node_types(nodes: dict[str, NodeDef]):
-    for node_def in nodes.values():
-        try:
-            resolve(node_def.type)
-        except KeyError:
-            raise HTTPException(status_code=422, detail=f"Unknown node type: '{node_def.type}'")
+def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> list[str]:
+    """Persist the resolved mapping on success / clear it on failure (mapping=None
+    flags the subgraph invalid in storage). Returns the validation errors."""
+    match validation:
+        case OkSubgraph(_, internal_mapping):
+            graph_def.mapping = internal_mapping
+            return []
+        case Err(errors):
+            graph_def.mapping = None
+            return errors
 
 
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
-    _validate_node_types(body.nodes)
+    validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
-    validation = _check_structure(graph_def, db=db)
-    valid = True
-    validation_errors = []
-    match validation:
-        case OkSubgraph(_, internal_mapping):
-            graph_def.mapping = internal_mapping
-        case Err(errors):
-            graph_def.mapping = None
-            validation_errors = errors
-            valid= False
+    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db))
     row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     # Uploads are keyed by the subgraph id, which only exists after save → check now.
     file_warnings = _file_warnings(graph_def, db, store, graph_id=row.id)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.get("/")
@@ -119,42 +87,23 @@ def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore =
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges)
-    validation = _check_structure(graph_def, db=db, root_id=graph_id)
-    valid = True
-    validation_errors = []
-    match validation:
-        case OkSubgraph(_, internal_mapping):
-            graph_def.mapping = internal_mapping
-        case Err(errors):
-            graph_def.mapping = None
-            validation_errors = errors
-            valid= False
+    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
 
     file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
-    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
-    _validate_node_types(body.nodes)
+    validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
-
-    validation = _check_structure(graph_def, db=db, root_id=graph_id)
-    valid = True
-    validation_errors = []
-    match validation:
-        case OkSubgraph(_, internal_mapping):
-            graph_def.mapping = internal_mapping
-        case Err(errors):
-            graph_def.mapping = None
-            validation_errors = errors
-            valid= False
+    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
 
     row = subgraphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
 
 
 @router.delete("/{graph_id}", status_code=204)

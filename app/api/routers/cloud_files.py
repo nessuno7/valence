@@ -216,7 +216,6 @@ def complete_upload(
         raise HTTPException(status_code=422, detail="Node does not accept file input")
     
     if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
-        # TODO: filter by batch id as well
         batch_id = file_id
         rows: list = files_repo.get_file_reqs(db, user_id=MOCK_USER_ID, batch_id=batch_id, status="pending")
 
@@ -338,6 +337,7 @@ def get_current_file(
         raise HTTPException(status_code=422, detail="Node does not accept file input")
     
     # TODO: these lines are repeatd ,any times
+
 
     if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
         try:

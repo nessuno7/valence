@@ -1,16 +1,13 @@
 # CRUD endpoints for graph definitions
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from functools import partial
 
 from app.db.session import get_db
 from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
+from app.api.routers._common import GraphPayload, validate_node_types
 from app.workflow_engine.core.graph_def import GraphDef
-from app.workflow_engine.core.node import NodeDef
-from app.workflow_engine.core.edge import EdgeDef
-from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.db.repositories.subgraphs import get_subgraph_def
 
@@ -31,23 +28,9 @@ def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_
     return not errors, errors
 
 
-class GraphPayload(BaseModel):
-    name: str
-    nodes: dict[str, NodeDef]
-    edges: list[EdgeDef]
-
-
-def _validate_node_types(nodes: dict[str, NodeDef]):
-    for node_def in nodes.values():
-        try:
-            resolve(node_def.type)
-        except KeyError:
-            raise HTTPException(status_code=422, detail=f"Unknown node type: '{node_def.type}'")
-
-
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
-    _validate_node_types(body.nodes)
+    validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
     valid, validation_errors = _check_structure(graph_def, db)
     row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
@@ -72,7 +55,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
-    _validate_node_types(body.nodes)
+    validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
 
     # Prune edges left dangling by a changed subgraph boundary (the canvas can't render
