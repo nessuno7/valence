@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from abc import ABC, abstractmethod
+from uuid import uuid4
 from ..core.contract import NodeContract
 
 
@@ -35,7 +36,7 @@ class BaseNode(ABC):
     # def validate_inputs(self, raw_inputs) -> bool: not neede going directly wit parse_inputs and error handling
     
     def get_input_ports(self) -> list[str]:
-        return self.contract.input_ports.keys()
+        return list(self.contract.input_ports.keys())
     
     def get_output_slots(self) -> list[str]:
         return list(self.contract.output_slots.keys())
@@ -60,10 +61,15 @@ class BaseNode(ABC):
             return self.contract.config_schema.model_validate(raw_config)
         else:
             return {}
+
+    def emit(self, slot: str, payload) -> dict:
+        """Validate `payload` against this node's output-slot schema and return the
+        single-slot output dict the engine expects. `payload` may be a dict or an
+        already-built model instance (both are revalidated)."""
+        return {slot: self.contract.output_slots[slot].model_validate(payload).model_dump()}
     
     def file_keygen(self, filename): # only call once per activity
         from temporalio import activity
-        from uuid import uuid4
         # Scope every intermediate to the ROOT run (set by node_runner), not the
         # immediate workflow — otherwise a file produced inside a subgraph child
         # is deleted when that child finishes, before a parent node can read it.

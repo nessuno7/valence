@@ -51,37 +51,14 @@ class v1FileHeadSink(BaseSinkNode):
     config_labels = {"name": "Column name", "number": "Number of rows"}
 
     async def execute(self, inputs, configs=None):
-        # Heavy / non-deterministic deps are imported lazily so they never load
-        # in the workflow sandbox — only here, inside the activity that runs us.
-        import io
-        import os
-        import pandas as pd
-        from temporalio.exceptions import ApplicationError
-        from ...cloud_storage.object_store import get_object_store
+        from ._tabular import load_dataframe, require_column
 
         file_ref = self.parse_inputs(inputs)["default"]   # FileRef from the file trigger
         cfg = self.parse_config(configs)                  # TriggerOutput: name=column, number=N
 
-        # Pull the bytes; a missing object raises ClientError, classified
-        # non-retryable in node_runner.
-        raw = get_object_store().download(file_ref.key)
-
-        ext = os.path.splitext(file_ref.filename)[1].lower()
-        if ext == ".csv":
-            df = pd.read_csv(io.BytesIO(raw))
-        elif ext in (".xls", ".xlsx"):
-            df = pd.read_excel(io.BytesIO(raw))
-        else:
-            # Deterministic: the file format won't change on retry.
-            raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
-
+        df = load_dataframe(file_ref)
         column, n = cfg.name, cfg.number
-        if column not in df.columns:
-            # Deterministic: wrong column name, retrying won't help.
-            raise ApplicationError(
-                f"Column '{column}' not found. Available columns: {list(df.columns)}",
-                non_retryable=True,
-            )
+        require_column(df, column)
 
         preview = df[column].head(n).to_string(index=False)
         print(preview)

@@ -38,7 +38,7 @@ class ObjectStore:
         return resp["Body"].read()
     
 
-    def upload(self, key: str, data: bytes, content_type: str, expires: int = 3600) -> None:
+    def upload(self, key: str, data: bytes, content_type: str) -> None:
         """
         Upload used by the workflow activity itself to save the intermidiate files
         synchronous so doesn't return until data is safely stored in the 'cloud server'

@@ -32,10 +32,7 @@ class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user i
         config = self.parse_config(configs)
         number = config.number
         name = config.name
-        outputs = {}
-        outputs["default"] = self.contract.output_slots["default"].model_validate({"number": number, "name": name}).model_dump()
-
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", {"number": number, "name": name})
     
 
 @register_node("v1_user_multiplier")
@@ -50,7 +47,4 @@ class v1UserProc(BaseUserNode):
         parsed_config = self.parse_config(configs)
 
         items = [item * parsed_config.condition for item in parsed_inputs["default"].items] # multiplying each
-        outputs = {}
-        outputs["default"] = self.contract.output_slots["default"].model_validate({"items": items}).model_dump()
-
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", {"items": items})

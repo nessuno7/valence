@@ -23,13 +23,8 @@ class GraphDef(BaseModel):
             node_def for node_id, node_def in self.nodes.items()
             if node_id not in nodes_with_incoming_edges
         ]
-        return triggers 
+        return triggers
 
-    '''
-    can access directly, no need for function
-    def fetch_node(self, node_id: str)-> NodeDef:
-        return self.nodes[node_id] 
-    '''
     def next_edge(self, node_id:str, slot_name:str) -> EdgeDef:
         for edge_def in self.edges:
             if edge_def.from_node_id == node_id and edge_def.from_slot == slot_name:

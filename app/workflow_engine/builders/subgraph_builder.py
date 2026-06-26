@@ -1,4 +1,4 @@
-from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping, SubgraphNotFoundError, SubgraphMappingNotSavedError, SubgraphCycleError
+from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping, SubgraphNotFoundError, SubgraphCycleError
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode

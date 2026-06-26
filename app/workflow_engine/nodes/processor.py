@@ -29,10 +29,7 @@ class v1Processor1(BaseProcessorNode):
 
         number = parsed_inputs["default"].number*2
         name = f"Stagista: {parsed_inputs['default'].name}"
-        outputs = {}
-        outputs["default"] = self.contract.output_slots["default"].model_validate({"number": number, "name": name}).model_dump()
-
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", {"number": number, "name": name})
 
 
 @register_node("v1_proc_2")
@@ -46,8 +43,5 @@ class v1Processor2(BaseProcessorNode):
         parsed_inputs = self.parse_inputs(inputs)
 
         items = [item * 2 for item in parsed_inputs["default"].items]
-        outputs = {}
-        outputs["default"] = self.contract.output_slots["default"].model_validate({"items": items}).model_dump()
-
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", {"items": items})
     

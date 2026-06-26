@@ -41,7 +41,4 @@ class v1Merger(BaseMergerNode):
             name = f"{name} number smaller 20" # I modify the string here to make sure the condition in the gate that comes after if respected
 
 
-        outputs = {}
-        outputs["default"] = self.contract.output_slots["default"].model_validate({"number": number, "name": name}).model_dump()
-
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", {"number": number, "name": name})

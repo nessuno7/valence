@@ -24,10 +24,8 @@ class v1FileTrigger(BaseFileNode, BaseTriggerNode):
 
     async def execute(self, inputs: dict = {}, configs: dict = None) -> dict:
         # `configs` is the FileRef seeded into node config by start_run.
-        file_ref = self.parse_config(configs)              # -> FileRef instance
-        outputs = {}
-        outputs["default"] = file_ref.model_dump()         # already a validated FileRef (the "default" slot schema)
-        return {slot: data for slot, data in outputs.items()}
+        file_ref = self.parse_config(configs)              # -> validated FileRef instance
+        return self.emit("default", file_ref)
 
 
 
@@ -47,36 +45,19 @@ class v1FileFilter(BaseProcessorNode):
     async def execute(self, inputs, configs=None):
         # Heavy / non-deterministic deps imported lazily so they never load in the
         # workflow sandbox — only here, inside the activity that runs us.
-        import io
         import os
         from uuid import uuid4
         import pandas as pd
         from temporalio.exceptions import ApplicationError
         from ...cloud_storage.object_store import get_object_store
+        from ._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # FileFilterConfig: column, threshold
 
-        store = get_object_store()
-        # Missing object raises ClientError, classified non-retryable in node_runner.
-        raw = store.download(src.key)
-
-        ext = os.path.splitext(src.filename)[1].lower()
-        if ext == ".csv":
-            df = pd.read_csv(io.BytesIO(raw))
-        elif ext in (".xls", ".xlsx"):
-            df = pd.read_excel(io.BytesIO(raw))
-        else:
-            # Deterministic: the file format won't change on retry.
-            raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
-
+        df = load_dataframe(src)
         column, threshold = cfg.column, cfg.threshold
-        if column not in df.columns:
-            # Deterministic: wrong column name, retrying won't help.
-            raise ApplicationError(
-                f"Column '{column}' not found. Available columns: {list(df.columns)}",
-                non_retryable=True,
-            )
+        require_column(df, column)
 
         # Deterministic: a non-numeric column can't be compared to an int threshold.
         try:
@@ -96,7 +77,7 @@ class v1FileFilter(BaseProcessorNode):
 
         # file_keygen -> runs/{workflow_id}/{uuid}/<name>; call once per activity.
         key = self.file_keygen(out_filename)
-        store.upload(key, body, "text/csv")
+        get_object_store().upload(key, body, "text/csv")
 
         new_ref = FileRef(
             id=uuid4().hex,            # logical id; no cloud_files DB row for derived files
@@ -105,9 +86,7 @@ class v1FileFilter(BaseProcessorNode):
             content_type="text/csv",
             size_bytes=len(body),
         )                              # bucket defaults to settings.s3_bucket (where upload wrote)
-        outputs = {}
-        outputs["default"] = new_ref.model_dump()          # already a validated FileRef (the "default" slot schema)
-        return {slot: data for slot, data in outputs.items()}
+        return self.emit("default", new_ref)
 
 
 @register_node("grouping_forma_sociale")
@@ -132,33 +111,17 @@ class v1FileGrouper(BaseProcessorNode):
         from uuid import uuid4
         import pandas as pd
         import polars as pl
-        from temporalio.exceptions import ApplicationError
         from ...cloud_storage.object_store import get_object_store
         from ...special_function import pipeline as grouping
+        from ._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # GroupingConfig: column
 
         store = get_object_store()
-        # Missing object raises ClientError, classified non-retryable in node_runner.
-        raw = store.download(src.key)
-
-        ext = os.path.splitext(src.filename)[1].lower()
-        if ext == ".csv":
-            pdf = pd.read_csv(io.BytesIO(raw))
-        elif ext in (".xls", ".xlsx"):
-            pdf = pd.read_excel(io.BytesIO(raw))
-        else:
-            # Deterministic: the file format won't change on retry.
-            raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
-
+        pdf = load_dataframe(src)
         column = cfg.column
-        if column not in pdf.columns:
-            # Deterministic: wrong column name, retrying won't help.
-            raise ApplicationError(
-                f"Column '{column}' not found. Available columns: {list(pdf.columns)}",
-                non_retryable=True,
-            )
+        require_column(pdf, column)
 
         # Run the vendored, polars-first entity-resolution pipeline. It returns the
         # input rows + a group_id, and the list of flagged (uncertain) pairs.
@@ -206,7 +169,7 @@ class v1FileGrouper(BaseProcessorNode):
             content_type=self._XLSX_MIME,
             size_bytes=len(body),
         )                              # bucket defaults to settings.s3_bucket (where upload wrote)
-        return {"default": new_ref.model_dump()}
+        return self.emit("default", new_ref)
 
 
 @register_node("grouping_apply_decisions")
@@ -279,5 +242,5 @@ class v1FileGroupApply(BaseProcessorNode):
             content_type=self._XLSX_MIME,
             size_bytes=len(body),
         )                              # bucket defaults to settings.s3_bucket (where upload wrote)
-        return {"default": new_ref.model_dump()}
+        return self.emit("default", new_ref)
 

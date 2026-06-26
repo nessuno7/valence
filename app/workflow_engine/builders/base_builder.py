@@ -11,7 +11,7 @@ from ..nodes.file import BaseFileNode
 from pydantic import BaseModel
 from ..nodes.subgraph import BaseSubgraphNode
 from functools import partial
-from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphMappingNotSavedError, SubgraphCycleError
+from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -123,9 +123,9 @@ class BaseBuilder(ABC):
         shapes the result: GraphBuilder returns a plain list[str] (empty == valid),
         SubgraphBuilder returns OkSubgraph (carrying schema + mapping) / Err.
 
-        recursive_schema_population raises SubgraphNotFoundError / SubgraphMappingNotSavedError
-        when a nested subgraph is missing or was saved without a mapping. Those are hard
-        errors, not validation findings — let them propagate; do NOT continue validating.
+        _recursive_schema_population may raise SubgraphNotFoundError / SubgraphCycleError
+        when a nested subgraph is missing or forms a cycle. Those are hard errors, not
+        validation findings — let them propagate; do NOT continue validating.
         """
 
         match self._recursive_schema_population(_seen):

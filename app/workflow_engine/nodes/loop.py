@@ -62,10 +62,7 @@ class v1Loop(BaseLoopNode):
         else:
             output_slot = "continue"
         
-        outputs = {}
-        outputs[output_slot] = self.contract.output_slots[output_slot].model_validate({"items": items}).model_dump()
-
-        return (run_count, {slot: data for slot, data in outputs.items()})
+        return (run_count, self.emit(output_slot, {"items": items}))
     
 
 @register_node("folder_loop")
@@ -88,13 +85,11 @@ class BaseFolderLoop(BaseLoopNode):
             file_ref_list = self.parse_start(raw_inputs=inputs).files
             new_ref = parsed_inputs # file just processed; belongs to the previously emitted slot (index-1)
 
-        outputs = {}
-
         if run_count > len(file_ref_list): # all files have been emitted and processed
             if new_ref is not None and index - 1 >= 0:
                 file_ref_list[index - 1] = new_ref # write back the last processed file
-            outputs["break"] = self.contract.output_slots["break"].model_validate(FolderRef(files=file_ref_list)).model_dump() # the fully-processed folder
+            out = self.emit("break", FolderRef(files=file_ref_list)) # the fully-processed folder
         else:
-            outputs["continue"] = self.contract.output_slots["continue"].model_validate(file_ref_list[index]).model_dump() # emit one file at a time
+            out = self.emit("continue", file_ref_list[index]) # emit one file at a time
 
-        return (run_count, (index-1), new_ref,{slot: data for slot, data in outputs.items()})
+        return (run_count, (index-1), new_ref, out)

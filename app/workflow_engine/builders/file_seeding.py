@@ -44,7 +44,7 @@ def seed_file_ref(db: Session, client:ObjectStore, supported: list[str],graph_id
     return file_ref.model_dump()
 
 
-def _try_delete(client: ObjectStore, key):
+def try_delete(client: ObjectStore, key):
     try:
         client.delete(key)
     except Exception: # ClientError
@@ -61,7 +61,7 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
         # any object gone → whole folder unusable: drop this batch, try older
         if any(client.stat(row.key) is None for row in rows):
             for key in delete_batch(db, user_id=user_id, node_id=node_id, graph_id=graph_id, batch_id=batch_id):
-                _try_delete(client, key)
+                try_delete(client, key)
             continue
 
         bad = [
@@ -88,7 +88,7 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
         # this batch is the current folder: drop every other batch for the node
 
         for key in delete_completed_for_batch(db, user_id=user_id, graph_id=graph_id, node_id=node_id, exclude_batch_id=batch_id):
-            _try_delete(client, key)
+            try_delete(client, key)
         return folder.model_dump()
 
     raise SeedError(f"Node '{node_id}' (file input): all uploaded files have expired — please re-upload")

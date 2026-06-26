@@ -64,6 +64,9 @@ const KNOWN_COLORS: Record<string, string> = {
   loop: "#0d9488",
   merger: "#6b46c1",
   sink: "#c53030",
+  file: "#0e7490",
+  folder: "#b45309",
+  subgraph: "#be185d",
 };
 const FALLBACK_PALETTE = ["#475569", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#ea580c"];
 

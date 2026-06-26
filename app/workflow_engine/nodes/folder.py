@@ -17,8 +17,6 @@ class v1FolderTrigger(BaseFolderNode, BaseTriggerNode):
     supported_formats = [".xls", ".csv", ".xlsx"]
 
     async def execute(self, inputs: dict = {}, configs: dict = None) -> dict:
-        # `configs` is the FileRef seeded into node config by start_run.
-        file_ref_list: dict = self.parse_config(configs)              # -> list FileRef instance
-        outputs = {}
-        outputs["default"] = file_ref_list.model_dump()         # already a validated list FileRef (to the "default" slot schema)
-        return {slot: data for slot, data in outputs.items()}
+        # `configs` is the FolderRef seeded into node config by start_run.
+        file_ref_list = self.parse_config(configs)              # -> validated FolderRef instance
+        return self.emit("default", file_ref_list)

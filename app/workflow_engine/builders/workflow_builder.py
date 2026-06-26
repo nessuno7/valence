@@ -1,20 +1,3 @@
-'''
-class Graphbuilder:
-    name: str
-    id: str
-    _nodes: dict[str, NodeDef] = {}
-    _edges: list[EdgeDef] = []
-
-    add_node():
-
-    add_edge():
-
-    build()-> GraphDef:
-
-    check_compatibily()-> bool: (could also raise an error)
-
-'''
-
 from ..core.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
@@ -23,7 +6,7 @@ from pydantic import BaseModel
 from ..nodes.subgraph import BaseSubgraphNode
 from .subgraph_builder import SubgraphBuilder, OkSubgraph
 from functools import partial
-from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphMappingNotSavedError, SubgraphCycleError
+from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphCycleError
 from .base_builder import Ok, Err, BaseBuilder
 from dataclasses import dataclass
 
