@@ -80,18 +80,20 @@ BUGS IN UI (ALL FIXED):
 
 16- (DONE) input di cartelle intere
 
-
--> caso reale:
+DEMO: (DONE)
+caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
 
-18- API 
+17- refactpring for better readibilit and better style
 
-17- try reamking th whole structure with prefect
+18- try reamking th whole structure with prefect
 
-18- web scraping with SearXNG (connect MCP with openclaw)
+19- API 
 
-19- map() node for file
+20- web scraping with SearXNG (connect MCP with openclaw)
+
+21- map() node for file
     function
 
 extra: implement logs through langfuse / connessioni tramite websocket 

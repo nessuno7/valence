@@ -12,7 +12,7 @@ from ...core.config import settings
 warnings.filterwarnings("ignore", message="ActivityError exception in shielded future")
 
 with workflow.unsafe.imports_passed_through():
-    from ..engine.executor import GraphExecutor
+    from ..engine.graph_executor import GraphExecutor
     from ..engine.subgraph_executor import SubgraphExecutor
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files

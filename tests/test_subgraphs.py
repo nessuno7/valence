@@ -53,16 +53,16 @@ def test_unconnected_ports_become_external_boundary():
     # A lone processor is a VALID subgraph: its unconnected port/slot are exposed
     # as the subgraph's external boundary (this is the key difference from a graph,
     # which would reject the same shape as "unconnected").
-    res = SubgraphBuilder("sg", no_subgraph_lookup).add_node("p1", "v1_proc_1").validate_with_errors()
+    res = SubgraphBuilder(no_subgraph_lookup).add_node("p1", "v1_proc_1").validate_with_errors()
     assert isinstance(res, Ok), _errs(res)
     assert "p1.default" in res.schema.external_input_ports
     assert "p1.default" in res.schema.external_output_slots
 
 
-def test_internal_trigger_to_sink_has_no_boundary_and_terminal_output():
+def test_internal_trigger_to_sink_has_no_boundary():
     # Fully self-contained: trigger drives a sink, nothing crosses the boundary.
     res = (
-        SubgraphBuilder("sg", no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup)
         .add_node("t1", "v1_trigger_1")
         .add_node("sink", "v1_sink")
         .add_edge("t1", "default", "sink", "default")
@@ -71,13 +71,11 @@ def test_internal_trigger_to_sink_has_no_boundary_and_terminal_output():
     assert isinstance(res, Ok), _errs(res)
     assert res.schema.external_input_ports == {}
     assert res.schema.external_output_slots == {}
-    # sinks are recorded as terminal outputs (their payload goes to the UX terminal)
-    assert res.mapping.terminal_outputs == {"sink"}
 
 
 def test_schema_mismatch_on_internal_edge():
     res = (
-        SubgraphBuilder("sg", no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup)
         .add_node("t1", "v1_trigger_1")     # outputs TriggerOutput
         .add_node("p2", "v1_proc_2")        # expects IntListData
         .add_edge("t1", "default", "p2", "default")
@@ -90,7 +88,7 @@ def test_schema_mismatch_on_internal_edge():
 
 def test_invalid_input_port():
     res = (
-        SubgraphBuilder("sg", no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup)
         .add_node("t1", "v1_trigger_1")
         .add_node("p1", "v1_proc_1")
         .add_edge("t1", "default", "p1", "wrong_port")
@@ -102,7 +100,7 @@ def test_invalid_input_port():
 
 def test_invalid_output_slot():
     res = (
-        SubgraphBuilder("sg", no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup)
         .add_node("t1", "v1_trigger_1")
         .add_node("sink", "v1_sink")
         .add_edge("t1", "bad_slot", "sink", "default")
@@ -115,7 +113,7 @@ def test_invalid_output_slot():
 def test_config_invalid_inside_subgraph():
     # gate requires { condition }; empty config fails model_validate
     res = (
-        SubgraphBuilder("sg", no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup)
         .add_node("g1", "v1_gate", config={})
         .validate_with_errors()
     )
@@ -126,7 +124,7 @@ def test_config_invalid_inside_subgraph():
 
 def test_empty_subgraph_has_no_start_or_output():
     # Nothing can start it and nothing leaves it → both boundary guards fire.
-    res = SubgraphBuilder("sg", no_subgraph_lookup).validate_with_errors()
+    res = SubgraphBuilder(no_subgraph_lookup).validate_with_errors()
     assert isinstance(res, Err)
     assert _has(res, "no trigger or external start")
     assert _has(res, "no sink or external output")
@@ -138,14 +136,14 @@ def test_empty_subgraph_has_no_start_or_output():
 
 def _child_with_boundary() -> SubgraphDef:
     # proc_1 with nothing wired → external in/out "c.default"
-    return SubgraphBuilder("child", no_subgraph_lookup).add_node("c", "v1_proc_1").build()
+    return SubgraphBuilder(no_subgraph_lookup).add_node("c", "v1_proc_1").build()
 
 
 def test_nested_subgraph_exposes_child_ports():
     child = _child_with_boundary()
     lookup = lambda sid: child if sid == "child-id" else None
     res = (
-        SubgraphBuilder("parent", lookup)
+        SubgraphBuilder(lookup)
         .add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
         .validate_with_errors()
     )
@@ -157,7 +155,7 @@ def test_nested_subgraph_exposes_child_ports():
 
 def test_direct_self_reference_raises_cycle():
     # subgraph_id already on the ancestor path → cycle, raised before any lookup
-    b = SubgraphBuilder("sg", lambda sid: None).add_node(
+    b = SubgraphBuilder(lambda sid: None).add_node(
         "sg1", "base_subgraph", config={"subgraph_id": "X"}
     )
     with pytest.raises(SubgraphCycleError):
@@ -165,7 +163,7 @@ def test_direct_self_reference_raises_cycle():
 
 
 def test_missing_subgraph_raises_not_found():
-    b = SubgraphBuilder("sg", lambda sid: None).add_node(
+    b = SubgraphBuilder(lambda sid: None).add_node(
         "sg1", "base_subgraph", config={"subgraph_id": "missing"}
     )
     with pytest.raises(SubgraphNotFoundError):
@@ -180,14 +178,14 @@ def test_graph_with_subgraph_node_is_valid():
     child = _child_with_boundary()
     lookup = lambda sid: child if sid == "child-id" else None
     g = (
-        GraphBuilder("g", lookup)
+        GraphBuilder(lookup)
         .add_node("t1", "v1_trigger_1")
         .add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
         .add_node("sink", "v1_sink")
         .add_edge("t1", "default", "sg", "c.default")     # into the subgraph boundary
         .add_edge("sg", "c.default", "sink", "default")   # out of the subgraph boundary
     )
-    assert g.validate_with_errors() == [], g.validate_with_errors()
+    assert _errs(g.validate_with_errors()) == [], g.validate_with_errors()
     assert g.validate() is True
 
 
@@ -198,16 +196,16 @@ def test_graph_surfaces_subgraph_cycle_as_error():
         edges=[],
     )
     lookup = lambda sid: self_ref if sid == "child-id" else None
-    g = GraphBuilder("g", lookup).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
-    errors = g.validate_with_errors()
+    g = GraphBuilder(lookup).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
+    errors = _errs(g.validate_with_errors())
     assert any("Subgraph cycle" in e for e in errors), errors
 
 
 def test_graph_surfaces_missing_subgraph_as_error():
-    g = GraphBuilder("g", lambda sid: None).add_node(
+    g = GraphBuilder(lambda sid: None).add_node(
         "sg", "base_subgraph", config={"subgraph_id": "gone"}
     )
-    errors = g.validate_with_errors()
+    errors = _errs(g.validate_with_errors())
     assert any("is missing" in e for e in errors), errors
 
 
@@ -258,21 +256,15 @@ def test_repo_get_subgraph_def_is_typed(db):
     assert "t1" in sd.nodes
 
 
-def test_mapping_with_set_is_json_safe_and_round_trips(db):
-    # Regression: InternalMapping.terminal_outputs is a set[str]; the repo must
-    # dump it JSON-safely (set→list) for the JSON column, and the typed fetch must
-    # coerce it back to a set. Previously this raised "set is not JSON serializable".
+def test_mapping_round_trips(db):
+    # The internal mapping is stored in a JSON column; it must survive save → fetch
+    # and come back as typed OutputKey models.
     mapping = InternalMapping(
-        terminal_outputs={"sink"},
         internal_output_mapping={"sink.default": OutputKey(node_id="sink", slot="default")},
     )
     row = subgraphs_repo.save_graph(db, user_id=USER, name="sg", graph_def=_sg_def(mapping))
-    # stored as a JSON list, not a Python set
-    assert isinstance(row.mapping["terminal_outputs"], list)
-    assert row.mapping["terminal_outputs"] == ["sink"]
-    # comes back out as a set
     sd = subgraphs_repo.get_subgraph_def(db, USER, row.id)
-    assert sd.mapping.terminal_outputs == {"sink"}
+    assert sd.mapping.internal_output_mapping["sink.default"] == OutputKey(node_id="sink", slot="default")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -377,7 +369,7 @@ def test_dynamic_catalog_flags_valid_and_invalid(db, db_engine, monkeypatch):
     from app.workflow_engine.nodes import catalog
 
     # valid → mapping present; invalid → mapping None
-    subgraphs_repo.save_graph(db, user_id=USER, name="ok", graph_def=_sg_def(InternalMapping(terminal_outputs={"sink"})))
+    subgraphs_repo.save_graph(db, user_id=USER, name="ok", graph_def=_sg_def(InternalMapping()))
     subgraphs_repo.save_graph(db, user_id=USER, name="broken", graph_def=_sg_def(None))
 
     # catalog opens its own session via the module-level SessionLocal; point it at

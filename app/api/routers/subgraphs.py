@@ -15,8 +15,9 @@ from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.file import BaseFileNode
-from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Ok, Err
+from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
 from functools import partial
+from app.workflow_engine.builders.file_seeding import seed_graph
 
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
@@ -36,8 +37,8 @@ valid = True
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
 """
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> Ok | Err:
-    b = SubgraphBuilder("_", partial(get_subgraph_def, db, user_id))
+def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> OkSubgraph | Err:
+    b = SubgraphBuilder(partial(get_subgraph_def, db, user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     # Seed the graph's own id into the ancestor path so a direct self-reference is
@@ -60,25 +61,15 @@ def _file_warnings(graph_def: SubgraphDef, db: Session, store: ObjectStore, *, g
     missing/expired upload never flips the subgraph invalid (mapping=None) — it's
     run-time readiness, not a structural defect. Stale rows are pruned (mirrors the
     GET /files endpoint) so a re-upload is requested cleanly."""
-    warnings: list[str] = []
-    for node_id, node_def in graph_def.nodes.items():
-        if not issubclass(resolve(node_def.type), BaseFileNode):
-            continue
-        row = is_file_uploaded(db=db, graph_id=graph_id, node_id=node_id, user_id=user_id)
-        if row is None:
-            warnings.append(f"Node '{node_id}' (file input): no file uploaded")
-            continue
-        if store.stat(row.key) is None:
-            delete_file_by_id(db, user_id=user_id, file_id=row.id)
-            warnings.append(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
-            continue
-        supported = resolve(node_def.type).supported_formats
-        ext = os.path.splitext(row.filename)[1].lower()
-        if ext not in [fmt.lower() for fmt in supported]:
-            warnings.append(
-                f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
-                f"extension '{ext or '(none)'}' (allowed: {supported})"
-            )
+    
+    warnings: list[str] = seed_graph(
+                            db=db,
+                            client=store,
+                            graph_def=graph_def,
+                            graph_id=graph_id,
+                            user_id=MOCK_USER_ID,   
+                            warning=True
+                        )
     return warnings
 
 
@@ -104,7 +95,7 @@ def create_graph(body: GraphPayload, db: Session = Depends(get_db), store: Objec
     valid = True
     validation_errors = []
     match validation:
-        case Ok(_, internal_mapping):
+        case OkSubgraph(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None
@@ -132,7 +123,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore =
     valid = True
     validation_errors = []
     match validation:
-        case Ok(_, internal_mapping):
+        case OkSubgraph(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None
@@ -152,7 +143,7 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     valid = True
     validation_errors = []
     match validation:
-        case Ok(_, internal_mapping):
+        case OkSubgraph(_, internal_mapping):
             graph_def.mapping = internal_mapping
         case Err(errors):
             graph_def.mapping = None

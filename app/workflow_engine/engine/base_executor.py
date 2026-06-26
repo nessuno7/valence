@@ -148,7 +148,7 @@ class BaseExecutor(ABC):
     def is_subgraph_node(self, node_id:str):
         return node_id in self._subgraph_node_ids
 
-    def _initialize_all_dicts(self, graph_def: GraphDef | SubgraphDef): # TODO: when these two classes will have a parent class, swithc to that one
+    def _initialize_all_dicts(self, graph_def: GraphDef):
         self._loop_node_ids : set[str] = {
             l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
             if issubclass(resolve(l_node_def.type), BaseLoopNode)
@@ -172,7 +172,7 @@ class BaseExecutor(ABC):
         for id in self._loop_node_ids:
             self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
 
-    async def _cleanup_files(self): # TODO: graphexecutro will have to override
+    async def _cleanup_files(self):
         if not self.IS_SUBGRAPH:
             try:
                 await workflow.execute_activity(
@@ -330,7 +330,7 @@ class BaseExecutor(ABC):
         if self.IS_SUBGRAPH:
             for slot in output:
                 slot_name = f"{node_def.id}.{slot}"
-                if slot_name in _def.mapping.internal_output_mapping: # TODO, remove OutpyutKey, and make it a set
+                if slot_name in _def.mapping.internal_output_mapping:
                     self._workflow_output[slot_name] = output[slot]
         
     def _output_routing(self, to_node_id:str, inputs:dict, next_node_def:NodeDef, ready:list[NodeDef]):
@@ -397,9 +397,7 @@ class BaseExecutor(ABC):
                     return_when=asyncio.FIRST_COMPLETED,
                 )
 
-                # TODO: replace with function error handling
                 await self._force_pause_handling(pause_task, done, ready)
-                #await workflow.sleep(timedelta(seconds=1)) # TODO: remove this for production, used for easier debugging 
 
                 for task in done:
                     node_def = self._pending.pop(task, None)
@@ -415,7 +413,6 @@ class BaseExecutor(ABC):
                             non_retryable=True,
                         ) from e
                     
-                     # TODO: make function _handle_outputs
                     if self.is_loop_node(node_def.id): # unpakcing the output in case the node is a loop node
                        output = self._handle_loop_output(output, node_def, inputs)
                     elif self.is_sink_node(node_def.id):
@@ -449,7 +446,6 @@ class BaseExecutor(ABC):
                         # input schema is not checked, but if it is incomplete will throw a ValidationError in node_runner
                         inputs[to_node_id] = inputs.get(to_node_id, {}) | input_ # still still needed for both when loop gets called yby previous loop node
                         
-                        # TODO: replace with function _output_routing
                         self._output_routing(to_node_id, inputs, next_node_def, ready)
         except asyncio.CancelledError:
             await asyncio.shield(self._cleanup_files())   # shielded: survives the pending cancel
@@ -460,5 +456,4 @@ class BaseExecutor(ABC):
         
         await self._cleanup_files()   # completed: clean before returning
 
-        # TODO: replace with generic method for building workflow output
         return self._set_workflow_output()

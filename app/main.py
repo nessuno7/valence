@@ -11,7 +11,7 @@ import os
 from pydantic import ValidationError
 from pathlib import Path
 
-from app.workflow_engine.engine.executor import GraphExecutor
+from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.db.session import create_tables
 from app.api.routers.graphs import router as graphs_router
 from app.api.routers.workflow_runs import router as runs_router

@@ -28,7 +28,7 @@ def build_v1_simple_loop(condition: int = 1000, max_iters: int = 3) -> GraphDef:
       merger: number = 10 + 8 + 16 + 24 = 58, name="nicola number greater 20"
     '''
     return (
-        GraphBuilder("v1_simple_loop", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")
@@ -71,7 +71,7 @@ def build_v1_nested_loop(
       outer iter 3 → run_count=3 > outer_max=2 → break
     '''
     return (
-        GraphBuilder("v1_nested_loop", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("t1",    "v1_trigger_1")
         .add_node("t2",    "v1_trigger_2")
@@ -108,7 +108,7 @@ def build_v1_user_input() -> GraphDef:
         → workflow FAILS with a UserInputInvalid ApplicationError
     '''
     return (
-        GraphBuilder("v1_user_input", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("u1",   "v1_user_trigger")
         .add_node("sink", "v1_sink")
@@ -134,7 +134,7 @@ def build_v1_folder_pipeline(column: str = "number", threshold: int = 5) -> Grap
     BaseFileNode / BaseCloudSinkNode).
     '''
     return (
-        GraphBuilder("v1_folder_pipeline", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("ft",   "v1_folder_trigger")
         .add_node("loop", "folder_loop")
@@ -160,7 +160,7 @@ def build_v1_two_user_inputs() -> GraphDef:
       u2 (user_trigger) ──► s2 (sink)
     '''
     return (
-        GraphBuilder("v1_two_user_inputs", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("u1", "v1_user_trigger")
         .add_node("u2", "v1_user_trigger")
@@ -190,7 +190,7 @@ def build_v1_loop_with_user_input(max_iters: int = 3, condition: int = 1000) -> 
     the iteration count, and `um` parks awaiting input on each continue.
     '''
     return (
-        GraphBuilder("v1_loop_with_user_input", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")
@@ -236,7 +236,7 @@ def build_v1_example() -> GraphDef:
       sink→ prints number: 32, name: Stagista: nicola number smaller 20
     '''
     return (
-        GraphBuilder("v1_example", no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")

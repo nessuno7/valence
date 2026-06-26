@@ -31,6 +31,7 @@ class SubgraphExecutor(BaseExecutor):
 
     def _set_awaiting_input(self) -> dict:
         return self._awaiting # {node_id: incoming_payload} for nodes currently awaiting user input
+    
     async def _await_input(self, node_def, inputs):
         unique_node_def = node_def.model_copy(update={"id": f"{workflow.info().workflow_id}.{node_def.id}"})
         handle = workflow.get_external_workflow_handle(self._workflow_root.workflow_id, run_id=self._workflow_root.run_id)

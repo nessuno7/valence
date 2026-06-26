@@ -15,6 +15,7 @@ from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
 from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.nodes.file import BaseFileNode
 from app.workflow_engine.nodes.folder import BaseFolderNode
+from app.workflow_engine.builders.file_seeding import seed_folder_ref, seed_file_ref, SeedError
 import os
 import posixpath
 
@@ -54,7 +55,6 @@ def _safe_relpath(name: str) -> str:
 
 
 def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: ObjectStore, file_id, node_id, graph_id, batch_id: str | None = None) -> FilePresignResponse:
-
     row = files_repo.save_file_req(
         db,
         file_id=file_id,
@@ -70,6 +70,7 @@ def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: Objec
 
     upload_url = client.presign_put(key, body.content_type)
     return FilePresignResponse(file_id=row.id, bucket=row.bucket, key=row.key, upload_url=upload_url)
+
 
 @router.post(":presign", response_model=FilePresignResponse | FolderPresignResponse, status_code=201)
 def presign_upload(
@@ -141,7 +142,7 @@ def presign_upload(
             raise HTTPException(status_code=413, detail=f"File exceeds max size of {MAX_UPLOAD_BYTES} bytes")
         
         ext = os.path.splitext(body.filename)[1].lower()
-        if  ext not in resolve(graph_row.nodes[node_id]["type"]).supported_formats:
+        if ext not in resolve(graph_row.nodes[node_id]["type"]).supported_formats:
             raise HTTPException(status_code=415, detail=f"File extension {ext} is not supported")
 
         file_id = uuid.uuid4().hex
@@ -188,6 +189,7 @@ def _upload_helper(meta, db, file_id) -> FileRef:
     )
     
 
+# TODO: long func split, and see if code is repated
 @router.post("/{file_id}:complete", response_model=FileRef | FolderRef)
 def complete_upload(
     graph_id: str,
@@ -242,7 +244,6 @@ def complete_upload(
                 file_ref: FileRef = _upload_helper(meta, db, row.id) # file_id is not really the file id, when node is 
                 l.append(file_ref)
             except HTTPException as e:
-                #   TODO: see what to do with fold file if lost to a concurrent save
                 old_keys = files_repo.delete_batch(
                     db,
                     user_id=MOCK_USER_ID,
@@ -323,6 +324,7 @@ def get_current_file(
     kept in node config (it's seeded server-side at run start), so the UI has to
     ask the server what's currently attached."""
 
+    #TODO: generalize this with graph and subgraph builder / def
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if graph_row is None:
         graph_row = subgraph_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
@@ -335,62 +337,33 @@ def get_current_file(
     if not issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFileNode):
         raise HTTPException(status_code=422, detail="Node does not accept file input")
     
+    # TODO: these lines are repeatd ,any times
+
     if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
-        # Walk batches newest-first; return the first whose objects all still exist.
-        # A stale file means the batch partially expired under the lifecycle rule —
-        # the whole folder is then unusable, so drop that batch and fall back to an
-        # older intact one.
-        batch_ids = files_repo.list_uploaded_batches(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id)
-
-        for batch_id in batch_ids:
-            rows = files_repo.is_folder_uploaded(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id, batch_id=batch_id)
-            if any(client.stat(row.key) is None for row in rows):
-                old_keys = files_repo.delete_batch(db, user_id=MOCK_USER_ID, node_id=node_id, graph_id=graph_id, batch_id=batch_id)
-                for key in old_keys:
-                    try:
-                        client.delete(key)
-                    except ClientError:
-                        pass
-                continue
-
-            folder = FolderRef(files=[
-                FileRef(
-                    id=row.id,
-                    bucket=row.bucket,
-                    key=row.key,
-                    filename=row.filename,
-                    content_type=row.content_type,
-                    size_bytes=row.size_bytes,
-                )
-                for row in rows
-            ])
-            # this batch is the current folder: drop every other batch for the node
-            old_keys = files_repo.delete_completed_for_batch(db, user_id=MOCK_USER_ID, graph_id=graph_id, node_id=node_id, exclude_batch_id=batch_id)
-            for key in old_keys:
-                try:
-                    client.delete(key)
-                except ClientError:
-                    pass
+        try:
+            folder = seed_folder_ref(
+                db=db,
+                client=client,
+                supported=resolve(graph_row.nodes[node_id]["type"]).supported_formats,
+                graph_id=graph_id,
+                node_id=node_id,
+                user_id=MOCK_USER_ID
+            )
             return folder
-
-        return None
+        except SeedError as e:
+            return None
     else:
-        row = files_repo.is_file_uploaded(db, node_id=node_id, graph_id=graph_id, user_id=MOCK_USER_ID)
-        if row is None:
+        try:
+            file = seed_file_ref(
+                db=db,
+                client=client,
+                supported=resolve(graph_row.nodes[node_id]["type"]).supported_formats,
+                graph_id=graph_id,
+                node_id=node_id,
+                user_id=MOCK_USER_ID
+            )
+            return file
+        except SeedError as e:
             return None
-        # The row says 'uploaded', but the object may have expired (2-day lifecycle
-        # rule). Verify it's really there; if gone, clean the stale row and report
-        # none so the UI stops showing a file that no longer exists.
-        if client.stat(row.key) is None:
-            files_repo.delete_file_by_id(db, user_id=MOCK_USER_ID, file_id=row.id)
-            return None
-        return FileRef(
-            id=row.id,
-            bucket=row.bucket,
-            key=row.key,
-            filename=row.filename,
-            content_type=row.content_type,
-            size_bytes=row.size_bytes,
-        )
 
 

@@ -11,7 +11,7 @@ from temporalio.client import WorkflowExecutionStatus
 from app.db.models import Base
 from app.db.session import get_db
 from app.main import app
-from app.workflow_engine.engine.executor import GraphExecutor
+from app.workflow_engine.engine.graph_executor import GraphExecutor
 
 
 @pytest.fixture
