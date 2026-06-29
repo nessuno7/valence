@@ -9,8 +9,15 @@ from .registry import register_node
 from ..schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 
 class BaseFileNode(BaseNode):
+    color = "#0e7490"
+    validate_config_at_build = False   # config (FileRef) is server-seeded at run start
     supported_formats = [".xls", ".xlsx",".csv", ".pdf", ".doc", ".docx", ".txt"]
-    pass
+
+    @classmethod
+    def catalog_extra(cls) -> dict:
+        # File-upload node: the UI renders an upload control instead of a config
+        # form, so suppress configFields and advertise the accepted formats.
+        return {"fileInput": True, "supportedFormats": cls.supported_formats, "configFields": []}
 
 # this way validation becomes: if issubclass of BaseFileNode: is there a file uploaded for this nodeid?
 # this means that file node is used just for file input

@@ -4,23 +4,6 @@ from uuid import uuid4
 from ..core.contract import NodeContract
 
 
-'''
-abstract class node
-
-class Node(ABC):
-    id -> uuid()
-    NodeContract -> NodeContract
-
-    abstract methods: 
-    return input ports
-    return outpout slots
-    return output shcema
-    return all input schema
-
-    parse_input (input: dict) -> bool this will receive all the inputs in dict format, where the first rank key is the dict key
-    async def execute() -> dict
-'''
-
 class BaseNode(ABC):
     contract: NodeContract
 
@@ -29,12 +12,26 @@ class BaseNode(ABC):
     # `category` is normally set once on the Base*Node; concrete nodes set the
     # rest. Defaults keep introspection safe for nodes that omit them.
     category: str = "other"            # palette grouping (e.g. "trigger")
+    color: str | None = None           # palette/border color; None ⇒ frontend default
     label: str = ""                    # human title; falls back to type string
     description: str = ""              # one-line summary
     config_labels: dict[str, str] = {} # config field name -> nicer label
 
-    # def validate_inputs(self, raw_inputs) -> bool: not neede going directly wit parse_inputs and error handling
-    
+    # Whether the builder validates this node's `config` against its contract at
+    # build/validate time. False ⇒ config is provided at runtime (user node),
+    # server-seeded (file / cloud sink), or there's no contract to check
+    # (subgraph). Lets the builder skip those generically — no issubclass ladder.
+    validate_config_at_build: bool = True
+
+    @classmethod
+    def catalog_extra(cls) -> dict:
+        """Family-specific catalog spec fields, merged over the default spec by
+        the catalog builder (nodes/catalog.py). Base nodes add nothing; families
+        that need a different palette shape (file upload, server-seeded sinks)
+        override this. Return plain JSON-able data only — widget/field generation
+        stays in catalog.py, so nodes never import the catalog (no import cycle)."""
+        return {}
+
     def get_input_ports(self) -> list[str]:
         return list(self.contract.input_ports.keys())
     

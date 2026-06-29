@@ -11,11 +11,11 @@ for v1 make two processors:
 
 from .base import BaseNode
 from .registry import register_node
-from pydantic import BaseModel
 from ..schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr
 
 class BaseProcessorNode(BaseNode):
     category = "processor"
+    color = "#2b6cb0"
 
 @register_node("v1_proc_1")
 class v1Processor1(BaseProcessorNode):

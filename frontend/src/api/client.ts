@@ -41,9 +41,21 @@ export function toApiError(err: unknown): ApiErrorShape {
 }
 
 // ── Node catalog ───────────────────────────────────────────────────
-export async function getNodeTypes(): Promise<{ categories: string[]; nodes: unknown[] }> {
-  const r = await http.get("/node-types/");
-  return r.data;
+// Conditional GET: pass the last ETag; the backend returns 304 (empty body)
+// when nothing changed, so the caller keeps its current catalog. axios rejects
+// 304 by default, so widen validateStatus to accept it.
+export type NodeTypesResult = {
+  notModified: boolean;
+  etag: string | null;
+  data: { categories: string[]; nodes: unknown[] } | null;
+};
+export async function getNodeTypes(etag: string | null): Promise<NodeTypesResult> {
+  const r = await http.get("/node-types/", {
+    headers: etag ? { "If-None-Match": etag } : undefined,
+    validateStatus: (s) => s === 304 || (s >= 200 && s < 300),
+  });
+  if (r.status === 304) return { notModified: true, etag, data: null };
+  return { notModified: false, etag: (r.headers["etag"] as string) ?? null, data: r.data };
 }
 
 // ── Graphs ─────────────────────────────────────────────────────────

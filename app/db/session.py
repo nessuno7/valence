@@ -3,7 +3,7 @@
 # db/session.py
 from app.core.config import settings
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import sessionmaker
 from app.db.models import Base
 
 engine = create_engine(

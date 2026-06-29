@@ -12,11 +12,11 @@ output schema: return int and string (summ all the list times the number), make 
 
 from .base import BaseNode
 from .registry import register_node
-from pydantic import BaseModel
 from ..schemas.common_contracts import v1_merger_cntr
 
 class BaseMergerNode(BaseNode):
     category = "merger"
+    color = "#6b46c1"
 
 @register_node("v1_merger")
 class v1Merger(BaseMergerNode):

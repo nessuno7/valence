@@ -1,11 +1,11 @@
 '''
 v1Loop check whteher the sum of elements in a list is greater than a value that is configured by the user.
 '''
-from typing import Generic, TypeVar
+from typing import TypeVar
 from .base import BaseNode
 from .registry import register_node
 from pydantic import BaseModel
-from ..schemas.common_contracts import v1_loop_cntr, IntListData
+from ..schemas.common_contracts import v1_loop_cntr
 from ..schemas.file_schema import FileRef, folder_loop_cntr, FolderRef
 
 
@@ -20,6 +20,7 @@ T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input co
 
 class BaseLoopNode(BaseNode):
     category = "loop"
+    color = "#0d9488"
     def parse_inputs(self, raw_inputs: dict) -> BaseModel: # ports: "start" (iter 1) and "loop" (iter 2+); prefer loop if present
         if raw_inputs.get("loop") is not None:
             return self.contract.input_ports["loop"].model_validate(raw_inputs["loop"])

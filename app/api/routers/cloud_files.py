@@ -1,7 +1,6 @@
 import uuid
 from collections.abc import Iterable
 
-from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session

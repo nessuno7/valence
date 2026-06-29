@@ -88,6 +88,18 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
         <form className="config-form" onSubmit={(e) => e.preventDefault()}>
           {spec.configFields.map((f) => {
             const value = node.data.config[f.name];
+            if (f.kind === "bool") {
+              return (
+                <label key={f.name} className="field field-check">
+                  <input
+                    type="checkbox"
+                    checked={value === undefined || value === null ? false : Boolean(value)}
+                    onChange={(e) => updateNodeConfig(node.id, { [f.name]: e.target.checked })}
+                  />
+                  <span>{f.label}</span>
+                </label>
+              );
+            }
             if (f.kind === "int" || f.kind === "float") {
               return (
                 <label key={f.name} className="field">

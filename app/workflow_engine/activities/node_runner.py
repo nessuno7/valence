@@ -31,7 +31,6 @@ with workflow.unsafe.imports_passed_through():
     from botocore.exceptions import ClientError
     from ..core.node import NodeDef
     from ..nodes.registry import resolve
-    from .. import nodes  # triggers all @register_node decorators
     from ..nodes.loop import BaseLoopNode
 
 @activity.defn

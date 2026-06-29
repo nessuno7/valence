@@ -18,6 +18,8 @@ from .trigger import BaseTriggerNode
 
 class BaseUserNode(BaseNode):
     category = "user"
+    color = "#4c51bf"
+    validate_config_at_build = False   # config is provided at runtime, not at build
 
 @register_node("v1_user_trigger")
 class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger,

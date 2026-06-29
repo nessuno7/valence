@@ -9,18 +9,23 @@ output schema: none, no zlots (output_slots = [])
 
 from .base import BaseNode
 from .registry import register_node
-from pydantic import BaseModel
 from ..schemas.common_contracts import v1_sink_cntr
 from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 
 class BaseSinkNode(BaseNode):
     category = "sink"
+    color = "#c53030"
 
 class BaseCloudSinkNode(BaseSinkNode):
     """Terminal sink that persists its input file to the durable outputs/ prefix.
     `dest_prefix` is server-seeded into config at run start (not user input), so
-    the catalog suppresses its config form fields (see catalog.py)."""
-    pass
+    the catalog suppresses its config form fields."""
+    validate_config_at_build = False   # dest_prefix is server-seeded at run start
+
+    @classmethod
+    def catalog_extra(cls) -> dict:
+        # dest_prefix is server-seeded at run start, not user input → no form.
+        return {"configFields": []}
 
 @register_node("v1_sink")
 class v1Sink(BaseSinkNode):

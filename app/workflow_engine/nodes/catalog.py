@@ -12,14 +12,14 @@ import typing
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
-from .registry import all_nodes, resolve
-from .file import BaseFileNode
-from .sink import BaseCloudSinkNode
+from .registry import all_nodes
 from .subgraph import BaseSubgraphNode
-from app.db.repositories.subgraphs import list_graphs
+from app.db.repositories.subgraphs import list_graphs, collection_version
 from app.db.session import SessionLocal
 from ..core.subgraph_def import SubgraphDef
 from functools import lru_cache
+import hashlib
+import json
 
 # TODO: handle missing schema in subgraph (mus fecth from db)
 
@@ -55,9 +55,11 @@ def _fields_of(model: type[BaseModel]) -> list[dict]:
 def _config_kind(annotation) -> str:
     """Map a config field type to a frontend form widget kind.
 
-    The UI only renders scalar inputs; anything non-numeric falls back to a
-    text field ("string").
+    The UI renders scalar inputs only: int/float as number fields, bool as a
+    checkbox; anything else falls back to a text field ("string").
     """
+    if annotation is bool:        # bool before int: bool is a subclass of int
+        return "bool"
     if annotation is int:
         return "int"
     if annotation is float:
@@ -69,7 +71,29 @@ def _humanize(field_name: str) -> str:
     return field_name.replace("_", " ").capitalize()
 
 
-def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node class 
+def _config_fields(cls) -> list[dict]:
+    """Default config form fields, derived from the contract's config_schema.
+    Families that take no user config (file upload, server-seeded sinks) blank
+    this out via their catalog_extra() override."""
+    schema = cls.contract.config_schema
+    if schema is None:
+        return []
+    labels = getattr(cls, "config_labels", {}) or {}
+    fields: list[dict] = []
+    for fname, info in schema.model_fields.items():
+        field = {
+            "kind": _config_kind(info.annotation),
+            "name": fname,
+            "label": labels.get(fname, _humanize(fname)),
+        }
+        # Only forward a default when the contract actually defines one.
+        if info.default is not PydanticUndefined:
+            field["default"] = info.default
+        fields.append(field)
+    return fields
+
+
+def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node class
     contract = cls.contract
 
     inputs = [
@@ -81,41 +105,23 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         {"name": slot, "fields": _fields_of(model)}
         for slot, model in contract.output_slots.items()
     ]
-    
+
     spec = {
         "type": type_name,
         "category": getattr(cls, "category", "other"),
+        "color": getattr(cls, "color", None),
         "label": getattr(cls, "label", "") or type_name,
         "description": getattr(cls, "description", ""),
         "inputs": inputs,
         "outputs": outputs,
-        "configFields": [],
+        "configFields": _config_fields(cls),
     }
+    # Family-specific catalog fields (file upload, server-seeded sinks, …) come
+    # from the node class itself — no issubclass branching here. See
+    # BaseNode.catalog_extra and its overrides.
+    spec.update(cls.catalog_extra())
+    return spec
 
-    if issubclass(cls, BaseFileNode):
-        spec["fileInput"] = True
-        spec["supportedFormats"] = cls.supported_formats
-        return spec
-    elif issubclass(cls, BaseCloudSinkNode):
-        # dest_prefix is server-seeded at run start, not user input → no form fields.
-        return spec
-    else:
-        config_fields: list[dict] = []
-        if contract.config_schema is not None:
-            labels = getattr(cls, "config_labels", {}) or {}
-            for fname, info in contract.config_schema.model_fields.items():
-                field = {
-                    "kind": _config_kind(info.annotation),
-                    "name": fname,
-                    "label": labels.get(fname, _humanize(fname)),
-                }
-                # Only forward a default when the contract actually defines one.
-                if info.default is not PydanticUndefined:
-                    field["default"] = info.default
-                config_fields.append(field)
-        spec["configFields"] = config_fields
-        return spec
-    
 
 # Static node types come from the registry and never change at runtime, so build
 # the palette once and cache it. Only the dynamic (subgraph) catalog is rebuilt
@@ -154,7 +160,8 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
 
     return {
         "type": f"base_subgraph.{subgraph_id}",
-        "category": "subgraph",
+        "category": BaseSubgraphNode.category,
+        "color": BaseSubgraphNode.color,
         "label": name,
         "description": BaseSubgraphNode.description,
         "inputs": inputs,
@@ -179,4 +186,23 @@ def build_dynamic_catalog(user_id: str) -> dict:
 
     categories = ["subgraph"] if nodes else []
     return {"categories": categories, "nodes": nodes}
+
+
+@lru_cache(maxsize=1)
+def _static_catalog_version() -> str:
+    """Short hash of the (immutable-at-runtime) static palette. Busts the ETag
+    when the node code changes on redeploy, so a cached client isn't left with a
+    stale palette after a node's ports/config/color change."""
+    blob = json.dumps(build_static_catalog(), sort_keys=True, default=str)
+    return hashlib.md5(blob.encode()).hexdigest()[:8]
+
+
+def catalog_etag(user_id: str) -> str:
+    """Fingerprint of what GET /node-types would return for this user, computed
+    WITHOUT rebuilding the dynamic palette: static-code hash + the user's
+    subgraph (count, last-modified). Changes on any node-code change or any
+    subgraph insert/update/delete; unchanged otherwise → the router can 304."""
+    with SessionLocal() as db:
+        count, last = collection_version(db, user_id=user_id)
+    return f'"{_static_catalog_version()}-{count}-{last.isoformat() if last else 0}"'
 

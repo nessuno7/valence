@@ -11,6 +11,7 @@ export type Category = string;
 export type ConfigField =
   | { kind: "int"; name: string; label: string; default?: number }
   | { kind: "float"; name: string; label: string; default?: number }
+  | { kind: "bool"; name: string; label: string; default?: boolean }
   | { kind: "string"; name: string; label: string; default?: string };
 
 // Each port carries a schema = the shape of the payload that flows through it.
@@ -21,6 +22,7 @@ export type Port = { name: string; fields: SchemaField[] };
 export type NodeSpec = {
   type: string;             // backend type string (e.g. "v1_trigger_1")
   category: Category;
+  color?: string;           // palette/border color from the backend node class; absent ⇒ hash fallback
   label: string;            // shown in palette / on node
   description: string;
   inputs: Port[];           // input ports, in display order
@@ -54,24 +56,15 @@ export function getSpec(type: string): NodeSpec | undefined {
   return SPEC_BY_TYPE[type];
 }
 
-// Known category colors; anything not listed gets a stable color derived from
-// its name, so a new backend category renders without touching this file.
-const KNOWN_COLORS: Record<string, string> = {
-  trigger: "#2f855a",
-  user: "#4c51bf",
-  processor: "#2b6cb0",
-  gate: "#b7791f",
-  loop: "#0d9488",
-  merger: "#6b46c1",
-  sink: "#c53030",
-  file: "#0e7490",
-  folder: "#b45309",
-  subgraph: "#be185d",
-};
+// Category colors come from the backend node classes (NodeSpec.color), captured
+// per category in loadCatalog(). Color is uniform within a category (set on the
+// family base class), so a category->color map is enough. A category whose nodes
+// carry no color falls back to a stable hash of its name.
+const CATEGORY_COLORS: Record<string, string> = {};
 const FALLBACK_PALETTE = ["#475569", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#ea580c"];
 
 export function categoryColor(category: Category): string {
-  if (KNOWN_COLORS[category]) return KNOWN_COLORS[category];
+  if (CATEGORY_COLORS[category]) return CATEGORY_COLORS[category];
   let hash = 0;
   for (let i = 0; i < category.length; i++) hash = (hash * 31 + category.charCodeAt(i)) | 0;
   return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
@@ -79,13 +72,23 @@ export function categoryColor(category: Category): string {
 
 type CatalogResponse = { categories: Category[]; nodes: NodeSpec[] };
 
+// Last ETag seen, so repeat loads (e.g. after a subgraph save) can 304 and skip
+// re-applying an unchanged catalog.
+let catalogEtag: string | null = null;
+
 // Fetch the catalog and populate module state. Throws on network/HTTP error so
 // the caller (main.tsx) can surface it instead of rendering an empty palette.
 export async function loadCatalog(): Promise<void> {
-  const data = (await getNodeTypes()) as CatalogResponse;
+  const res = await getNodeTypes(catalogEtag);
+  if (res.notModified || !res.data) return; // unchanged → keep current catalog
+  catalogEtag = res.etag;
+  const data = res.data as CatalogResponse;
   // Mutate in place — see the note on the declarations above.
   NODE_CATALOG.splice(0, NODE_CATALOG.length, ...data.nodes);
   CATEGORY_ORDER.splice(0, CATEGORY_ORDER.length, ...data.categories);
   for (const k of Object.keys(SPEC_BY_TYPE)) delete SPEC_BY_TYPE[k];
   for (const s of data.nodes) SPEC_BY_TYPE[s.type] = s;
+  // Capture backend-provided colors per category (see categoryColor).
+  for (const k of Object.keys(CATEGORY_COLORS)) delete CATEGORY_COLORS[k];
+  for (const s of data.nodes) if (s.color) CATEGORY_COLORS[s.category] = s.color;
 }

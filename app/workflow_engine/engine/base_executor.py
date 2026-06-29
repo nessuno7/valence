@@ -6,11 +6,9 @@ Main workflow
 from temporalio import workflow
 from datetime import timedelta
 import asyncio
-from pydantic import ValidationError
 from temporalio.workflow import ParentClosePolicy, ChildWorkflowHandle
 from temporalio.exceptions import ActivityError, CancelledError, ApplicationError
 from temporalio.common import RetryPolicy
-from collections import deque
 from abc import ABC, abstractmethod
 
 with workflow.unsafe.imports_passed_through():
@@ -18,12 +16,10 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
-    from ..activities.get_subgraph import get_subgraph
     from ..nodes.registry import resolve
     from ..nodes.loop import BaseLoopNode, BaseFolderLoop
     from ..nodes.user import BaseUserNode
     from ..nodes.sink import BaseSinkNode
-    from ..nodes.file import BaseFileNode
     from ..nodes.subgraph import BaseSubgraphNode
     from ..schemas.file_schema import FolderRef, FileRef  # FileRef used in _handle_loop_output annotation
     from ..core.subgraph_def import SubgraphDef

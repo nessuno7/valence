@@ -2,16 +2,13 @@ from ..core.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.trigger import BaseTriggerNode
-from ..nodes.sink import BaseSinkNode, BaseCloudSinkNode
-from ..nodes.user import BaseUserNode
+from ..nodes.sink import BaseSinkNode
 from ..nodes.registry import resolve
 from pydantic import ValidationError
 from ..core.graph_meta import GraphMeta
-from ..nodes.file import BaseFileNode
 from pydantic import BaseModel
 from ..nodes.subgraph import BaseSubgraphNode
-from functools import partial
-from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphCycleError
+from ..core.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -142,10 +139,10 @@ class BaseBuilder(ABC):
             input_port_contracts = self._all_input_schemas[node_id]
             output_slot_contracts = self._all_output_schemas[node_id]
 
-            if not issubclass(resolve(node_def.type), (BaseUserNode, BaseFileNode, BaseCloudSinkNode, BaseSubgraphNode)):
-                # if it is user no need to check for config because it will not be there
-                # also not allow subgraphs because it has no contract
-                # config_schema None means the node takes no config, nothing to validate
+            if resolve(node_def.type).validate_config_at_build:
+                # False ⇒ config is runtime-provided (user), server-seeded
+                # (file / cloud sink), or the node has no contract (subgraph).
+                # config_schema None means the node takes no config, nothing to validate.
                 config_schema = resolve(node_def.type).contract.config_schema
                 if config_schema is not None:
                     try:

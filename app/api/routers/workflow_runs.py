@@ -1,5 +1,4 @@
 # trigger, pause, resume, status
-import os
 import uuid
 from datetime import timedelta
 from pydantic import BaseModel

@@ -17,6 +17,7 @@ from ..schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_l
 
 class BaseTriggerNode(BaseNode):
     category = "trigger"
+    color = "#2f855a"
 
 @register_node("v1_trigger_1")
 class v1Trigger1(BaseTriggerNode):

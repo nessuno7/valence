@@ -47,13 +47,7 @@ class GraphMeta:
                 output_in_loop = False
                 input_out_loop = True
                 output_out_loop = True
-                
-                # these varbel are not checked because it is up to the user's common sense 
-                # bad_continue_outside = False # the continue port of the loop node is also outside the loop
-                # bad_break_inside = False # the break port of the loop node is inside the loop
-                # bad_loop_from_outside = False # loop slot is connected to a node not in the cycle
-                # bad_start_from_in = False # start slot is connected to a node inside the loop
-                
+
                 if issubclass(resolve(self.graph_def.nodes[nodeid].type), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to 
                     if not output_in_loop or output_out_loop:
                         for _, s, data in self.G.out_edges(nodeid, data=True):

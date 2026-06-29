@@ -12,12 +12,12 @@ output schema: int and string
 
 from .base import BaseNode
 from .registry import register_node
-from pydantic import BaseModel
 from ..schemas.common_contracts import v1_gate_cntr
 
 
 class BaseGateNode(BaseNode):
     category = "gate"
+    color = "#b7791f"
 
 @register_node("v1_gate")
 class v1Gate(BaseGateNode):
