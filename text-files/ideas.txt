@@ -85,16 +85,20 @@ caso reale:
     group by (on similarities of business names) normalize with right legal name
     case on specific cases (coriweb spa cannot be coriweb srl) and make user intervene (eg do you want to keep?)
 
-17- refactpring for better readibilit and better style
+17- (DONE) refactpring for better readibilit and better style
 
-18- try reamking th whole structure with prefect
+18- try reamking th whole structure with prefect -> FNAL DECISION: FEATURE SCRAPPED
+    REASONS:
+    Dos not allow shared memeory refrence in production (only in local)
+    so only adavantage of prefect cannot be used
 
-19- API 
+19- AI API (with logging through langfuse)
 
 20- web scraping with SearXNG (connect MCP with openclaw)
 
 21- map() node for file
     function
+
 
 extra: implement logs through langfuse / connessioni tramite websocket 
 (UNIVERSAL LOG) Opentelemtry: natively supported by temporal

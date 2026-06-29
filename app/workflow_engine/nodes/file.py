@@ -57,7 +57,7 @@ class v1FileFilter(BaseProcessorNode):
         import pandas as pd
         from temporalio.exceptions import ApplicationError
         from ...cloud_storage.object_store import get_object_store
-        from ._tabular import load_dataframe, require_column
+        from .other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # FileFilterConfig: column, threshold
@@ -119,8 +119,8 @@ class v1FileGrouper(BaseProcessorNode):
         import pandas as pd
         import polars as pl
         from ...cloud_storage.object_store import get_object_store
-        from ...special_function import pipeline as grouping
-        from ._tabular import load_dataframe, require_column
+        from .other_functions.demo_pipeline import pipeline as grouping
+        from .other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # GroupingConfig: column
@@ -199,7 +199,7 @@ class v1FileGroupApply(BaseProcessorNode):
         import polars as pl
         from temporalio.exceptions import ApplicationError
         from ...cloud_storage.object_store import get_object_store
-        from ...special_function import pipeline as grouping
+        from .other_functions.demo_pipeline import pipeline as grouping
 
         src = self.parse_inputs(inputs)["default"]   # reviewed .xlsx FileRef
 

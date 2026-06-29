@@ -19,5 +19,14 @@ class Settings(BaseSettings):
     s3_bucket: str
     s3_region: str
     s3_force_path_style: bool
-    
+
+    # ── LLM / observability ───────────────────────────────────────
+    # Defaulted (not required) so the API/worker/tests still boot without LLM
+    # config; LangfuseClient only fails if an LLM node actually runs with these
+    # unset. LANGFUSE_HOST points at Langfuse Cloud by default.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
+    openrouter_api_key: str = ""
+
 settings = Settings()

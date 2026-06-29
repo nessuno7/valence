@@ -9,7 +9,7 @@ output schema: none, no zlots (output_slots = [])
 
 from .base import BaseNode
 from .registry import register_node
-from ..schemas.common_contracts import v1_sink_cntr
+from ..schemas.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr
 from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 
 class BaseSinkNode(BaseNode):
@@ -46,6 +46,24 @@ class v1Sink(BaseSinkNode):
         # Terminal payload: named fields shown to the user in the terminal (no
         # graph slots — a sink has no edges out).
         return {"number": number, "name": decision}
+    
+@register_node("v1_sentence_sink")
+class v1SentenceSink(BaseSinkNode):
+    contract = v1_sentence_sink_cntr
+    label = "Sink"
+    description = "Terminal node — prints sentence to backend stdout"
+    
+    async def execute(self, inputs, configs=None):
+        
+        parsed_inputs = self.parse_inputs(inputs)
+    
+        sentence = parsed_inputs["default"].sentence
+        name = parsed_inputs["default"].name
+
+        print(f"sentence: {sentence}, name: {name}")
+        # Terminal payload: named fields shown to the user in the terminal (no
+        # graph slots — a sink has no edges out).
+        return {"sentence": sentence, "name": name}
 
 
 @register_node("v1_file_head_sink")
@@ -56,7 +74,7 @@ class v1FileHeadSink(BaseSinkNode):
     config_labels = {"name": "Column name", "number": "Number of rows"}
 
     async def execute(self, inputs, configs=None):
-        from ._tabular import load_dataframe, require_column
+        from .other_functions._tabular import load_dataframe, require_column
 
         file_ref = self.parse_inputs(inputs)["default"]   # FileRef from the file trigger
         cfg = self.parse_config(configs)                  # TriggerOutput: name=column, number=N

@@ -45,7 +45,19 @@ async def main():
         ),
     )
     print("Worker started, listening for tasks ...")
-    await worker.run()
+    try:
+        await worker.run()
+    finally:
+        # Flush the tail batch of LLM traces on graceful shutdown (SIGINT/normal
+        # exit). The Langfuse client is created lazily by the LLM node, so look it
+        # up via sys.modules: if the module was never imported, no LLM node ran and
+        # there's nothing to flush — and we avoid pulling pydantic_ai/langfuse in
+        # here. NOTE: SIGTERM (docker stop) bypasses this; lower flush_interval/
+        # flush_at on the client if you need that case covered.
+        import sys
+        lf = sys.modules.get("app.langfuse_client.langfuse_client")
+        if lf is not None and lf._client is not None:
+            lf._client.langfuse.shutdown()
 
 if __name__ == "__main__":
     asyncio.run(main())

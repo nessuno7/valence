@@ -121,6 +121,25 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
                 </label>
               );
             }
+            if (f.kind === "select") {
+              const current = value === undefined || value === null ? (f.default ?? "") : String(value);
+              return (
+                <label key={f.name} className="field">
+                  <span>{f.label}</span>
+                  <select
+                    value={current}
+                    onChange={(e) => updateNodeConfig(node.id, { [f.name]: e.target.value })}
+                  >
+                    {f.default === undefined && (
+                      <option value="" disabled>Select…</option>
+                    )}
+                    {f.options.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
             return (
               <label key={f.name} className="field">
                 <span>{f.label}</span>

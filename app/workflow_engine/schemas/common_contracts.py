@@ -1,3 +1,4 @@
+from enum import Enum
 from ..core.contract import NodeContract
 from pydantic import BaseModel
 
@@ -79,6 +80,43 @@ v1_user_input_multiplier = NodeContract(
     input_ports={"default": IntListData},
     output_slots={"default":IntListData},
     config_schema=IntGateCondition # in this cse the int is not a loop or gate condition, it is just a multiplier
+)
+
+class SingleString(BaseModel):
+    sentence: str
+
+# Single source of truth for the selectable LLM model *names*. Lives here (a
+# sandbox-safe module) rather than in langfuse_client, which pulls in pydantic_ai/
+# langfuse and must not load in the Temporal workflow sandbox. langfuse_client
+# imports this enum and maps each name → its OpenRouter model id.
+class ModelName(str, Enum):
+    DEEPSEEK = "DeepSeek"
+    QWEN = "Qwen"
+    GEMINI = "Gemini"
+    LLAMA = "Llama"
+
+class LlmConfig(BaseModel):
+    agent_name: ModelName = ModelName.DEEPSEEK  # user picks from the catalog dropdown
+
+class LlmTestOutput(BaseModel):
+    sentence: str
+    name: str
+
+v1_llm_cntr = NodeContract(
+    input_ports={"prompt": SingleString, "input":SingleString},
+    output_slots={"default":LlmTestOutput},
+    config_schema=LlmConfig # the model the user picks
+)
+
+v1_sentence_user_input_cntr = NodeContract(
+    input_ports={},
+    output_slots={"default": SingleString},
+    config_schema=SingleString # takes in a sentence from the user
+)
+
+v1_sentence_sink_cntr = NodeContract(
+    input_ports={"default": LlmTestOutput},
+    output_slots={}, 
 )
 
 

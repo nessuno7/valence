@@ -13,7 +13,7 @@ for v1 make two user input nodes:
 
 from .base import BaseNode
 from .registry import register_node
-from ..schemas.common_contracts import v1_user_input_trigger, v1_user_input_multiplier
+from ..schemas.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
 from .trigger import BaseTriggerNode
 
 class BaseUserNode(BaseNode):
@@ -37,6 +37,21 @@ class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user i
         return self.emit("default", {"number": number, "name": name})
     
 
+@register_node("v1_user_sentence_trigger")
+class v1UserSentenceTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger,
+    # inherits from trigger so that it is recognised as valid trigger in graph validation
+    # MRO lists BaseUserNode first → category resolves to "user", not "trigger".
+    contract = v1_sentence_user_input_cntr
+    label = "User input: str"
+    description = "User-supplied { sentence }; acts as a trigger (no inputs)."
+    config_labels = {"sentence": "Sentence"}
+
+    async def execute(self, inputs={}, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
+        config = self.parse_config(configs)
+        sentence = config.sentence
+        return self.emit("default", {"sentence": sentence})
+
+
 @register_node("v1_user_multiplier")
 class v1UserProc(BaseUserNode):
     contract = v1_user_input_multiplier
@@ -50,3 +65,4 @@ class v1UserProc(BaseUserNode):
 
         items = [item * parsed_config.condition for item in parsed_inputs["default"].items] # multiplying each
         return self.emit("default", {"items": items})
+    

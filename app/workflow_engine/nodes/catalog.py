@@ -7,6 +7,7 @@ The output shape mirrors the frontend's NodeSpec in frontend/src/nodes/catalog.t
 """
 from __future__ import annotations
 
+import enum
 import typing
 
 from pydantic import BaseModel
@@ -81,14 +82,20 @@ def _config_fields(cls) -> list[dict]:
     labels = getattr(cls, "config_labels", {}) or {}
     fields: list[dict] = []
     for fname, info in schema.model_fields.items():
+        ann = info.annotation
         field = {
-            "kind": _config_kind(info.annotation),
+            "kind": _config_kind(ann),
             "name": fname,
             "label": labels.get(fname, _humanize(fname)),
         }
+        # Enum-typed fields render as a dropdown: emit kind "select" + the choices.
+        if isinstance(ann, type) and issubclass(ann, enum.Enum):
+            field["kind"] = "select"
+            field["options"] = [e.value for e in ann]
         # Only forward a default when the contract actually defines one.
         if info.default is not PydanticUndefined:
-            field["default"] = info.default
+            # Enum defaults serialize to their .value so the frontend select matches.
+            field["default"] = info.default.value if isinstance(info.default, enum.Enum) else info.default
         fields.append(field)
     return fields
 

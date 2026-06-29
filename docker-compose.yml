@@ -55,6 +55,12 @@ services:
       PYTHONUNBUFFERED:   "1"        # stream print()/reload logs to docker logs promptly
       # File-handling activities sign/fetch via MinIO by service name (same as app).
       S3_ENDPOINT_URL:    "http://minio:9000"
+      # LLM nodes run as activities here (not in the app), so only the worker needs
+      # the Langfuse/OpenRouter creds. Sourced from .env; talks to Langfuse Cloud.
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_HOST:       ${LANGFUSE_HOST}
+      OPENROUTER_API_KEY:  ${OPENROUTER_API_KEY}
     # Auto-reload on source edits via watchfiles (same lib uvicorn --reload uses):
     # restarts the worker whenever a .py file under /app/app changes.
     command: ["watchfiles", "--filter", "python",

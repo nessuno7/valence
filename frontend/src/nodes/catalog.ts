@@ -12,7 +12,8 @@ export type ConfigField =
   | { kind: "int"; name: string; label: string; default?: number }
   | { kind: "float"; name: string; label: string; default?: number }
   | { kind: "bool"; name: string; label: string; default?: boolean }
-  | { kind: "string"; name: string; label: string; default?: string };
+  | { kind: "string"; name: string; label: string; default?: string }
+  | { kind: "select"; name: string; label: string; options: string[]; default?: string };
 
 // Each port carries a schema = the shape of the payload that flows through it.
 // Mirrors the backend's input_ports/output_slots Pydantic models.
