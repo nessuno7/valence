@@ -51,7 +51,7 @@ def test_invalid_input_port():
 
 def test_schema_mismatch_inbound():
     # p1 is inserted before t2 so it is iterated first — inbound check fires
-    # t2 outputs IntListData but p1's "default" port expects TriggerOutput
+    # t2 outputs Collection[IntBox] but p1's "default" port expects TriggerOutput
     builder = (
         GraphBuilder(no_subgraph_lookup)
         .add_node("p1", "v1_proc_1")
@@ -61,7 +61,7 @@ def test_schema_mismatch_inbound():
     assert builder.validate() is False
     errors = builder.validate_with_errors()
     assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
-    assert _has_error(errors, "IntListData"), f"Expected 'IntListData' in errors: {errors}"
+    assert _has_error(errors, "Collection[IntBox]"), f"Expected 'Collection[IntBox]' in errors: {errors}"
 
 
 def test_invalid_output_slot():
@@ -79,7 +79,7 @@ def test_invalid_output_slot():
 
 def test_schema_mismatch_outbound():
     # t2 is inserted before p1 so it is iterated first — outbound check fires
-    # t2 outputs IntListData but p1's "default" port expects TriggerOutput
+    # t2 outputs Collection[IntBox] but p1's "default" port expects TriggerOutput
     builder = (
         GraphBuilder(no_subgraph_lookup)
         .add_node("t2", "v1_trigger_2")
@@ -89,7 +89,7 @@ def test_schema_mismatch_outbound():
     assert builder.validate() is False
     errors = builder.validate_with_errors()
     assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
-    assert _has_error(errors, "IntListData"), f"Expected 'IntListData' in errors: {errors}"
+    assert _has_error(errors, "Collection[IntBox]"), f"Expected 'Collection[IntBox]' in errors: {errors}"
 
 
 def test_too_few_inputs():
@@ -223,7 +223,7 @@ def test_folder_to_file_port_schema_mismatch():
     assert builder.validate() is False
     errors = builder.validate_with_errors()
     assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
-    assert _has_error(errors, "FolderRef"), f"Expected 'FolderRef' in errors: {errors}"
+    assert _has_error(errors, "Collection[FileRef]"), f"Expected 'Collection[FileRef]' in errors: {errors}"
     assert _has_error(errors, "FileRef"), f"Expected 'FileRef' in errors: {errors}"
 
 

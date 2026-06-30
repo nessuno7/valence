@@ -1,13 +1,15 @@
 from ..core.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
-from ..nodes.trigger import BaseTriggerNode
-from ..nodes.sink import BaseSinkNode
-from ..nodes.registry import resolve
+from ..nodes.core.trigger import BaseTriggerNode
+from ..nodes.core.sink import BaseSinkNode
+from ..nodes.map.map import MapNode
+from ..schemas.map_schema import Collection, SubgraphReference
+from ..nodes.catalog.registry import resolve
 from pydantic import ValidationError
 from ..core.graph_meta import GraphMeta
 from pydantic import BaseModel
-from ..nodes.subgraph import BaseSubgraphNode
+from ..nodes.special.subgraph import BaseSubgraphNode
 from ..core.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -27,6 +29,7 @@ class BaseBuilder(ABC):
         self._all_input_schemas: dict[str, dict[str, type[BaseModel]]] = {} # dict {node_id : {port: schema}}
         self._all_output_schemas: dict[str, dict[str, type[BaseModel]]] = {}
         self._type_name: str = type_name
+        self._map_type_dict: dict[str, type[BaseModel]] = {} # node_id (of a map node), its Collection template type (output/input become Collection[T])
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -65,6 +68,19 @@ class BaseBuilder(ABC):
         sub_builder._edges = nested_sub.edges
         sub_builder._nodes = nested_sub.nodes
         return sub_builder
+    
+    def _handle_map_schema(self) -> "Err | None":
+        for node_id, schema in self._map_type_dict.items():
+            for edge_def in self._edges:
+                if edge_def.from_node_id == node_id: # find edge that exit from the subgraph ref
+                    if issubclass(resolve(self._nodes[edge_def.to_node_id].type), MapNode): # if the edge is a map node
+                        self._all_input_schemas[edge_def.to_node_id] = {"collection": Collection[schema], "subgraph": SubgraphReference}
+                        self._all_output_schemas[edge_def.to_node_id] = {"collection": Collection[schema]}
+                    else:
+                        return Err([f"Subgraph reference node '{node_id}' can only connect to a map node, "
+                                    f"but '{edge_def.from_slot}' is wired to '{edge_def.to_node_id}' "
+                                    f"({self._nodes[edge_def.to_node_id].type})"])
+        return None
 
     @abstractmethod
     def define_internal_mapping(self, _seen) -> None | Err: # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time
@@ -135,15 +151,16 @@ class BaseBuilder(ABC):
 
         self._flag_invalid_cycles(errors=errors)
 
-        for node_id, node_def in self._nodes.items():            
+        for node_id, node_def in self._nodes.items():
+            node_class = resolve(node_def.type)            
             input_port_contracts = self._all_input_schemas[node_id]
             output_slot_contracts = self._all_output_schemas[node_id]
 
-            if resolve(node_def.type).validate_config_at_build:
+            if node_class.validate_config_at_build:
                 # False ⇒ config is runtime-provided (user), server-seeded
                 # (file / cloud sink), or the node has no contract (subgraph).
                 # config_schema None means the node takes no config, nothing to validate.
-                config_schema = resolve(node_def.type).contract.config_schema
+                config_schema = node_class.contract.config_schema
                 if config_schema is not None:
                     try:
                         config_schema.model_validate(node_def.config)
@@ -156,16 +173,17 @@ class BaseBuilder(ABC):
             input_satisfied:  dict[str, bool] = {port: False for port in input_port_contracts}
             output_satisfied: dict[str, bool] = {slot: False for slot in output_slot_contracts}
             
-            if issubclass(resolve(node_def.type), BaseSinkNode):
+            if issubclass(node_class, BaseSinkNode):
                 s = True
-            if issubclass(resolve(node_def.type), BaseTriggerNode):
+            if issubclass(node_class, BaseTriggerNode):
                 t = True
-            if issubclass(resolve(node_def.type), BaseSubgraphNode):
+            if issubclass(node_class, BaseSubgraphNode):
                 # check that a subgraph is a trigger or node
                 if not input_port_contracts:
                     t = True
                 if not output_slot_contracts:
                     s = True
+
 
             for edge_def in self._edges:
                 if edge_def.to_node_id == node_id:

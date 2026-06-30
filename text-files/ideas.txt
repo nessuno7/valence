@@ -92,12 +92,18 @@ caso reale:
     Dos not allow shared memeory refrence in production (only in local)
     so only adavantage of prefect cannot be used
 
-19- AI API (with logging through langfuse)
+19- (DONE) AI API (with logging through langfuse)
+
+20- map() node for file
+    function
+
+    ADD THSE TESTS:
+    map in map
+    add test actually using with subgraph_ref
+
 
 20- web scraping with SearXNG (connect MCP with openclaw)
 
-21- map() node for file
-    function
 
 
 extra: implement logs through langfuse / connessioni tramite websocket 

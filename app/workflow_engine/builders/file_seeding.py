@@ -1,9 +1,9 @@
 from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id, list_uploaded_batches, is_folder_uploaded,delete_batch, delete_completed_for_batch
 from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.registry import resolve
-from app.workflow_engine.nodes.sink import BaseCloudSinkNode
-from app.workflow_engine.nodes.folder import BaseFolderNode
-from app.workflow_engine.nodes.file import BaseFileNode
+from app.workflow_engine.nodes.catalog.registry import resolve
+from app.workflow_engine.nodes.core.sink import BaseCloudSinkNode
+from app.workflow_engine.nodes.file.folder import BaseFolderNode
+from app.workflow_engine.nodes.file.file import BaseFileNode
 from app.workflow_engine.core.graph_def import GraphDef
 from sqlalchemy.orm import Session
 from app.cloud_storage.object_store import ObjectStore
@@ -74,7 +74,7 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
                 f"Node '{node_id}' (file input): unsupported file(s) {bad} (allowed: {supported})"
             )
 
-        folder = FolderRef(files=[
+        folder = FolderRef(items=[
             FileRef(
                 id=row.id,
                 bucket=row.bucket,

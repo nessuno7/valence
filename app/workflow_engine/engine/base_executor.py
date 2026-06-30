@@ -16,14 +16,16 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
-    from ..nodes.registry import resolve
-    from ..nodes.loop import BaseLoopNode, BaseFolderLoop
-    from ..nodes.user import BaseUserNode
-    from ..nodes.sink import BaseSinkNode
-    from ..nodes.subgraph import BaseSubgraphNode
+    from ..nodes.catalog.registry import resolve
+    from ..nodes.core.loop import BaseLoopNode, BaseFolderLoop
+    from ..nodes.special.user import BaseUserNode
+    from ..nodes.core.sink import BaseSinkNode
+    from ..nodes.special.subgraph import BaseSubgraphNode
+    from ..nodes.map.map import MapNode
     from ..schemas.file_schema import FolderRef, FileRef  # FileRef used in _handle_loop_output annotation
     from ..core.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
+    from ..activities.get_subgraph import get_subgraph
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
 # workflows. The single @workflow.run lives on run() below and is inherited.
@@ -62,7 +64,10 @@ class BaseExecutor(ABC):
         self.IS_SUBGRAPH = False
 
         # FOLDERS
-        self._updated_folder_ref: dict[str, FolderRef] = {}
+        self._updated_folder_ref: dict[str, FolderRef] = {} # TODO: delete this once it mapping is implemented
+
+        # MAP NODE
+        self._map_node_ids: set[str] = set()
 
        
 
@@ -143,6 +148,9 @@ class BaseExecutor(ABC):
     
     def is_subgraph_node(self, node_id:str):
         return node_id in self._subgraph_node_ids
+    
+    def is_map_node(self, node_id:str):
+        return node_id in self._map_node_ids
 
     def _initialize_all_dicts(self, graph_def: GraphDef):
         self._loop_node_ids : set[str] = {
@@ -163,6 +171,11 @@ class BaseExecutor(ABC):
         self._subgraph_node_ids: set[str] = {
             s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
             if issubclass(resolve(s_node_def.type), BaseSubgraphNode)
+        }
+
+        self._map_node_ids: set[str] = {
+            m_node_id for m_node_id, m_node_def in graph_def.nodes.items()
+            if issubclass(resolve(m_node_def.type), MapNode)
         }
 
         for id in self._loop_node_ids:
@@ -196,6 +209,20 @@ class BaseExecutor(ABC):
         # straight to asyncio.create_task. Wrapping the await lets the child run as a
         # concurrent task and lets cancellation propagate into the child.
         return await handle
+    
+    async def subgraph_node_init(self, graph_def: SubgraphDef, node_id:str): # TODO: move to Baseexecutor
+        subgraph_id = graph_def.nodes[node_id].config["subgraph_id"]
+        if subgraph_id in self._previous_subgraphs:
+            mapping = self._previous_subgraphs[subgraph_id].mapping
+        else:
+            raw = await workflow.execute_activity(
+                get_subgraph, args=[subgraph_id, self._user_id],
+                start_to_close_timeout=timedelta(seconds=10),
+            )
+            nested = SubgraphDef.model_validate(raw)
+            self._previous_subgraphs[subgraph_id] = nested # saving newly fetched SubgraphDef with mapping to dict
+            mapping = nested.mapping
+        return set(mapping.internal_input_mapping.keys())
 
     @abstractmethod
     async def _initialize_inputs(self):
@@ -250,6 +277,49 @@ class BaseExecutor(ABC):
     async def _start_input_node(self, inputs: dict, node_def:NodeDef):
         ...
     
+    async def _start_map_node(self, inputs: dict, node_def: NodeDef):
+        from . import subgraph_executor
+        coll        = inputs[node_def.id]["collection"]            # {"items": [...]}
+        subgraph_id = inputs[node_def.id]["subgraph"]["subgraph_id"]
+        sub_def     = self._previous_subgraphs[subgraph_id]
+        in_key  = next(iter(sub_def.mapping.internal_input_mapping))    # the single boundary in-port
+        out_key = next(iter(sub_def.mapping.internal_output_mapping))   # the single boundary out-slot
+
+        handles: list[ChildWorkflowHandle] = []
+        for i, item in enumerate(coll["items"]):
+            handle = await workflow.start_child_workflow( # start all the handles
+                subgraph_executor.SubgraphExecutor.run,
+                arg=SubgraphExecutorInput(
+                    graph_def=sub_def,
+                    user_id=self._user_id,
+                    subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
+                    previous_subgraphs=self._previous_subgraphs,
+                    graph_root_node_id=node_def.id,
+                ),
+                id=f"map-{node_def.id}-{i}-{workflow.uuid4()}",
+                parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,
+            )
+            handles.append(handle)
+            self._child_handles[f"{node_def.id}.{i}"] = handle # unique per-iteration id for pause/resume signals
+
+        async def gather_and_recompose():
+            results = await asyncio.gather(*(self._await_child(h) for h in handles)) # parallel + ordered
+            items = []
+            for i, r in enumerate(results):
+                output = self._handle_subgraph_output(
+                    output=r,
+                    node_id=f"{node_def.id}.{i}",
+                    task=None,
+                )
+                items.append(output[out_key]) # child output = {out_key: item_data}; unwrap to the element of type T
+
+            return {"collection": {"items": items}} # the map node's own output slot
+
+        task = asyncio.create_task(gather_and_recompose())
+        self._child_tasks.add(task) # even if its a ndoe the map node gets added to child task because tis processes are force stopped either way
+        self._pending[task] = node_def
+        return task
+    
     async def _start_ready_nodes(self, inputs:dict, ready:list[NodeDef]):
         for node_def in ready:
             if self.is_subgraph_node(node_def.id):
@@ -258,6 +328,8 @@ class BaseExecutor(ABC):
                 task = await self._start_loop(inputs, node_def)
             elif self.is_input_node(node_def.id):
                 task = await self._start_input_node(inputs, node_def)
+            elif self.is_map_node(node_def.id):
+                task = await self._start_map_node(inputs, node_def)
             else:
                 task = asyncio.create_task(
                     workflow.execute_activity(
@@ -297,11 +369,11 @@ class BaseExecutor(ABC):
                 pass
 
     def _handle_loop_output(self, output: tuple[int, dict] | tuple[int, int, FileRef | None, dict], node_def: NodeDef, inputs: dict) -> dict[str, dict]:
-        if issubclass(resolve(node_def.type), BaseFolderLoop):
+        if issubclass(resolve(node_def.type), BaseFolderLoop): # TODO: delete this once map node is implemneted and tesetd 
             run_count, update_index, updated_file_ref, output_ = output
 
             if update_index >=0 and updated_file_ref is not None: # add the 
-                self._updated_folder_ref[node_def.id].files[update_index] = updated_file_ref
+                self._updated_folder_ref[node_def.id].items[update_index] = updated_file_ref
         else:
             run_count, output_ = output                      # unpack tuple
         self._loop_run_count[node_def.id] = run_count
@@ -310,15 +382,15 @@ class BaseExecutor(ABC):
         # deleted and only the "start" slot remains filled
         # this allows loop to hot restart from the beginning of the loop
 
-    def _handle_subgraph_output(self, output: dict[str, dict], node_def:NodeDef, task) -> dict[str, dict]:
+    def _handle_subgraph_output(self, output: dict[str, dict], node_id:str, task) -> dict[str, dict]:
         self._previous_subgraphs = self._previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
         # Surface the child's sink outputs, prefixed by this subgraph
         # node id so internal sinks still show (and stay distinct)
         # rather than nesting the child's whole message dict.
         for inner_id, fields in output["message"].items():
-            self._final_msg_to_user[f"{node_def.id}.{inner_id}"] = fields
+            self._final_msg_to_user[f"{node_id}.{inner_id}"] = fields
         output_ = output["output"]
-        self._child_handles.pop(node_def.id, None)
+        self._child_handles.pop(node_id, None)
         self._child_tasks.discard(task) 
         return output_
 
@@ -334,7 +406,7 @@ class BaseExecutor(ABC):
             if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
                 self._loop_run_count[to_node_id] = 0
                 if issubclass(resolve(next_node_def.type), BaseFolderLoop):
-                    self._updated_folder_ref[to_node_id] = FolderRef.model_validate(inputs[to_node_id]["start"])
+                    self._updated_folder_ref[to_node_id] = FolderRef.model_validate(inputs[to_node_id]["start"]) # TODO: delete this along with BasefolderLoop once map is implemnetd
             if issubclass(resolve(next_node_def.type), BaseFolderLoop) and self._loop_run_count[to_node_id] > 0:
                 inputs[to_node_id]["start"] = self._updated_folder_ref[to_node_id].model_dump() # if BaseFolderLoop seed the changed FolderRef with new FileRef
                 
@@ -414,7 +486,7 @@ class BaseExecutor(ABC):
                     elif self.is_sink_node(node_def.id):
                         self._final_msg_to_user[node_def.id] = output # sink returns its named-field output dict
                     elif self.is_subgraph_node(node_def.id):
-                        output = self._handle_subgraph_output(output, node_def, task)
+                        output = self._handle_subgraph_output(output, node_def.id, task)
 
                     self._completed_tasks += 1
                     self._completed_node_ids.add(node_def.id)

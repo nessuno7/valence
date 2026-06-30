@@ -7,10 +7,10 @@ output schema: none, no zlots (output_slots = [])
 '''
 
 
-from .base import BaseNode
-from .registry import register_node
-from ..schemas.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr
-from ..schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
+from ..base import BaseNode
+from ..catalog.registry import register_node
+from ...schemas.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr
+from ...schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 
 class BaseSinkNode(BaseNode):
     category = "sink"
@@ -46,7 +46,21 @@ class v1Sink(BaseSinkNode):
         # Terminal payload: named fields shown to the user in the terminal (no
         # graph slots — a sink has no edges out).
         return {"number": number, "name": decision}
-    
+
+
+@register_node("v1_int_collection_sink")
+class v1IntCollectionSink(BaseSinkNode):
+    contract = int_collection_sink_cntr
+    label = "Sink: int collection"
+    description = "Terminal — prints a Collection[IntBox]'s values."
+
+    async def execute(self, inputs, configs=None):
+        parsed_inputs = self.parse_inputs(inputs)
+        values = [box.value for box in parsed_inputs["default"].items]
+        print(f"collection values: {values}")
+        return {"values": values}
+
+
 @register_node("v1_sentence_sink")
 class v1SentenceSink(BaseSinkNode):
     contract = v1_sentence_sink_cntr
@@ -74,7 +88,7 @@ class v1FileHeadSink(BaseSinkNode):
     config_labels = {"name": "Column name", "number": "Number of rows"}
 
     async def execute(self, inputs, configs=None):
-        from .other_functions._tabular import load_dataframe, require_column
+        from ..other_functions._tabular import load_dataframe, require_column
 
         file_ref = self.parse_inputs(inputs)["default"]   # FileRef from the file trigger
         cfg = self.parse_config(configs)                  # TriggerOutput: name=column, number=N
@@ -96,7 +110,7 @@ class v1FileDownloadSink(BaseCloudSinkNode):
 
     async def execute(self, inputs, configs=None):
         # boto3 is non-deterministic / heavy → import lazily inside the activity.
-        from ...cloud_storage.object_store import get_object_store
+        from ....cloud_storage.object_store import get_object_store
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # OutputSinkConfig: dest_prefix (server-seeded)
@@ -138,7 +152,7 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
         import uuid
         import zipfile
         from app.core.config import settings
-        from ...cloud_storage.object_store import get_object_store
+        from ....cloud_storage.object_store import get_object_store
 
         folder: FolderRef = self.parse_inputs(inputs)["default"]   # FolderRef from upstream
         cfg = self.parse_config(configs)                           # OutputSinkConfig: dest_prefix (server-seeded)
@@ -151,7 +165,7 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
         buf = io.BytesIO()
         used: set[str] = set()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in folder.files:
+            for f in folder.items:
                 # De-dup arcnames so two files sharing a name don't clobber each
                 # other on extraction (FolderRef carries no relative path).
                 arcname, stem_ext, i = f.filename, os.path.splitext(f.filename), 1
@@ -178,7 +192,7 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
             content_type="application/zip",
             size_bytes=len(data),
         )
-        print(f"Saved folder archive ({len(folder.files)} files) to {dst_key}")
+        print(f"Saved folder archive ({len(folder.items)} files) to {dst_key}")
         # Same shape as the file sink: a FileRef-shaped field in the result so the
         # download endpoint finds it and presigns the .zip.
         return {"archive": saved.model_dump()}

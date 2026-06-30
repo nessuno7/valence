@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
-from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.catalog.registry import resolve
 
 
 class GraphPayload(BaseModel):

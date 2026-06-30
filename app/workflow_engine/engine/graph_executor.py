@@ -14,13 +14,14 @@ from collections import deque
 with workflow.unsafe.imports_passed_through():
     from ..core.graph_def import GraphDef
     from ..core.node import NodeDef
+    from ..nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
-    from ..activities.get_subgraph import get_subgraph
-    from ..nodes.registry import resolve
+    from ..nodes.catalog.registry import resolve
     from . import subgraph_executor
     from ..core.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
     from .input_class.executor_input import BaseExecutorInput
+
 
 @workflow.defn
 class GraphExecutor(BaseExecutor):
@@ -146,15 +147,10 @@ class GraphExecutor(BaseExecutor):
 
         for node_id, node_def in graph_def.nodes.items():
             if node_id in self._subgraph_node_ids:
-                subgraph_id = graph_def.nodes[node_id].config["subgraph_id"]
-                raw = await workflow.execute_activity(
-                    get_subgraph, args=[subgraph_id, self._user_id],
-                    start_to_close_timeout=timedelta(seconds=10),
-                )
-                nested = SubgraphDef.model_validate(raw)
-                self._previous_subgraphs[subgraph_id] = nested # saving newly fetched SubgraphDef with mapping to dict
-                mapping = nested.mapping
-                self._required_ports[node_id] = set(mapping.internal_input_mapping.keys())
+                self._required_ports[node_id] = await self.subgraph_node_init(graph_def, node_id)
+            elif issubclass(resolve(node_def.type), SubgraphReferenceNode):
+                await self.subgraph_node_init(graph_def, node_id)  # prefetch the referenced subgraph into _previous_subgraphs
+                self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
                 self._required_ports[node_id] = set(resolve(node_def.type).contract.input_ports.keys())
 

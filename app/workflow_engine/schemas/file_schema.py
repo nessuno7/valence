@@ -2,6 +2,7 @@ from pydantic import BaseModel
 from app.core.config import settings
 from ..core.contract import NodeContract
 from .common_contracts import TriggerOutput
+from .map_schema import Collection
 
 class FileRef(BaseModel):
     id: str
@@ -76,8 +77,7 @@ v1_file_download_sink_cntr = NodeContract(
     config_schema=OutputSinkConfig,
 )
 
-class FolderRef(BaseModel):
-    files: list[FileRef]
+FolderRef = Collection[FileRef] # allows for easy mapping of files in a folder
 
 v1_folder_trigger_cntr = NodeContract(
     input_ports={},

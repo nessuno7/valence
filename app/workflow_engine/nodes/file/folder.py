@@ -1,7 +1,7 @@
 from .file import BaseFileNode
-from .trigger import BaseTriggerNode
-from ..schemas.file_schema import v1_folder_trigger_cntr
-from .registry import register_node
+from ..core.trigger import BaseTriggerNode
+from ...schemas.file_schema import v1_folder_trigger_cntr
+from ..catalog.registry import register_node
 
 
 # this node is used for a whole folder input

@@ -2,11 +2,11 @@
 v1Loop check whteher the sum of elements in a list is greater than a value that is configured by the user.
 '''
 from typing import TypeVar
-from .base import BaseNode
-from .registry import register_node
+from ..base import BaseNode
+from ..catalog.registry import register_node
 from pydantic import BaseModel
-from ..schemas.common_contracts import v1_loop_cntr
-from ..schemas.file_schema import FileRef, folder_loop_cntr, FolderRef
+from ...schemas.common_contracts import v1_loop_cntr
+from ...schemas.file_schema import FileRef, folder_loop_cntr, FolderRef
 
 
 T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input contract
@@ -56,7 +56,7 @@ class v1Loop(BaseLoopNode):
         max_iters = parsed_configs.max_iters
         items = parsed_inputs.items
 
-        integer = sum(items)
+        integer = sum(box.value for box in items)
 
         if integer > condition or run_count > max_iters:
             output_slot = "break"
@@ -80,16 +80,16 @@ class BaseFolderLoop(BaseLoopNode):
         status = self._status(inputs) # says whether we are starting or looping
 
         if status == "start":
-            file_ref_list: list[FileRef] = parsed_inputs.files
+            file_ref_list: list[FileRef] = parsed_inputs.items
             new_ref = None
         else: # status == "loop"
-            file_ref_list = self.parse_start(raw_inputs=inputs).files
+            file_ref_list = self.parse_start(raw_inputs=inputs).items
             new_ref = parsed_inputs # file just processed; belongs to the previously emitted slot (index-1)
 
         if run_count > len(file_ref_list): # all files have been emitted and processed
             if new_ref is not None and index - 1 >= 0:
                 file_ref_list[index - 1] = new_ref # write back the last processed file
-            out = self.emit("break", FolderRef(files=file_ref_list)) # the fully-processed folder
+            out = self.emit("break", FolderRef(items=file_ref_list)) # the fully-processed folder
         else:
             out = self.emit("continue", file_ref_list[index]) # emit one file at a time
 

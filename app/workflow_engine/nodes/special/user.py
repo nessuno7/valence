@@ -11,10 +11,10 @@ for v1 make two user input nodes:
    config schema: int (multiplier)
 '''
 
-from .base import BaseNode
-from .registry import register_node
-from ..schemas.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
-from .trigger import BaseTriggerNode
+from ..base import BaseNode
+from ..catalog.registry import register_node
+from ...schemas.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
+from ..core.trigger import BaseTriggerNode
 
 class BaseUserNode(BaseNode):
     category = "user"
@@ -63,6 +63,6 @@ class v1UserProc(BaseUserNode):
         parsed_inputs = self.parse_inputs(inputs)
         parsed_config = self.parse_config(configs)
 
-        items = [item * parsed_config.condition for item in parsed_inputs["default"].items] # multiplying each
+        items = [{"value": box.value * parsed_config.condition} for box in parsed_inputs["default"].items] # multiplying each
         return self.emit("default", {"items": items})
     

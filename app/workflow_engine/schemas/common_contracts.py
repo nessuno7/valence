@@ -1,6 +1,7 @@
 from enum import Enum
 from ..core.contract import NodeContract
 from pydantic import BaseModel
+from .map_schema import Collection
 
 class TriggerOutput(BaseModel):
     number: int
@@ -11,12 +12,15 @@ v1_trigger_str_int_cntr = NodeContract(
     output_slots={"default": TriggerOutput},
 )
 
-class IntListData(BaseModel):
-    items: list[int]
+# element model for int collections — Collection[IntBox] replaces the old
+# bespoke Collection[IntBox]{items: list[int]}. The map node needs every collection
+# element to be a BaseModel (it becomes a subgraph port type), so ints are boxed.
+class IntBox(BaseModel):
+    value: int
 
 v1_trigger_int_list_cntr = NodeContract(
     input_ports={},
-    output_slots={"default": IntListData},
+    output_slots={"default": Collection[IntBox]},
 )
 
 
@@ -28,8 +32,8 @@ v1_processor_str_int_cntr = NodeContract(
 
 # processor 2: int list in -> int list out
 v1_processor_int_list_cntr = NodeContract(
-    input_ports={"default": IntListData},
-    output_slots={"default": IntListData},
+    input_ports={"default": Collection[IntBox]},
+    output_slots={"default": Collection[IntBox]},
 )
 
 class IntGateCondition(BaseModel):
@@ -44,7 +48,7 @@ v1_gate_cntr = NodeContract(
 
 # merger: str+int + int list in -> str+int out
 v1_merger_cntr = NodeContract(
-    input_ports={"str_int": TriggerOutput, "int_list": IntListData},
+    input_ports={"str_int": TriggerOutput, "int_list": Collection[IntBox]},
     output_slots={"default": TriggerOutput},
 )
 
@@ -64,8 +68,8 @@ class IntLoopCondition(BaseModel):
 # loop: two input slots two output ports
 # ALL LOOPS MUST KEEP THE SAME PORT NAMES
 v1_loop_cntr = NodeContract(
-    input_ports={"start": IntListData, "loop": IntListData},
-    output_slots={"break": IntListData, "continue": IntListData},
+    input_ports={"start": Collection[IntBox], "loop": Collection[IntBox]},
+    output_slots={"break": Collection[IntBox], "continue": Collection[IntBox]},
     config_schema=IntLoopCondition
 )
 
@@ -77,8 +81,8 @@ v1_user_input_trigger = NodeContract(
 )
 
 v1_user_input_multiplier = NodeContract(
-    input_ports={"default": IntListData},
-    output_slots={"default":IntListData},
+    input_ports={"default": Collection[IntBox]},
+    output_slots={"default":Collection[IntBox]},
     config_schema=IntGateCondition # in this cse the int is not a loop or gate condition, it is just a multiplier
 )
 
@@ -116,7 +120,20 @@ v1_sentence_user_input_cntr = NodeContract(
 
 v1_sentence_sink_cntr = NodeContract(
     input_ports={"default": LlmTestOutput},
-    output_slots={}, 
+    output_slots={},
+)
+
+# IntBox -> IntBox element processor: the per-element body wrapped in a subgraph
+# and applied by a map node over a Collection[IntBox].
+int_double_cntr = NodeContract(
+    input_ports={"default": IntBox},
+    output_slots={"default": IntBox},
+)
+
+# sink accepting a whole Collection[IntBox] — the tail of a map pipeline.
+int_collection_sink_cntr = NodeContract(
+    input_ports={"default": Collection[IntBox]},
+    output_slots={},
 )
 
 

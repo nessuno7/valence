@@ -12,7 +12,7 @@ Temporal needed):
 Node contracts used (see schemas/common_contracts.py):
   v1_trigger_1  out default: TriggerOutput          (no inputs)
   v1_proc_1     in/out default: TriggerOutput
-  v1_proc_2     in/out default: IntListData
+  v1_proc_2     in/out default: Collection[IntBox]
   v1_gate       in default: TriggerOutput; out geq/les; config IntGateCondition
   v1_sink       in default: TriggerOutput           (no outputs)
 """
@@ -77,13 +77,13 @@ def test_schema_mismatch_on_internal_edge():
     res = (
         SubgraphBuilder(no_subgraph_lookup)
         .add_node("t1", "v1_trigger_1")     # outputs TriggerOutput
-        .add_node("p2", "v1_proc_2")        # expects IntListData
+        .add_node("p2", "v1_proc_2")        # expects Collection[IntBox]
         .add_edge("t1", "default", "p2", "default")
         .validate_with_errors()
     )
     assert isinstance(res, Err)
     assert _has(res, "schema mismatch")
-    assert _has(res, "IntListData")
+    assert _has(res, "Collection[IntBox]")
 
 
 def test_invalid_input_port():
@@ -366,7 +366,7 @@ def test_api_self_reference_cycle_caught_on_first_update(client):
 
 def test_dynamic_catalog_flags_valid_and_invalid(db, db_engine, monkeypatch):
     from sqlalchemy.orm import sessionmaker
-    from app.workflow_engine.nodes import catalog
+    from app.workflow_engine.nodes.catalog import catalog
 
     # valid → mapping present; invalid → mapping None
     subgraphs_repo.save_graph(db, user_id=USER, name="ok", graph_def=_sg_def(InternalMapping()))

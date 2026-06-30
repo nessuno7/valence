@@ -1,4 +1,4 @@
-import { getSpec } from "../nodes/catalog";
+import { getSpec, NODE_CATALOG } from "../nodes/catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import FileUploadField from "./FileUploadField";
 
@@ -88,6 +88,32 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
         <form className="config-form" onSubmit={(e) => e.preventDefault()}>
           {spec.configFields.map((f) => {
             const value = node.data.config[f.name];
+            // The subgraph_reference node picks which subgraph to run. Render it
+            // as a dropdown of the user's subgraphs (from the dynamic catalog —
+            // every entry carries subgraph_id + its name as label) instead of a
+            // free-text id. All subgraphs are listed regardless of validity.
+            if (f.name === "subgraph_id") {
+              const current = value === undefined || value === null ? "" : String(value);
+              const subgraphs = NODE_CATALOG.filter((s) => s.subgraph_id !== undefined);
+              return (
+                <label key={f.name} className="field">
+                  <span>{f.label}</span>
+                  <select
+                    value={current}
+                    onChange={(e) => updateNodeConfig(node.id, { [f.name]: e.target.value })}
+                  >
+                    <option value="" disabled>
+                      {subgraphs.length === 0 ? "No subgraphs available" : "Select a subgraph…"}
+                    </option>
+                    {subgraphs.map((s) => (
+                      <option key={s.subgraph_id} value={s.subgraph_id!}>
+                        {s.label}{s.valid === false ? " (invalid)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
             if (f.kind === "bool") {
               return (
                 <label key={f.name} className="field field-check">

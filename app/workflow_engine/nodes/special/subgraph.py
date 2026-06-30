@@ -1,5 +1,5 @@
-from .base import BaseNode
-from .registry import register_node
+from ..base import BaseNode
+from ..catalog.registry import register_node
 from temporalio.exceptions import ApplicationError
 
 

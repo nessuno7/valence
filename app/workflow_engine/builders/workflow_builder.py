@@ -1,11 +1,12 @@
 from ..core.node import NodeDef
-from ..nodes.registry import resolve
-from ..nodes.subgraph import BaseSubgraphNode
+from ..nodes.catalog.registry import resolve
+from ..nodes.special.subgraph import BaseSubgraphNode
 from .subgraph_builder import OkSubgraph
 from functools import partial
 from ..core.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphCycleError
 from .base_builder import Ok, Err, BaseBuilder
 from dataclasses import dataclass
+from ..nodes.map.reference import SubgraphReferenceNode
 
 @dataclass
 class OkGraph(Ok):
@@ -26,11 +27,35 @@ class GraphBuilder(BaseBuilder):
                         self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
                         self._all_output_schemas[node_id] = schema.external_output_slots
                     case Err(err):
-                        return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])                
+                        return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])    
+            elif issubclass(node_type, SubgraphReferenceNode):
+                # the ref node has its own (static) contract — register its ports so the
+                # shared validate loop can check the edge into the map's "subgraph" port
+                self._all_input_schemas[node_id] = node_type.contract.input_ports
+                self._all_output_schemas[node_id] = node_type.contract.output_slots
+                match self.build_subgraph(node_def, _seen).validate_with_errors(_seen + (node_def.config["subgraph_id"],)):
+                    case OkSubgraph(schema, _):
+                        if len(schema.external_output_slots) != 1:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must expose exactly one output slot, found {len(schema.external_output_slots)}"])
+                        if len(schema.external_input_ports) != 1:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must expose exactly one input port, found {len(schema.external_input_ports)}"])
+
+                        output_schema = next(iter(schema.external_output_slots.values()))
+                        input_schema = next(iter(schema.external_input_ports.values()))
+                        if output_schema is not input_schema:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must map a type to itself, but input is {input_schema.__name__} "
+                                        f"and output is {output_schema.__name__}"])
+
+                        self._map_type_dict[node_def.id] = output_schema # the single (and only) external boundary type, A in Collection[A]
+                    case Err(err):
+                        return Err([f"Subgraph refernce node '{node_id}', poitning to subgraph '{node_def.config['subgraph_id']}': {m}" for m in err])            
             else:
                 self._all_input_schemas[node_id] = node_type.contract.input_ports # consider savng the types of subgrphs edge on db or under dict for nodes UX
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
-        return None
+        return self._handle_map_schema()
     
     def _recursive_schema_population(self, _seen: tuple[str, ...])-> Err | None:
         try:

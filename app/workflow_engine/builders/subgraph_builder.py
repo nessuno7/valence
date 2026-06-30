@@ -1,10 +1,12 @@
 from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
 from ..core.node import NodeDef
-from ..nodes.subgraph import BaseSubgraphNode
-from ..nodes.registry import resolve
+from ..nodes.special.subgraph import BaseSubgraphNode
+from ..nodes.catalog.registry import resolve
 from dataclasses import dataclass
 from functools import partial
 from .base_builder import Ok, Err, BaseBuilder
+from ..nodes.map.reference import SubgraphReferenceNode
+
 
 @dataclass
 class OkSubgraph(Ok):
@@ -17,6 +19,7 @@ class SubgraphBuilder(BaseBuilder):
         self._subgraph_schema: SubgraphSchema = SubgraphSchema()
         self._internal_mapping: InternalMapping = InternalMapping()
         self._get_subgraph_def: partial[SubgraphDef] = func # function to fetch the subgraph definition from db
+        
     
     def populate_subgraph_schema(self):
         for port_name, input_key in self._internal_mapping.internal_input_mapping.items(): # portname = "{node_id}.{port}"
@@ -39,6 +42,34 @@ class SubgraphBuilder(BaseBuilder):
 
                     case Err(err):
                         return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])
+            
+            elif issubclass(node_type, SubgraphReferenceNode):
+                # the ref node has its own (static) contract — register its ports + connectivity
+                # so the shared validate loop and the boundary detection below see it
+                self._all_input_schemas[node_id] = node_type.contract.input_ports
+                self._all_output_schemas[node_id] = node_type.contract.output_slots
+                input_ports = {port: False for port in node_type.contract.input_ports}
+                output_slots = {slot: False for slot in node_type.contract.output_slots}
+                match self.build_subgraph(node_def, _seen).validate_with_errors(_seen + (node_def.config["subgraph_id"],)):
+                    case OkSubgraph(schema, _):
+                        if len(schema.external_output_slots) != 1:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must expose exactly one output slot, found {len(schema.external_output_slots)}"])
+                        if len(schema.external_input_ports) != 1:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must expose exactly one input port, found {len(schema.external_input_ports)}"])
+
+                        output_schema = next(iter(schema.external_output_slots.values()))
+                        input_schema = next(iter(schema.external_input_ports.values()))
+                        if output_schema is not input_schema:
+                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
+                                        f"a map processor must map a type to itself, but input is {input_schema.__name__} "
+                                        f"and output is {output_schema.__name__}"])
+
+                        self._map_type_dict[node_def.id] = output_schema # the single (and only) external boundary type, A in Collection[A]
+                    case Err(err):
+                        return Err([f"Subgraph refernce node '{node_id}', poitning to subgraph '{node_def.config['subgraph_id']}': {m}" for m in err])
+                
             else:
                 input_ports = {port: False for port in node_type.contract.input_ports.keys()}
                 output_slots = {port: False for port in node_type.contract.output_slots.keys()}
@@ -61,7 +92,7 @@ class SubgraphBuilder(BaseBuilder):
                     self._internal_mapping.internal_output_mapping[f"{node_id}.{s}"] = OutputKey(node_id=node_id, slot=s)
 
         self.populate_subgraph_schema()
-        return None
+        return self._handle_map_schema()
     
     def _recursive_schema_population(self, _seen: tuple[str, ...]) -> Err | None:
          match self.define_internal_mapping(_seen):

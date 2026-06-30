@@ -12,9 +12,9 @@ from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
 from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.registry import resolve
-from app.workflow_engine.nodes.file import BaseFileNode
-from app.workflow_engine.nodes.folder import BaseFolderNode
+from app.workflow_engine.nodes.catalog.registry import resolve
+from app.workflow_engine.nodes.file.file import BaseFileNode
+from app.workflow_engine.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.builders.file_seeding import seed_folder_ref, seed_file_ref, SeedError, try_delete
 import posixpath
 
@@ -260,7 +260,7 @@ def complete_upload(
             exclude_batch_id=file_id,
         ))
 
-        return FolderRef(files=l)
+        return FolderRef(items=l)
     else:
         row = files_repo.get_file_req(db, user_id=MOCK_USER_ID, file_id=file_id, status="pending")
         if row is None:

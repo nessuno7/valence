@@ -11,9 +11,9 @@ for v1 make two triggers:
 '''
 
 
-from .base import BaseNode
-from .registry import register_node
-from ..schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr
+from ..base import BaseNode
+from ..catalog.registry import register_node
+from ...schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr
 
 class BaseTriggerNode(BaseNode):
     category = "trigger"
@@ -38,7 +38,7 @@ class v1Trigger2(BaseTriggerNode):
 
     async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
         
-        return self.emit("default", {"items": [1, 2, 3]})
+        return self.emit("default", {"items": [{"value": 1}, {"value": 2}, {"value": 3}]})
 
 
 

@@ -10,9 +10,9 @@ output schema: return int and string (summ all the list times the number), make 
 
 '''
 
-from .base import BaseNode
-from .registry import register_node
-from ..schemas.common_contracts import v1_merger_cntr
+from ..base import BaseNode
+from ..catalog.registry import register_node
+from ...schemas.common_contracts import v1_merger_cntr
 
 class BaseMergerNode(BaseNode):
     category = "merger"
@@ -33,7 +33,7 @@ class v1Merger(BaseMergerNode):
         name = parsed_inputs["str_int"].name
 
         for item in items:
-            number = number+item
+            number = number+item.value
 
         if number >= 20:
             name = f"{name} number greater 20"

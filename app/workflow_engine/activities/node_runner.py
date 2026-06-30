@@ -30,8 +30,8 @@ in v1 only linear graphs are used (no branches)
 with workflow.unsafe.imports_passed_through():
     from botocore.exceptions import ClientError
     from ..core.node import NodeDef
-    from ..nodes.registry import resolve
-    from ..nodes.loop import BaseLoopNode
+    from ..nodes.catalog.registry import resolve
+    from ..nodes.core.loop import BaseLoopNode
 
 @activity.defn
 async def node_runner(node_def: NodeDef, input: dict, run_id: str = None, loop_count: int = None): #input dict should have already been normalized, it will also be checked in runner

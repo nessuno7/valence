@@ -1,6 +1,6 @@
 # regsitry is used to handle the different nodes types in different part of the 
 
-from .base import BaseNode
+from ..base import BaseNode
 
 _registry: dict[str, type[BaseNode]] = {}
 

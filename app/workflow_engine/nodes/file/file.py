@@ -2,11 +2,11 @@
 v1file_trigger takes in a file and emits a fileRef (inherits from both BaseFileNode and BaseTriggerNode)
 '''
 
-from .base import BaseNode
-from .trigger import BaseTriggerNode
-from .processor import BaseProcessorNode
-from .registry import register_node
-from ..schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
+from ..base import BaseNode
+from ..core.trigger import BaseTriggerNode
+from ..core.processor import BaseProcessorNode
+from ..catalog.registry import register_node
+from ...schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 
 class BaseFileNode(BaseNode):
     color = "#0e7490"
@@ -56,8 +56,8 @@ class v1FileFilter(BaseProcessorNode):
         from uuid import uuid4
         import pandas as pd
         from temporalio.exceptions import ApplicationError
-        from ...cloud_storage.object_store import get_object_store
-        from .other_functions._tabular import load_dataframe, require_column
+        from ....cloud_storage.object_store import get_object_store
+        from ..other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # FileFilterConfig: column, threshold
@@ -118,9 +118,9 @@ class v1FileGrouper(BaseProcessorNode):
         from uuid import uuid4
         import pandas as pd
         import polars as pl
-        from ...cloud_storage.object_store import get_object_store
-        from .other_functions.demo_pipeline import pipeline as grouping
-        from .other_functions._tabular import load_dataframe, require_column
+        from ....cloud_storage.object_store import get_object_store
+        from ..other_functions.demo_pipeline import pipeline as grouping
+        from ..other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # GroupingConfig: column
@@ -198,8 +198,8 @@ class v1FileGroupApply(BaseProcessorNode):
         import pandas as pd
         import polars as pl
         from temporalio.exceptions import ApplicationError
-        from ...cloud_storage.object_store import get_object_store
-        from .other_functions.demo_pipeline import pipeline as grouping
+        from ....cloud_storage.object_store import get_object_store
+        from ..other_functions.demo_pipeline import pipeline as grouping
 
         src = self.parse_inputs(inputs)["default"]   # reviewed .xlsx FileRef
 

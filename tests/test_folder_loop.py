@@ -15,8 +15,8 @@ import io
 import zipfile
 
 import app.workflow_engine.nodes  # noqa: F401 — triggers @register_node side effects
-from app.workflow_engine.nodes.loop import BaseFolderLoop
-from app.workflow_engine.nodes.sink import v1FolderDownloadSink
+from app.workflow_engine.nodes.core.loop import BaseFolderLoop
+from app.workflow_engine.nodes.core.sink import v1FolderDownloadSink
 from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
 
 
@@ -30,7 +30,7 @@ def _drive_folder_loop(filenames: list[str]):
     body that suffixes each processed file with '.done'. Returns (emitted_order,
     break_folder_dict)."""
     node = BaseFolderLoop()
-    accumulator = FolderRef(files=[_mk(n) for n in filenames])
+    accumulator = FolderRef(items=[_mk(n) for n in filenames])
     run_count = 0
     inputs = {"start": accumulator.model_dump()}   # iteration 1: only `start`
     emitted: list[str] = []
@@ -41,7 +41,7 @@ def _drive_folder_loop(filenames: list[str]):
         )
         # executor: write the just-returned processed file into its slot
         if update_index >= 0 and updated_file_ref is not None:
-            accumulator.files[update_index] = updated_file_ref
+            accumulator.items[update_index] = updated_file_ref
 
         if "break" in outputs:
             return emitted, outputs["break"]
@@ -67,7 +67,7 @@ def test_folder_loop_emits_each_file_once_and_breaks_with_full_folder():
     assert emitted == ["a.csv", "b.csv", "c.csv"]
 
     out = FolderRef.model_validate(break_folder)
-    names = [f.filename for f in out.files]
+    names = [f.filename for f in out.items]
     # break carries the whole folder, every file processed (.done)
     assert names == ["a.csv.done", "b.csv.done", "c.csv.done"]
 
@@ -76,7 +76,7 @@ def test_folder_loop_single_file():
     emitted, break_folder = _drive_folder_loop(["only.csv"])
     assert emitted == ["only.csv"]
     out = FolderRef.model_validate(break_folder)
-    assert [f.filename for f in out.files] == ["only.csv.done"]
+    assert [f.filename for f in out.items] == ["only.csv.done"]
 
 
 def test_folder_loop_empty_folder_breaks_immediately():
@@ -84,7 +84,7 @@ def test_folder_loop_empty_folder_breaks_immediately():
     # IndexError on the index-1 write-back guard).
     emitted, break_folder = _drive_folder_loop([])
     assert emitted == []
-    assert FolderRef.model_validate(break_folder).files == []
+    assert FolderRef.model_validate(break_folder).items == []
 
 
 class _FakeStore:
@@ -108,7 +108,7 @@ def test_folder_download_sink_zips_dedups_and_overwrites(monkeypatch):
     fake = _FakeStore()
     monkeypatch.setattr(os_mod, "get_object_store", lambda: fake)
 
-    folder = {"files": [
+    folder = {"items": [
         {"id": "1", "bucket": "b", "key": "runs/r/1/a.csv", "filename": "a.csv",
          "content_type": "text/csv", "size_bytes": 3},
         {"id": "2", "bucket": "b", "key": "runs/r/2/a.csv", "filename": "a.csv",

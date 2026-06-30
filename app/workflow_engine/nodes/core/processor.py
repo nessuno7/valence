@@ -9,9 +9,9 @@ for v1 make two processors:
    output schema: a int list
 '''
 
-from .base import BaseNode
-from .registry import register_node
-from ..schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr
+from ..base import BaseNode
+from ..catalog.registry import register_node
+from ...schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
 
 class BaseProcessorNode(BaseNode):
     category = "processor"
@@ -42,6 +42,17 @@ class v1Processor2(BaseProcessorNode):
 
         parsed_inputs = self.parse_inputs(inputs)
 
-        items = [item * 2 for item in parsed_inputs["default"].items]
+        items = [{"value": box.value * 2} for box in parsed_inputs["default"].items]
         return self.emit("default", {"items": items})
+
+
+@register_node("v1_int_double")
+class v1IntDouble(BaseProcessorNode):
+    contract = int_double_cntr
+    label = "Processor: double (IntBox)"
+    description = "Doubles a single { value } — the per-element body of a map."
+
+    async def execute(self, inputs, configs=None):
+        parsed_inputs = self.parse_inputs(inputs)
+        return self.emit("default", {"value": parsed_inputs["default"].value * 2})
     
