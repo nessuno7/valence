@@ -1,7 +1,7 @@
 from temporalio import activity
 from app.db.session import SessionLocal
 from app.db.repositories import subgraphs as subgraphs_repo
-from ..core.subgraph_def import SubgraphDef
+from ..core.graphs.subgraph_def import SubgraphDef
 from temporalio.exceptions import ApplicationError
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 

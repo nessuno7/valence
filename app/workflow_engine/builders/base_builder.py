@@ -1,4 +1,4 @@
-from ..core.graph_def import GraphDef
+from ..core.graphs.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
 from ..nodes.core.trigger import BaseTriggerNode
@@ -7,10 +7,10 @@ from ..nodes.map.map import MapNode
 from ..schemas.map_schema import Collection, SubgraphReference
 from ..nodes.catalog.registry import resolve
 from pydantic import ValidationError
-from ..core.graph_meta import GraphMeta
+from ..core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
 from ..nodes.special.subgraph import BaseSubgraphNode
-from ..core.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
+from ..core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 

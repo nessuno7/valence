@@ -13,6 +13,8 @@ class NodeDef(BaseModel):
     id: str
     type: str
     config: dict = {} # user configurations, deafult to {}
+    # bindings: list[dict] | None = None # by default they are None, each dict must be validated by its kind (use alg similar to resolve) 
+
     # config also contains a field config["subgraph_id"] = subgraph if the node is a subgraph node
 
     def update_config(self, new_config):

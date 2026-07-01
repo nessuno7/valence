@@ -1,6 +1,6 @@
 # GraphDefinition, GraphLayout ORM models
 
-from sqlalchemy import Column, String, JSON, DateTime, Integer, func
+from sqlalchemy import Column, String, JSON, DateTime, Integer, func, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase
 from ..core.config import settings
 
@@ -50,11 +50,10 @@ class WorkflowRun(Base):
 # This sotres metadata regardin the files stored in the cloud (not the actual bytes)
 # id (uuid pk), user_id, graph_id?, workflow_id?, node_id?,
 # bucket, key, filename, content_type, size_bytes, etag, created_at
-class CloudFiles(Base):
+class CloudFile(Base):
     __tablename__ = "cloud_files"
 
     id = Column(String, primary_key=True) # file id made using uuid
-    # workflow_id = Column(String, nullable=False, index=True)  NO WORKFLOW ID, when files are uploaded they are used by the graph, not the singulr workflow
     user_id     = Column(String, nullable=False, index=True)
     graph_id    = Column(String, nullable=False, index=True)
     node_id     = Column(String, nullable=False, index=True)
@@ -67,5 +66,39 @@ class CloudFiles(Base):
     etag        = Column(String, nullable=True)
     uploaded_at  = Column(DateTime, nullable=True)
     batch_id = Column(String, index=True, nullable=True)
+
+# 
+class DatabaseConnection(Base):
+    """A user-registered database the workflow engine can bind to a node.
+    Only `id` ever travels through a GraphDef / workflow arg (as ResourceRef.id);
+    the password never leaves this table unencrypted."""
+    __tablename__ = "database_connections"
+    __table_args__ = (
+        # names populate the injection dropdown — keep them unique per user
+        UniqueConstraint("user_id", "name", name="uq_dbconn_user_name"),
+    )
+
+    id       = Column(String, primary_key=True)          # uuid; the ResourceRef target
+    user_id  = Column(String, nullable=False, index=True)
+    name     = Column(String, nullable=False)            # human label ("Sales Prod")
+
+    # ── non-secret connection metadata (safe to show read-only in the UI) ──
+    dialect_driver = Column(String, nullable=False)      # "postgresql+asyncpg", "mysql+pymysql", ...
+    host     = Column(String, nullable=False)
+    port     = Column(Integer, nullable=True)            # None -> driver default
+    database = Column(String, nullable=False)
+    username = Column(String, nullable=False)
+
+    # ── secret ──
+    # Ciphertext only. Encrypt/decrypt in the repo/service layer with a key from
+    # settings (e.g. Fernet); the model just stores opaque bytes-as-text.
+    password_encrypted = Column(String, nullable=False)
+
+    # SSL/connect args, schema, timeouts, etc. Encrypt at the service layer if it
+    # ever carries cert/key material.
+    options  = Column(JSON, nullable=True)
+
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 

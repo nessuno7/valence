@@ -6,7 +6,7 @@ import httpx
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
-from tests.helpers import build_v1_example, build_v1_folder_pipeline, no_subgraph_lookup
+from tests.helpers import build_v1_example, no_subgraph_lookup
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.api.deps import MOCK_USER_ID
@@ -183,31 +183,6 @@ def test_good_graph():
     assert builder.validate() is True
     assert _errs(builder.validate_with_errors()) == [], \
         f"Expected no errors for valid graph: {builder.validate_with_errors()}"
-
-
-def test_folder_pipeline_valid():
-    # folder_trigger -> folder_loop (file_filter body) -> folder_download_sink.
-    # Exercises the folder node contracts wiring and the loop cycle recognition
-    # for a BaseFolderLoop (continue/loop/break/start ports).
-    g = build_v1_folder_pipeline()
-    builder = GraphBuilder(no_subgraph_lookup)
-    builder._nodes, builder._edges = g.nodes, g.edges
-    assert builder.validate() is True
-    assert _errs(builder.validate_with_errors()) == [], \
-        f"Expected no errors for valid folder pipeline: {builder.validate_with_errors()}"
-
-
-def test_folder_pipeline_with_filter_config_builds():
-    # Build-only: folder input -> folder loop -> file_filter (column="number",
-    # keep rows > 5) -> folder download sink. Asserts the graph validates and the
-    # processor carries the requested config; nothing is executed.
-    g = build_v1_folder_pipeline(column="number", threshold=5)
-    builder = GraphBuilder(no_subgraph_lookup)
-    builder._nodes, builder._edges = g.nodes, g.edges
-
-    assert builder.validate() is True
-    assert _errs(builder.validate_with_errors()) == [], builder.validate_with_errors()
-    assert g.nodes["filt"].config == {"column": "number", "threshold": 5}
 
 
 def test_folder_to_file_port_schema_mismatch():

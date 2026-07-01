@@ -1,6 +1,6 @@
 from pydantic import BaseModel
-from .node import NodeDef
-from.edge import EdgeDef
+from ..node import NodeDef
+from..edge import EdgeDef
 
 
 '''

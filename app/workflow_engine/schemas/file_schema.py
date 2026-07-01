@@ -85,12 +85,6 @@ v1_folder_trigger_cntr = NodeContract(
     config_schema=FolderRef, 
 )
 
-#loop contract to loop though all the files in a folder
-folder_loop_cntr = NodeContract(
-    input_ports = {"start": FolderRef, "loop": FileRef},
-    output_slots = {"break": FolderRef, "continue": FileRef}
-) # config schema is none becausee the loop just has to go through all the files
-
 # folder output/download sink (terminal): zips every file in the incoming folder
 # into a single archive under the durable outputs/{graph_id}/{node_id}/ prefix,
 # overwriting any previous output — so it survives run cleanup and downloads as

@@ -434,3 +434,55 @@ def test_graph_with_subgraph_node_runs_and_emits_terminal_output():
     result = status.get("result") or {}
     assert "sink" in result, f"expected sink terminal output, got: {result}"
     assert "number" in result["sink"] and "name" in result["sink"], result["sink"]
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Map execution — a map node fanning a subgraph_reference out over a collection
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+@skip_if_offline
+def test_map_over_subgraph_ref_runs_and_doubles_collection():
+    # End-to-end map: a subgraph_reference points at an IntBox->IntBox doubler
+    # subgraph; the map node fans it out over the trigger's Collection[IntBox]
+    # ([1,2,3]) as parallel child workflows and recomposes the doubled results in
+    # order. Exercises the map node "for real" (the builder tests only validate).
+
+    #   ct (Collection[IntBox] [1,2,3]) ─► m.collection
+    #   sr (subgraph_reference → doubler) ─► m.subgraph
+    #   m.collection ─► cs (collection sink)
+
+    # child subgraph: a lone doubler exposes external in/out "p.default" (IntBox->IntBox)
+    rc = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={"name": "int_doubler", "nodes": {"p": {"id": "p", "type": "v1_int_double"}}, "edges": []},
+        timeout=10,
+    )
+    assert rc.status_code == 201, rc.text
+    cb = rc.json()
+    assert cb["valid"] is True, cb
+    sub_id = cb["id"]
+
+    parent = {
+        "name": "map_over_subgraph_ref",
+        "nodes": {
+            "ct": {"id": "ct", "type": "v1_trigger_2"},                                       # emits Collection[IntBox] [1,2,3]
+            "sr": {"id": "sr", "type": "subgraph_reference", "config": {"subgraph_id": sub_id}},
+            "m":  {"id": "m",  "type": "map_node"},
+            "cs": {"id": "cs", "type": "v1_int_collection_sink"},
+        },
+        "edges": [
+            {"from_node_id": "ct", "from_slot": "default",    "to_node_id": "m",  "to_port": "collection"},
+            {"from_node_id": "sr", "from_slot": "default",    "to_node_id": "m",  "to_port": "subgraph"},
+            {"from_node_id": "m",  "from_slot": "collection", "to_node_id": "cs", "to_port": "default"},
+        ],
+    }
+    graph_id = _create_graph_payload(parent)
+    workflow_id = _start_run(graph_id)
+
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+    # the collection sink prints the mapped values → each element was doubled, in order
+    result = status.get("result") or {}
+    assert "cs" in result, f"expected collection sink output, got: {result}"
+    assert result["cs"]["values"] == [2, 4, 6], result["cs"]

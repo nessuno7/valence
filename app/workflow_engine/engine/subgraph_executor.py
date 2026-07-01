@@ -9,7 +9,7 @@ from temporalio.common import RetryPolicy
 from temporalio.workflow import RootInfo
 
 with workflow.unsafe.imports_passed_through():
-    from ..core.subgraph_def import SubgraphDef
+    from ..core.graphs.subgraph_def import SubgraphDef
     from ..core.node import NodeDef
     from ..nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner

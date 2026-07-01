@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.db.models import GraphDefinition
-from app.workflow_engine.core.graph_def import GraphDef
+from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.db.repositories import _graph_crud as crud
 
 

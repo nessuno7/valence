@@ -1,7 +1,7 @@
 import networkx as nx
 from .graph_def import GraphDef
-from ..nodes.core.loop import BaseLoopNode
-from ..nodes.catalog.registry import resolve
+from ...nodes.core.loop import BaseLoopNode
+from ...nodes.catalog.registry import resolve
 """
 wrapper for GraphDef to NetwrokX for topological analysis of graph and loops
 """

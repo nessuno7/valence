@@ -1,6 +1,6 @@
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from app.db.models import CloudFiles
+from app.db.models import CloudFile
 
 """
 function needed (only working with the refernces):
@@ -20,8 +20,8 @@ def save_file_req(
     content_type: str,
     size_bytes: int,
     batch_id: str | None
-) -> CloudFiles:
-    row = CloudFiles(
+) -> CloudFile:
+    row = CloudFile(
         id = file_id,
         user_id     = user_id,
         graph_id    = graph_id,
@@ -42,30 +42,30 @@ def save_file_req(
     return row
 
 
-def get_file_req(db: Session, *, user_id: str, file_id: str, status: str) -> CloudFiles | None:
+def get_file_req(db: Session, *, user_id: str, file_id: str, status: str) -> CloudFile | None:
     return (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter_by(id=file_id, user_id=user_id, status=status) # filter by user to avoid leaking files to other users?
         .first()
     )
 
-def get_file_reqs(db: Session, *, user_id: str, batch_id: str, status: str) -> list[CloudFiles] | None:
+def get_file_reqs(db: Session, *, user_id: str, batch_id: str, status: str) -> list[CloudFile] | None:
     return (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter_by(batch_id=batch_id, user_id=user_id, status=status)
         .all()
     ) # does not use .first() s return whole list
 
-def is_file_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str) -> CloudFiles | None:
+def is_file_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str) -> CloudFile | None:
     return (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter_by(node_id=node_id, user_id=user_id, graph_id=graph_id, status="uploaded") # filter by user to avoid leaking files to other users?
         .first()
     )
 
-def is_folder_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str, batch_id:str) -> list[CloudFiles] | None:
+def is_folder_uploaded(db: Session, *, node_id: str, graph_id: str, user_id: str, batch_id:str) -> list[CloudFile] | None:
     return (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter_by(node_id=node_id, user_id=user_id, graph_id=graph_id, batch_id=batch_id, status="uploaded") # filter by user to avoid leaking files to other users?
         .all() # list[0] return the last upload element
     )
@@ -75,16 +75,16 @@ def list_uploaded_batches(db: Session, *, user_id: str, graph_id: str, node_id: 
     most recent uploaded_at within each batch). Lets the reader walk batches
     latest -> oldest and pick the first intact one."""
     rows = (
-        db.query(CloudFiles.batch_id)
+        db.query(CloudFile.batch_id)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.status == "uploaded",
-            CloudFiles.batch_id.isnot(None),
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.status == "uploaded",
+            CloudFile.batch_id.isnot(None),
         )
-        .group_by(CloudFiles.batch_id)
-        .order_by(func.max(CloudFiles.uploaded_at).desc()) # orders by thelast file aupload_at 
+        .group_by(CloudFile.batch_id)
+        .order_by(func.max(CloudFile.uploaded_at).desc()) # orders by thelast file aupload_at 
         .all()
     )
     return [r.batch_id for r in rows]
@@ -94,13 +94,13 @@ def delete_file_by_id(db: Session, *, user_id: str, file_id: str) -> None:
     """Drop a single file row (any status). Used to clean a stale `uploaded` row
     whose object has expired/vanished from storage — caught at run start or on
     panel open. Idempotent: deleting an already-gone row is a no-op."""
-    db.query(CloudFiles).filter_by(id=file_id, user_id=user_id).delete()
+    db.query(CloudFile).filter_by(id=file_id, user_id=user_id).delete()
     db.commit()
 
 
-def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, size_bytes: int) -> CloudFiles | None: # validate in the Endpoint function, also check with direct clint call to MinIO
+def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, size_bytes: int) -> CloudFile | None: # validate in the Endpoint function, also check with direct clint call to MinIO
     updated = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter_by(id=file_id, user_id=user_id, status="pending")
         .update(
             {
@@ -115,7 +115,7 @@ def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, siz
     db.commit()
     if updated == 0:
         return None                      # no pending row, or lost the race → endpoint 409
-    return db.query(CloudFiles).filter_by(id=file_id, user_id=user_id).first()
+    return db.query(CloudFile).filter_by(id=file_id, user_id=user_id).first()
 
 def delete_completed_for_node(
     db: Session,
@@ -132,13 +132,13 @@ def delete_completed_for_node(
     objects from MinIO. The DB rows are committed here; the object deletes are
     the endpoint's job."""
     rows = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.status == "uploaded",
-            CloudFiles.id != exclude_file_id,
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.status == "uploaded",
+            CloudFile.id != exclude_file_id,
         )
         .all()
     )
@@ -160,12 +160,12 @@ def delete_batch(
     status — used to roll back a folder upload whose :complete failed partway.
     Returns the storage keys so the caller can delete the objects from MinIO."""
     rows = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.batch_id == batch_id,
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.batch_id == batch_id,
         )
         .all()
     )
@@ -191,13 +191,13 @@ def delete_completed_for_batch(
     objects from MinIO. The DB rows are committed here; the object deletes are
     the endpoint's job."""
     rows = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.status == "uploaded",
-            CloudFiles.batch_id != exclude_batch_id,
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.status == "uploaded",
+            CloudFile.batch_id != exclude_batch_id,
         )
         .all()
     )
@@ -216,13 +216,13 @@ def delete_pending_for_batch(
     exclude_batch_id: str, 
 ):
     rows = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.status == "pending",
-            CloudFiles.batch_id != exclude_batch_id,
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.status == "pending",
+            CloudFile.batch_id != exclude_batch_id,
         )
         .all()
     )
@@ -241,13 +241,13 @@ def delete_pending_for_node(
     exclude_file_id: str, 
 ):
     rows = (
-        db.query(CloudFiles)
+        db.query(CloudFile)
         .filter(
-            CloudFiles.user_id == user_id,
-            CloudFiles.graph_id == graph_id,
-            CloudFiles.node_id == node_id,
-            CloudFiles.status == "pending",
-            CloudFiles.id != exclude_file_id,
+            CloudFile.user_id == user_id,
+            CloudFile.graph_id == graph_id,
+            CloudFile.node_id == node_id,
+            CloudFile.status == "pending",
+            CloudFile.id != exclude_file_id,
         )
         .all()
     )

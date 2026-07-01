@@ -12,18 +12,17 @@ from temporalio.common import RetryPolicy
 from abc import ABC, abstractmethod
 
 with workflow.unsafe.imports_passed_through():
-    from ..core.graph_def import GraphDef
+    from ..core.graphs.graph_def import GraphDef
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
     from ..nodes.catalog.registry import resolve
-    from ..nodes.core.loop import BaseLoopNode, BaseFolderLoop
+    from ..nodes.core.loop import BaseLoopNode
     from ..nodes.special.user import BaseUserNode
     from ..nodes.core.sink import BaseSinkNode
     from ..nodes.special.subgraph import BaseSubgraphNode
     from ..nodes.map.map import MapNode
-    from ..schemas.file_schema import FolderRef, FileRef  # FileRef used in _handle_loop_output annotation
-    from ..core.subgraph_def import SubgraphDef
+    from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
     from ..activities.get_subgraph import get_subgraph
 
@@ -62,9 +61,6 @@ class BaseExecutor(ABC):
         self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
         self._user_id: str = ""
         self.IS_SUBGRAPH = False
-
-        # FOLDERS
-        self._updated_folder_ref: dict[str, FolderRef] = {} # TODO: delete this once it mapping is implemented
 
         # MAP NODE
         self._map_node_ids: set[str] = set()
@@ -368,14 +364,8 @@ class BaseExecutor(ABC):
             except (asyncio.CancelledError, Exception): # when cancelling the pause task we don't care at all what errors it might have
                 pass
 
-    def _handle_loop_output(self, output: tuple[int, dict] | tuple[int, int, FileRef | None, dict], node_def: NodeDef, inputs: dict) -> dict[str, dict]:
-        if issubclass(resolve(node_def.type), BaseFolderLoop): # TODO: delete this once map node is implemneted and tesetd 
-            run_count, update_index, updated_file_ref, output_ = output
-
-            if update_index >=0 and updated_file_ref is not None: # add the 
-                self._updated_folder_ref[node_def.id].items[update_index] = updated_file_ref
-        else:
-            run_count, output_ = output                      # unpack tuple
+    def _handle_loop_output(self, output: tuple[int, dict], node_def: NodeDef, inputs: dict) -> dict[str, dict]:
+        run_count, output_ = output                      # unpack tuple
         self._loop_run_count[node_def.id] = run_count
         inputs[node_def.id].pop('loop', None) # every time the loop node is clalled its loop condition gets 
         return output_
@@ -405,10 +395,6 @@ class BaseExecutor(ABC):
         if self.is_loop_node(to_node_id):
             if "loop" not in inputs[to_node_id]: # with succrent set up no need to check for "start" in inputs[to_node_id], as it always is
                 self._loop_run_count[to_node_id] = 0
-                if issubclass(resolve(next_node_def.type), BaseFolderLoop):
-                    self._updated_folder_ref[to_node_id] = FolderRef.model_validate(inputs[to_node_id]["start"]) # TODO: delete this along with BasefolderLoop once map is implemnetd
-            if issubclass(resolve(next_node_def.type), BaseFolderLoop) and self._loop_run_count[to_node_id] > 0:
-                inputs[to_node_id]["start"] = self._updated_folder_ref[to_node_id].model_dump() # if BaseFolderLoop seed the changed FolderRef with new FileRef
                 
             ready.append(next_node_def)
             self._completed_node_ids.discard(next_node_def.id)

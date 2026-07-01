@@ -16,7 +16,7 @@ from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
-from app.workflow_engine.core.graph_def import GraphDef
+from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err

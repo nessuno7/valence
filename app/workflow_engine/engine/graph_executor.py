@@ -12,13 +12,13 @@ from temporalio.common import RetryPolicy
 from collections import deque
 
 with workflow.unsafe.imports_passed_through():
-    from ..core.graph_def import GraphDef
+    from ..core.graphs.graph_def import GraphDef
     from ..core.node import NodeDef
     from ..nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
     from ..nodes.catalog.registry import resolve
     from . import subgraph_executor
-    from ..core.subgraph_def import SubgraphDef
+    from ..core.graphs.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
     from .input_class.executor_input import BaseExecutorInput
 
@@ -139,7 +139,7 @@ class GraphExecutor(BaseExecutor):
     async def _initialize_inputs(self, inputs: dict[str, dict], graph_def: GraphDef):
         self._run_id = workflow.info().workflow_id  # this IS the root run; children inherit it for file scoping
         self._initialize_all_dicts(graph_def)
-
+        
         self._previous_subgraphs: dict[str, SubgraphDef] = {}
 
         for trigger in graph_def.find_triggers():

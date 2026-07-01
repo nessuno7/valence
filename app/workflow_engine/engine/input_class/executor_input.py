@@ -1,6 +1,6 @@
 from pydantic import BaseModel
-from app.workflow_engine.core.graph_def import GraphDef
-from app.workflow_engine.core.subgraph_def import SubgraphDef
+from app.workflow_engine.core.graphs.graph_def import GraphDef
+from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 
 class BaseExecutorInput(BaseModel):
     graph_def: GraphDef | SubgraphDef

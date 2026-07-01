@@ -20,7 +20,7 @@ import pytest
 
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Ok, Err
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
-from app.workflow_engine.core.subgraph_def import (
+from app.workflow_engine.core.graphs.subgraph_def import (
     SubgraphDef,
     InternalMapping,
     OutputKey,

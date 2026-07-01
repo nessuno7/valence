@@ -6,7 +6,6 @@ from ..base import BaseNode
 from ..catalog.registry import register_node
 from pydantic import BaseModel
 from ...schemas.common_contracts import v1_loop_cntr
-from ...schemas.file_schema import FileRef, folder_loop_cntr, FolderRef
 
 
 T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input contract
@@ -64,33 +63,3 @@ class v1Loop(BaseLoopNode):
             output_slot = "continue"
         
         return (run_count, self.emit(output_slot, {"items": items}))
-    
-
-@register_node("folder_loop")
-class BaseFolderLoop(BaseLoopNode):
-    contract = folder_loop_cntr
-    label = "Loop: files"
-    description = "Routes to 'break' when all files have been processed"
-
-    async def execute(self, inputs: dict, configs:dict, run_count:int =0) -> tuple[int, dict]: # this function shoulnd't modify any input except for run_count
-        index = run_count
-
-        run_count= run_count+1
-        parsed_inputs = self.parse_inputs(inputs)
-        status = self._status(inputs) # says whether we are starting or looping
-
-        if status == "start":
-            file_ref_list: list[FileRef] = parsed_inputs.items
-            new_ref = None
-        else: # status == "loop"
-            file_ref_list = self.parse_start(raw_inputs=inputs).items
-            new_ref = parsed_inputs # file just processed; belongs to the previously emitted slot (index-1)
-
-        if run_count > len(file_ref_list): # all files have been emitted and processed
-            if new_ref is not None and index - 1 >= 0:
-                file_ref_list[index - 1] = new_ref # write back the last processed file
-            out = self.emit("break", FolderRef(items=file_ref_list)) # the fully-processed folder
-        else:
-            out = self.emit("continue", file_ref_list[index]) # emit one file at a time
-
-        return (run_count, (index-1), new_ref, out)

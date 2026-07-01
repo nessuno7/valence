@@ -1,5 +1,5 @@
 from app.workflow_engine.builders.workflow_builder import GraphBuilder
-from app.workflow_engine.core.graph_def import GraphDef
+from app.workflow_engine.core.graphs.graph_def import GraphDef
 
 
 def no_subgraph_lookup(_subgraph_id):
@@ -114,37 +114,6 @@ def build_v1_user_input() -> GraphDef:
         .add_node("sink", "v1_sink")
 
         .add_edge("u1", "default", "sink", "default")
-
-        .build()
-    )
-
-
-def build_v1_folder_pipeline(column: str = "number", threshold: int = 5) -> GraphDef:
-    '''
-    Folder pipeline exercising the folder nodes end to end (structure only):
-
-      ft (folder_trigger) ──► loop.start
-      loop.continue ──► filt (file_filter) ──► loop.loop          (per-file cycle)
-      loop.break ──► sink (folder_download_sink)
-
-    The folder loop emits one FileRef at a time on `continue`, the body returns a
-    processed FileRef on `loop`, and `break` emits the accumulated FolderRef which
-    the download sink zips. ft's FolderRef config and sink's dest_prefix are
-    server-seeded at run start, so neither is set here (and config validation skips
-    BaseFileNode / BaseCloudSinkNode).
-    '''
-    return (
-        GraphBuilder(no_subgraph_lookup)
-
-        .add_node("ft",   "v1_folder_trigger")
-        .add_node("loop", "folder_loop")
-        .add_node("filt", "v1_file_filter", config={"column": column, "threshold": threshold})
-        .add_node("sink", "v1_folder_download_sink")
-
-        .add_edge("ft",   "default",  "loop", "start")
-        .add_edge("loop", "continue", "filt", "default")
-        .add_edge("filt", "default",  "loop", "loop")
-        .add_edge("loop", "break",    "sink", "default")
 
         .build()
     )

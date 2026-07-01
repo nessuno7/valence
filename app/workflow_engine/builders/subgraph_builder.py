@@ -1,4 +1,4 @@
-from ..core.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
+from ..core.graphs.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
 from ..core.node import NodeDef
 from ..nodes.special.subgraph import BaseSubgraphNode
 from ..nodes.catalog.registry import resolve
@@ -91,8 +91,16 @@ class SubgraphBuilder(BaseBuilder):
                     # add unconnected slot to the Subgraph schema
                     self._internal_mapping.internal_output_mapping[f"{node_id}.{s}"] = OutputKey(node_id=node_id, slot=s)
 
+        # Resolve any map node's dynamic ports (Collection[T] → Collection[<element>])
+        # BEFORE snapshotting the boundary. A map node whose `collection` port/slot is
+        # left unconnected is exposed on the subgraph boundary; if we populate first,
+        # that boundary captures the unparametrised Collection[T] and the element type
+        # leaks away (breaking map-in-map). _handle_map_schema rewrites the map node's
+        # entries in _all_*_schemas, which populate_subgraph_schema then reads.
+        if (err := self._handle_map_schema()) is not None:
+            return err
         self.populate_subgraph_schema()
-        return self._handle_map_schema()
+        return None
     
     def _recursive_schema_population(self, _seen: tuple[str, ...]) -> Err | None:
          match self.define_internal_mapping(_seen):
