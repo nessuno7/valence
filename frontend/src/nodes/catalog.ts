@@ -29,6 +29,10 @@ export type NodeSpec = {
   inputs: Port[];           // input ports, in display order
   outputs: Port[];          // output slots, in display order
   configFields: ConfigField[];
+  // Named binding slots this node accepts: alias -> kind (e.g. { sales: "db" }).
+  // Backend app/workflow_engine/nodes/base.py binding_kinds. Absent/empty ⇒ the
+  // node takes no bindings and shows no slots. Drives the node's top-edge picker.
+  bindings?: Record<string, string>;
   // File-input nodes (backend BaseFileNode): the backend suppresses configFields
   // and sets these instead. The UI renders an upload control rather than a form.
   fileInput?: boolean;

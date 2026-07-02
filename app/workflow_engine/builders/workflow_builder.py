@@ -14,8 +14,8 @@ class OkGraph(Ok):
 
 
 class GraphBuilder(BaseBuilder):
-    def __init__(self, func):
-        super().__init__("Graph")
+    def __init__(self, func, ref_check_func):
+        super().__init__("Graph", ref_check_func=ref_check_func)
         self._get_subgraph_def: partial[SubgraphDef] = func
 
     def define_internal_mapping(self, _seen: tuple[str, ...]) -> None | Err: # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time

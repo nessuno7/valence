@@ -29,4 +29,12 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     openrouter_api_key: str = ""
 
+    # ── Credential encryption (binding secrets: DB passwords, etc.) ──
+    # Fernet key (urlsafe base64, 32 bytes) used by core/security.py to encrypt
+    # connection secrets at rest in the credential store. Generate one with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Required: without it a binding's secret would be stored in plaintext, which
+    # is the exact thing the credential store exists to avoid.
+    credentials_encryption_key: str
+
 settings = Settings()

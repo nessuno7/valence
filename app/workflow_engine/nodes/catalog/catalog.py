@@ -122,6 +122,8 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         "inputs": inputs,
         "outputs": outputs,
         "configFields": _config_fields(cls),
+        # Named binding slots (alias -> kind) the node accepts; {} ⇒ no binding picker.
+        "bindings": dict(getattr(cls, "binding_kinds", {})),
     }
     # Family-specific catalog fields (file upload, server-seeded sinks, …) come
     # from the node class itself — no issubclass branching here. See
@@ -188,7 +190,7 @@ def build_dynamic_catalog(user_id: str) -> dict:
     nodes = []
     with SessionLocal() as db:
         for row in list_graphs(db, user_id=user_id):
-            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, mapping=row.mapping)
+            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)
             nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
 
     categories = ["subgraph"] if nodes else []

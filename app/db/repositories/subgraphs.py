@@ -38,4 +38,4 @@ def get_subgraph_def(db: Session, user_id: str, graph_id: str) -> SubgraphDef | 
     row = get_graph(db, user_id=user_id, graph_id=graph_id)
     if row is None:
         return None
-    return SubgraphDef(nodes=row.nodes, edges=row.edges, mapping=row.mapping)
+    return SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)

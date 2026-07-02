@@ -16,6 +16,7 @@ with workflow.unsafe.imports_passed_through():
     from ..nodes.catalog.registry import resolve
     from .base_executor import BaseExecutor
     from .input_class.executor_input import SubgraphExecutorInput
+    from ..activities.node_runner_input import RunnerInput
 
 @workflow.defn
 class SubgraphExecutor(BaseExecutor):
@@ -42,9 +43,16 @@ class SubgraphExecutor(BaseExecutor):
         config = self._provided_inputs.pop(node_def.id)
         node_def.update_config(config) 
 
+        payload = RunnerInput(
+            node_def=node_def,
+            input = inputs.get(node_def.id, {}),
+            extra_bindings = self._graph_global_resources,
+            run_id=self._run_id,
+            user_id=self._user_id,
+        )
         return await workflow.execute_activity(
             node_runner,
-            args=[node_def, inputs.get(node_def.id, {}), self._run_id], # upstream input for v1_user_multiplier; {} for the trigger
+            arg=payload, # upstream input for v1_user_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
@@ -90,6 +98,7 @@ class SubgraphExecutor(BaseExecutor):
         self._previous_subgraphs = w_input.previous_subgraphs
         self._user_id            = w_input.user_id
         self._graph_root_node_id = w_input.graph_root_node_id
+        self._graph_global_resources = w_input.all_bindings
 
     async def _start_input_node(self, inputs: dict, node_def:NodeDef):
         self._awaiting[node_def.id] = inputs.get(node_def.id, {}) # this is the current inputs at node to show to frontend

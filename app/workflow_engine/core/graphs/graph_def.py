@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from ..node import NodeDef
 from..edge import EdgeDef
-
+from ..binding import ResourceRef
 
 '''
 Wrapper to define a graph
@@ -16,6 +16,7 @@ class GraphDef:
 class GraphDef(BaseModel):
     nodes: dict[str, NodeDef]
     edges: list[EdgeDef]
+    resources: dict[str, ResourceRef] # alias -> ResourceRef. REQUIRED (no default): every caller passes it explicitly (row.resources / body.resources / {}) so a forgotten resources fails loudly. NOT None — the executor dict-unions it (resources | ...)
 
     def find_triggers(self) -> list[NodeDef]:
         nodes_with_incoming_edges = {edge.to_node_id for edge in self.edges} # returns a list of node_id that at least 1 edge points to

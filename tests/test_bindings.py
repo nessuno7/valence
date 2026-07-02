@@ -1,0 +1,186 @@
+"""Resource-binding coverage — every layer below the executor, all deterministic
+(no live Temporal, no real target DB):
+
+  1. credential store   — encrypt/decrypt round-trip; repo stores ciphertext only;
+                          the secret getter decrypts for the owner alone
+  2. /db-connections    — create/list/delete never leak the password
+  3. resolver registry  — existence check (owned / bad id / unknown kind), kind
+                          dispatch, and per-conn_id engine caching
+  4. builder validation — a node binding a non-existent credential is rejected
+
+The `db` / `client` fixtures come from tests/conftest.py (in-memory sqlite + the
+FastAPI app with a mocked Temporal). A valid CREDENTIALS_ENCRYPTION_KEY must be in
+the environment (the Makefile test target sets one) so Fernet can build.
+"""
+from functools import partial
+
+import pytest
+
+from app.core.security import encrypt, decrypt
+from app.db.enums import Dialect
+from app.db.repositories import db_connections as repo
+from app.workflow_engine.core.binding import ResourceRef
+from app.workflow_engine.core.node import NodeDef
+from app.workflow_engine.core.edge import EdgeDef
+from app.workflow_engine.bindings.registry import ref_exists, resolve_binding
+from app.workflow_engine.bindings import db as db_binding
+from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.nodes.catalog.registry import resolve
+from tests.helpers import no_subgraph_lookup
+
+USER = "user_dev_001"      # == MOCK_USER_ID, what the API + repo read
+OTHER = "user_other"
+
+_CONN = {
+    "name": "sales",
+    "dialect": "postgresql",
+    "host": "db.example.com",
+    "database": "sales",
+    "username": "ro",
+    "password": "pw-123",
+}
+
+
+def _save(db, **over):
+    kw = dict(user_id=USER, dialect=Dialect.POSTGRESQL, **{k: v for k, v in _CONN.items() if k != "dialect"})
+    kw.update(over)
+    return repo.save_db_conn(db, **kw)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. credential store — encryption + repo
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_encrypt_round_trips_and_hides_plaintext():
+    token = encrypt("pw-123")
+    assert token != "pw-123"                 # stored value is ciphertext, not the password
+    assert decrypt(token) == "pw-123"        # ...but reversible
+
+
+def test_repo_stores_ciphertext_not_plaintext(db):
+    row = _save(db)
+    assert row.password_encrypted != "pw-123"
+    assert decrypt(row.password_encrypted) == "pw-123"
+    assert row.dialect_driver == "postgresql+psycopg2"   # "+driver" is code-derived
+
+
+def test_secret_getter_decrypts_for_owner_only(db):
+    row = _save(db)
+    assert repo.get_connection_secret(db, id=row.id, user_id=USER) == "pw-123"
+    assert repo.get_connection_secret(db, id=row.id, user_id=OTHER) is None   # user-scoped
+    assert repo.get_db_conn(db, id=row.id, user_id=OTHER) is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. /db-connections — the secret never leaves the server
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_router_create_and_list_never_expose_secret(client):
+    r = client.post("/db-connections", json=_CONN)
+    assert r.status_code == 200, r.text
+    created = r.json()
+    assert "password" not in created and "password_encrypted" not in created
+    assert created["dialect_driver"] == "postgresql+psycopg2"
+
+    listed = client.get("/db-connections").json()
+    assert listed and all(
+        "password" not in c and "password_encrypted" not in c for c in listed
+    )
+
+
+def test_router_delete_round_trip(client):
+    cid = client.post("/db-connections", json=_CONN).json()["id"]
+    assert client.delete(f"/db-connections/{cid}").status_code == 200
+    assert client.get("/db-connections").json() == []
+    assert client.delete(f"/db-connections/{cid}").status_code == 404   # gone
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. resolver registry — existence, dispatch, engine caching
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_ref_exists_true_for_owned_false_otherwise(db):
+    row = _save(db)
+    assert ref_exists(ResourceRef(kind="db", alias="x", id=row.id), USER, db) is True
+    assert ref_exists(ResourceRef(kind="db", alias="x", id="nope"), USER, db) is False
+    assert ref_exists(ResourceRef(kind="db", alias="x", id=row.id), OTHER, db) is False
+
+
+def test_ref_exists_unknown_kind_raises(db):
+    with pytest.raises(KeyError):
+        ref_exists(ResourceRef(kind="quantum", alias="x", id="1"), USER, db)
+
+
+def test_resolve_binding_dispatches_by_kind():
+    assert resolve_binding("db") is db_binding.resolve_db
+    with pytest.raises(KeyError):
+        resolve_binding("quantum")
+
+
+def test_get_engine_caches_one_per_conn_id(monkeypatch):
+    # Build a sentinel per conn_id without touching a real DB; assert the cache
+    # returns the same object per id and builds each id exactly once.
+    built: list[str] = []
+
+    def fake_build(conn_id, user_id):
+        built.append(conn_id)
+        return object()
+
+    monkeypatch.setattr(db_binding, "_build_engine", fake_build)
+    db_binding._engines.clear()
+    try:
+        e1 = db_binding.get_engine("c1", USER)
+        e2 = db_binding.get_engine("c1", USER)
+        e3 = db_binding.get_engine("c2", USER)
+        assert e1 is e2 and e1 is not e3
+        assert built == ["c1", "c2"]         # built once per conn_id, cached thereafter
+    finally:
+        db_binding._engines.clear()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. builder validation — reject a binding pointing at a missing credential
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _sink_binding_errors(db, ref: ResourceRef) -> list[str]:
+    """Validate a minimal t1→sink graph whose sink carries `ref` under alias 'x';
+    return the flat error list."""
+    b = GraphBuilder(no_subgraph_lookup, partial(ref_exists, user_id=USER, db=db))
+    b._nodes = {
+        "t1": NodeDef(id="t1", type="v1_trigger_1"),
+        "sink": NodeDef(id="sink", type="v1_sink", bindings={"x": ref}),
+    }
+    b._edges = [EdgeDef(from_node_id="t1", from_slot="default", to_node_id="sink", to_port="default")]
+    result = b.validate_with_errors()
+    return result.errors if isinstance(result, Err) else []
+
+
+def test_builder_rejects_undeclared_binding_slot(db):
+    # v1_sink declares no binding slots → any binding alias is a mistake.
+    errors = _sink_binding_errors(db, ResourceRef(kind="db", alias="x", id="whatever"))
+    assert any("has no binding slot 'x'" in e for e in errors), errors
+
+
+def test_builder_rejects_binding_kind_mismatch(db, monkeypatch):
+    # Declare slot 'x' as an llm slot, then bind a db → kind mismatch.
+    monkeypatch.setattr(resolve("v1_sink"), "binding_kinds", {"x": "llm"})
+    errors = _sink_binding_errors(db, ResourceRef(kind="db", alias="x", id="whatever"))
+    assert any("expects kind 'llm'" in e for e in errors), errors
+
+
+def test_builder_rejects_binding_with_unknown_id(db, monkeypatch):
+    # Declared + kind-matched, but the credential id doesn't exist → existence error.
+    monkeypatch.setattr(resolve("v1_sink"), "binding_kinds", {"x": "db"})
+    errors = _sink_binding_errors(db, ResourceRef(kind="db", alias="x", id="does-not-exist"))
+    assert any("No resource saved" in e for e in errors), errors
+
+
+def test_builder_accepts_declared_matching_existing_binding(db, monkeypatch):
+    # Declared 'x' as db, kind matches, credential exists → no binding error.
+    row = _save(db)
+    monkeypatch.setattr(resolve("v1_sink"), "binding_kinds", {"x": "db"})
+    errors = _sink_binding_errors(db, ResourceRef(kind="db", alias="x", id=row.id))
+    assert not any(
+        ("binding slot" in e) or ("expects kind" in e) or ("No resource saved" in e)
+        for e in errors
+    ), errors

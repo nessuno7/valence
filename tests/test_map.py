@@ -14,7 +14,7 @@ from app.workflow_engine.builders.workflow_builder import GraphBuilder
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Ok, Err
 from app.workflow_engine.schemas.map_schema import Collection
 from app.workflow_engine.schemas.common_contracts import IntBox
-from tests.helpers import no_subgraph_lookup
+from tests.helpers import no_subgraph_lookup, all_refs_valid
 
 
 def _errs(result) -> list[str]:
@@ -24,12 +24,12 @@ def _errs(result) -> list[str]:
 def _double_subgraph():
     # IntBox -> IntBox processor as a subgraph: one unconnected node → external
     # in/out "p.default" (IntBox), i.e. a valid single-in/single-out A->A processor.
-    return SubgraphBuilder(no_subgraph_lookup).add_node("p", "v1_int_double").build()
+    return SubgraphBuilder(no_subgraph_lookup, all_refs_valid).add_node("p", "v1_int_double").build()
 
 
 def _map_graph(lookup):
     return (
-        GraphBuilder(lookup)
+        GraphBuilder(lookup, all_refs_valid)
         .add_node("ct", "v1_trigger_2")                                     # emits Collection[IntBox]
         .add_node("sr", "subgraph_reference", config={"subgraph_id": "double-id"})
         .add_node("m",  "map_node")
@@ -54,7 +54,7 @@ def test_map_graph_is_valid():
 def test_map_rejects_processor_with_multiple_outputs():
     # a gate exposes two output slots → not a valid single-out A->A map processor
     gate_sub = (
-        SubgraphBuilder(no_subgraph_lookup)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("g", "v1_gate", config={"condition": 5})
         .build()
     )
@@ -66,7 +66,7 @@ def test_map_rejects_processor_with_multiple_outputs():
 def test_subgraph_reference_must_connect_to_map():
     lookup = lambda sid: _double_subgraph() if sid == "double-id" else None
     g = (
-        GraphBuilder(lookup)
+        GraphBuilder(lookup, all_refs_valid)
         .add_node("sr", "subgraph_reference", config={"subgraph_id": "double-id"})
         .add_node("cs", "v1_int_collection_sink")
         .add_edge("sr", "default", "cs", "default")          # ref wired to a non-map node
@@ -87,7 +87,7 @@ def _map_subgraph_builder():
     # unconnected, so they form the subgraph's single A->A boundary — exactly the
     # shape a subgraph_reference requires, so this can feed an OUTER map.
     return (
-        SubgraphBuilder(lambda sid: _double_subgraph() if sid == "double-id" else None)
+        SubgraphBuilder(lambda sid: _double_subgraph() if sid == "double-id" else None, all_refs_valid)
         .add_node("isr", "subgraph_reference", config={"subgraph_id": "double-id"})
         .add_node("im",  "map_node")
         .add_edge("isr", "default", "im", "subgraph")
@@ -124,7 +124,7 @@ def test_outer_map_over_map_subgraph_resolves_nested_type():
         else None
     )
     g = (
-        GraphBuilder(lookup)
+        GraphBuilder(lookup, all_refs_valid)
         .add_node("osr", "subgraph_reference", config={"subgraph_id": "inner-id"})
         .add_node("om",  "map_node")
         .add_edge("osr", "default", "om", "subgraph")

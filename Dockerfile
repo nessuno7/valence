@@ -5,9 +5,9 @@ FROM python:3.11-slim AS builder
 
 WORKDIR /build
 
-# Compile deps (grpcio / temporalio wheels need gcc)
+# Compile deps (grpcio / temporalio wheels need gcc; pyodbc needs unixODBC headers)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc g++ libffi-dev \
+    gcc g++ libffi-dev unixodbc-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -22,6 +22,12 @@ FROM python:3.11-slim AS runtime
 
 LABEL org.opencontainers.image.title="ai-pipeline"
 LABEL org.opencontainers.image.description="FastAPI + Temporal POC — SQLite only"
+
+# Runtime lib for pyodbc (mssql bindings). The actual ODBC *driver* (e.g.
+# msodbcsql18) is deployment-specific — add it here only if you bind MSSQL.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    unixodbc \
+    && rm -rf /var/lib/apt/lists/*
 
 # Non-root user for security
 RUN groupadd --gid 1001 appgroup \

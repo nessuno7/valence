@@ -21,6 +21,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
     from .input_class.executor_input import BaseExecutorInput
+    from ..activities.node_runner_input import RunnerInput
 
 
 @workflow.defn
@@ -70,9 +71,16 @@ class GraphExecutor(BaseExecutor):
             del self._awaiting[node_def.id]  # (else status()'s queue[0] hits an empty deque → IndexError)
 
         node_def.update_config(config) # user input config that has just been validated
+        payload = RunnerInput(
+            node_def=node_def,
+            input = inputs.get(node_def.id, {}),
+            extra_bindings = self._graph_global_resources,
+            run_id=self._run_id,
+            user_id=self._user_id,
+        )
         return await workflow.execute_activity(
             node_runner,
-            args=[node_def, inputs.get(node_def.id, {}), self._run_id],  # upstream input for v1_user_multiplier; {} for the trigger
+            arg=payload,  # upstream input for v1_user_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
@@ -135,8 +143,11 @@ class GraphExecutor(BaseExecutor):
 
     def _initialize_fields(self, w_input: BaseExecutorInput):
         self._user_id = w_input.user_id
+
     
     async def _initialize_inputs(self, inputs: dict[str, dict], graph_def: GraphDef):
+        self._graph_global_resources = graph_def.resources # in graph def intialized resource are exactly those of the graph def
+
         self._run_id = workflow.info().workflow_id  # this IS the root run; children inherit it for file scoping
         self._initialize_all_dicts(graph_def)
         

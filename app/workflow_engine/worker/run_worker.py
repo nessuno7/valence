@@ -11,6 +11,26 @@ from ...core.config import settings
 
 warnings.filterwarnings("ignore", message="ActivityError exception in shielded future")
 
+
+def _check_dialect_drivers() -> None:
+    """Warn (never fail) at startup if a Dialect's DB driver isn't importable in this
+    worker. The binding resolver builds a sync Engine per dialect, so the matching
+    driver must ship in the worker image; a missing one otherwise only surfaces at
+    run time when a node actually binds that dialect. Surfacing it here makes an
+    image/dep mismatch obvious on boot. Non-fatal: a dev worker may legitimately lack
+    a driver (e.g. pyodbc needs unixODBC) and still run every other dialect."""
+    import importlib
+    from ...db.enums import Dialect
+    for dialect in Dialect:
+        driver = dialect.driver
+        if not driver:                       # sqlite has no separate driver
+            continue
+        try:
+            importlib.import_module(driver)
+        except ImportError:
+            print(f"WARNING: driver '{driver}' for dialect '{dialect}' is not importable — "
+                  f"{dialect} bindings will fail until it's installed in the worker image")
+
 with workflow.unsafe.imports_passed_through():
     from ..engine.graph_executor import GraphExecutor
     from ..engine.subgraph_executor import SubgraphExecutor
@@ -44,6 +64,7 @@ async def main():
             restrictions=SandboxRestrictions.default.with_passthrough_modules("pydantic_core")
         ),
     )
+    _check_dialect_drivers()
     print("Worker started, listening for tasks ...")
     try:
         await worker.run()

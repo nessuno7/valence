@@ -9,7 +9,7 @@ import {
   type Connection,
   addEdge,
 } from "@xyflow/react";
-import type { AwaitingEntry, EdgeDef, GraphPayload, NodeDef, RunPhaseBackend, SinkOutput } from "../api/types";
+import type { AwaitingEntry, EdgeDef, GraphPayload, NodeDef, ResourceRef, RunPhaseBackend, SinkOutput } from "../api/types";
 import { getSpec } from "../nodes/catalog";
 import type { PipelineNodeData } from "../nodes";
 
@@ -90,6 +90,8 @@ type StoreState = {
   // canvas re-renders, the same way clicking the empty pane does).
   clearSelection: () => void;
   updateNodeConfig: (nodeId: string, patch: Record<string, unknown>) => void;
+  // Attach (ref) or detach (null) a binding on a node's declared slot `alias`.
+  setNodeBinding: (nodeId: string, alias: string, ref: ResourceRef | null) => void;
   toggleNodePorts: (nodeId: string) => void;
 
   // graph-level
@@ -244,6 +246,18 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       dirty: true,
     })),
 
+  setNodeBinding: (nodeId, alias, ref) =>
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const bindings = { ...(n.data.bindings ?? {}) };
+        if (ref === null) delete bindings[alias];
+        else bindings[alias] = ref;
+        return { ...n, data: { ...n.data, bindings } };
+      }),
+      dirty: true,
+    })),
+
   // View-only: flips which side this node's handles render on so feedback
   // edges (e.g. around a loop) don't cross. Not serialized → not dirty.
   toggleNodePorts: (nodeId) =>
@@ -381,6 +395,10 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         id: n.id,
         type: n.data.nodeType,
         config: n.data.config ?? {},
+        // Only emit bindings when present, so nodes that take none stay clean.
+        ...(n.data.bindings && Object.keys(n.data.bindings).length > 0
+          ? { bindings: n.data.bindings }
+          : {}),
       };
     }
     const edgeList: EdgeDef[] = edges
@@ -405,7 +423,11 @@ export function deserializeGraph(
     id: n.id,
     type: "pipeline",
     position: positions[n.id] ?? { x: 0, y: 0 },
-    data: { nodeType: n.type, config: (n.config ?? {}) as Record<string, unknown> },
+    data: {
+      nodeType: n.type,
+      config: (n.config ?? {}) as Record<string, unknown>,
+      bindings: n.bindings ?? {},
+    },
   }));
   const rfEdges: PipelineRFEdge[] = edges.map((e) => ({
     id: `e_${e.from_node_id}_${e.from_slot}__${e.to_node_id}_${e.to_port}`,

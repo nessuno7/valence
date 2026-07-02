@@ -49,7 +49,9 @@ class v1FileFilter(BaseProcessorNode):
     description = "Keeps rows where an integer column is greater than a threshold; emits a new file."
     config_labels = {"column": "Column name", "threshold": "Keep rows greater than"}
 
-    async def execute(self, inputs, configs=None):
+    # Sync def (blocking boto3 + pandas): node_runner runs non-async executes in a
+    # thread, so this never stalls the worker's event loop — no per-node to_thread.
+    def execute(self, inputs, configs=None):
         # Heavy / non-deterministic deps imported lazily so they never load in the
         # workflow sandbox — only here, inside the activity that runs us.
         import os
@@ -110,7 +112,9 @@ class v1FileGrouper(BaseProcessorNode):
     # review-only flags. Unknown kinds sink to the bottom.
     _KIND_ORDER = {"within": 0, "cross": 1, "tiny": 2, "ambiguous": 3}
 
-    async def execute(self, inputs, configs=None):
+    # Sync def (blocking boto3 + pandas/polars): node_runner runs non-async executes in
+    # a thread, so this never stalls the worker's event loop — no per-node to_thread.
+    def execute(self, inputs, configs=None):
         # Heavy / non-deterministic deps imported lazily so they never load in the
         # workflow sandbox — only here, inside the activity that runs us.
         import io
@@ -189,7 +193,9 @@ class v1FileGroupApply(BaseProcessorNode):
 
     _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-    async def execute(self, inputs, configs=None):
+    # Sync def (blocking boto3 + pandas/polars): node_runner runs non-async executes in
+    # a thread, so this never stalls the worker's event loop — no per-node to_thread.
+    def execute(self, inputs, configs=None):
         # Heavy / non-deterministic deps imported lazily so they never load in the
         # workflow sandbox — only here, inside the activity that runs us.
         import io

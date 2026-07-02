@@ -2,7 +2,8 @@ from pydantic import BaseModel
 from abc import ABC, abstractmethod
 from uuid import uuid4
 from ..core.contract import NodeContract
-
+from ..core.binding import ResourceRef
+from ..bindings.registry import resolve_binding
 
 class BaseNode(ABC):
     contract: NodeContract
@@ -17,11 +18,23 @@ class BaseNode(ABC):
     description: str = ""              # one-line summary
     config_labels: dict[str, str] = {} # config field name -> nicer label
 
+    # Named binding slots this node consumes: alias -> kind (e.g. {"sales": "db"}).
+    # The alias is the fixed handle the node reads at runtime (self.get_resources
+    # ("sales")); the kind constrains what may fill it. Surfaced per-node in the
+    # catalog (GET /node-types) so the frontend renders one picker per slot, filtered
+    # to the slot's kind. Empty ⇒ the node takes no bindings. Kinds must be ones
+    # registered in bindings/registry.py.
+    binding_kinds: dict[str, str] = {}
+
     # Whether the builder validates this node's `config` against its contract at
     # build/validate time. False ⇒ config is provided at runtime (user node),
     # server-seeded (file / cloud sink), or there's no contract to check
     # (subgraph). Lets the builder skip those generically — no issubclass ladder.
     validate_config_at_build: bool = True
+
+    _bindings: dict[str, ResourceRef] = {}   # alias -> ResourceRef, set by node_runner
+    _user_id: str = ""                        # set by node_runner; resolvers scope the
+                                              # credential lookup to this user
 
     @classmethod
     def catalog_extra(cls) -> dict:
@@ -59,6 +72,21 @@ class BaseNode(ABC):
         else:
             return {}
 
+    def get_resources(self, alias: str):
+        """Resolve a bound resource by alias to a live client (a SQLAlchemy Engine for
+        kind='db', an LLM client for kind='llm', …). Looks up this node's ResourceRef
+        for `alias`, then dispatches on its `kind` through the resolver registry and
+        calls the resolver — so the node never has to know that `resolve_db` handles
+        'db'; the registry does. Returns whatever that kind's resolver returns."""
+        try:
+            ref = self._bindings[alias]
+        except KeyError:
+            raise KeyError(
+                f"No binding aliased '{alias}' on this node (have: {list(self._bindings)})"
+            )
+        # kind -> resolver (resolve_db / resolve_llm / …) -> live client
+        return resolve_binding(ref.kind)(ref, self._user_id)
+
     def emit(self, slot: str, payload) -> dict:
         """Validate `payload` against this node's output-slot schema and return the
         single-slot output dict the engine expects. `payload` may be a dict or an
@@ -74,9 +102,13 @@ class BaseNode(ABC):
         run_id = getattr(self, "_run_id", None) or activity.info().workflow_id
         return f"runs/{run_id}/{uuid4().hex}/{filename}"
     
+    # Override as `async def execute` for I/O-bound nodes that await (LLM, async DB) —
+    # node_runner awaits them on the event loop. Override as a plain `def execute` for
+    # blocking/CPU work (boto3, pandas, a sync DB driver) — node_runner offloads those
+    # to a thread automatically, so no node ever needs its own asyncio.to_thread.
     @abstractmethod
-    async def execute(self, inputs: dict, configs: dict | None) -> dict:
-        # check that output follows the structure of output schema 
+    async def execute(self, inputs: dict, configs: dict | None, bindings: dict | None) -> dict:
+        # check that output follows the structure of output schema
         ...
         
 

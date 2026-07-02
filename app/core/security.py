@@ -15,3 +15,30 @@
 #     secret_key: str
 #     algorithm: str = "HS256"
 #     access_token_expire_minutes: int = 30
+
+from functools import lru_cache
+
+from cryptography.fernet import Fernet
+
+from .config import settings
+
+
+@lru_cache(maxsize=1)
+def _fernet() -> Fernet:
+    # One Fernet, built lazily from the configured key and reused. Fernet validates
+    # the key format on construction, so a malformed credentials_encryption_key
+    # fails fast the first time a secret is encrypted/decrypted.
+    return Fernet(settings.credentials_encryption_key)
+
+
+def encrypt(plaintext: str) -> str:
+    """Encrypt a binding secret (e.g. a DB password) for storage in the credential
+    store. Returns a urlsafe token string; `decrypt` reverses it. The plaintext
+    never touches the DB — only the token does."""
+    return _fernet().encrypt(plaintext.encode()).decode()
+
+
+def decrypt(token: str) -> str:
+    """Reverse `encrypt`. Raises cryptography.fernet.InvalidToken if the token was
+    tampered with or was encrypted under a different key (e.g. after key rotation)."""
+    return _fernet().decrypt(token.encode()).decode()

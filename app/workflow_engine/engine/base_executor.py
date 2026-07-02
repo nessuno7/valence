@@ -25,6 +25,8 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
     from ..activities.get_subgraph import get_subgraph
+    from ..core.binding import ResourceRef
+    from ..activities.node_runner_input import RunnerInput
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
 # workflows. The single @workflow.run lives on run() below and is inherited.
@@ -64,6 +66,9 @@ class BaseExecutor(ABC):
 
         # MAP NODE
         self._map_node_ids: set[str] = set()
+
+        # resources
+        self._graph_global_resources: dict[str, ResourceRef]
 
        
 
@@ -245,6 +250,7 @@ class BaseExecutor(ABC):
             subgraph_inputs=inputs[node_def.id],
             previous_subgraphs=self._previous_subgraphs,
             graph_root_node_id=node_def.id,
+            all_bindings = self._previous_subgraphs[node_def.config["subgraph_id"]].resources | self._graph_global_resources # TODO: check this is the correct order of concatenation
         )
 
         handle = await workflow.start_child_workflow(
@@ -260,20 +266,11 @@ class BaseExecutor(ABC):
 
         return task
     
-    async def _start_loop(self, inputs: dict, node_def: NodeDef):
-        return asyncio.create_task(
-                    workflow.execute_activity(
-                        node_runner,
-                        args=[node_def, inputs[node_def.id], self._run_id, self._loop_run_count[node_def.id]],
-                        start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
-                    )
-                )
     @abstractmethod
     async def _start_input_node(self, inputs: dict, node_def:NodeDef):
         ...
     
-    async def _start_map_node(self, inputs: dict, node_def: NodeDef):
+    async def _start_map_node(self, inputs: dict, node_def: NodeDef): 
         from . import subgraph_executor
         coll        = inputs[node_def.id]["collection"]            # {"items": [...]}
         subgraph_id = inputs[node_def.id]["subgraph"]["subgraph_id"]
@@ -282,6 +279,10 @@ class BaseExecutor(ABC):
         out_key = next(iter(sub_def.mapping.internal_output_mapping))   # the single boundary out-slot
 
         handles: list[ChildWorkflowHandle] = []
+        
+        # NOTE: in map node the order of binding dominance is map node bindings -> subgraph ref bindings -> parebnt workflow bindings
+        bindings = node_def.bindings | sub_def.resources | self._graph_global_resources
+        
         for i, item in enumerate(coll["items"]):
             handle = await workflow.start_child_workflow( # start all the handles
                 subgraph_executor.SubgraphExecutor.run,
@@ -291,6 +292,7 @@ class BaseExecutor(ABC):
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
                     previous_subgraphs=self._previous_subgraphs,
                     graph_root_node_id=node_def.id,
+                    all_bindings = bindings
                 ),
                 id=f"map-{node_def.id}-{i}-{workflow.uuid4()}",
                 parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,
@@ -320,17 +322,24 @@ class BaseExecutor(ABC):
         for node_def in ready:
             if self.is_subgraph_node(node_def.id):
                 task = await self._start_subgraph(inputs, node_def)
-            elif  self.is_loop_node(node_def.id):
-                task = await self._start_loop(inputs, node_def)
             elif self.is_input_node(node_def.id):
                 task = await self._start_input_node(inputs, node_def)
             elif self.is_map_node(node_def.id):
                 task = await self._start_map_node(inputs, node_def)
             else:
+                payload = RunnerInput(
+                    node_def=node_def,
+                    input = inputs[node_def.id],
+                    extra_bindings = self._graph_global_resources,
+                    run_id=self._run_id,
+                    loop_count = self._loop_run_count.get(node_def.id, None),
+                    user_id=self._user_id,
+                )
+
                 task = asyncio.create_task(
                     workflow.execute_activity(
                         node_runner,
-                        args=[node_def, inputs[node_def.id], self._run_id],
+                        arg=payload,
                         start_to_close_timeout=timedelta(seconds=30),
                         retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                     )

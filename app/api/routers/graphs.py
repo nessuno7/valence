@@ -10,6 +10,7 @@ from app.api.routers._common import GraphPayload, validate_node_types
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.db.repositories.subgraphs import get_subgraph_def
+from app.workflow_engine.bindings.registry import ref_exists
 
 router = APIRouter(prefix="/graphs", tags=["graphs"])
 
@@ -21,7 +22,7 @@ def _errors(result) -> list[str]:
 
 
 def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_ID) -> tuple[bool, list[str]]:
-    b = GraphBuilder(partial(get_subgraph_def, db, user_id))
+    b = GraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     errors = _errors(b.validate_with_errors())
@@ -31,7 +32,7 @@ def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes)
-    graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
+    graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     valid, validation_errors = _check_structure(graph_def, db)
     row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
@@ -48,7 +49,8 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
     row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    graph_def = GraphDef(nodes=row.nodes, edges=row.edges)
+    graph_def = GraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources)
+
     valid, validation_errors = _check_structure(graph_def, db)
     return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors}
 
@@ -56,20 +58,20 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes)
-    graph_def = GraphDef(nodes=body.nodes, edges=body.edges)
+    graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
 
     # Prune edges left dangling by a changed subgraph boundary (the canvas can't render
     # them — invisible deadweight the user can't remove) and re-validate on the cleaned
     # set. Done only here on save, so the pruned edges are persisted and every later
     # read (GET, start_run) sees them. prune_dead_edges is a no-op when validation
     # short-circuited on a cycle / missing subgraph, so a hard error never prunes.
-    b = GraphBuilder(partial(get_subgraph_def, db, MOCK_USER_ID))
+    b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     validation_errors = _errors(b.validate_with_errors())
     if b.prune_dead_edges():
         graph_def.edges = b._edges
-        b = GraphBuilder(partial(get_subgraph_def, db, MOCK_USER_ID))
+        b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
         b._nodes = graph_def.nodes
         b._edges = graph_def.edges
         validation_errors = _errors(b.validate_with_errors())

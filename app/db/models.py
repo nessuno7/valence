@@ -15,8 +15,10 @@ class GraphDefinition(Base):
     name        = Column(String, nullable=False)
     nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
     edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
+    resources = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
 
 class SubgraphDefinition(Base):
     __tablename__ = "subgraph_definitions"
@@ -26,6 +28,7 @@ class SubgraphDefinition(Base):
     name        = Column(String, nullable=False)
     nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
     edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
+    resources = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
     mapping     = Column(JSON, nullable=True) # when null it means that it validated with errors

@@ -82,8 +82,8 @@ def mock_temporal():
 
     mock_describe_resp = MagicMock()
     mock_describe_resp.pollers = [MagicMock()]
-    mock_client.service_client = MagicMock()
-    mock_client.service_client.describe_task_queue = AsyncMock(return_value=mock_describe_resp)
+    mock_client.workflow_service = MagicMock()
+    mock_client.workflow_service.describe_task_queue = AsyncMock(return_value=mock_describe_resp)
 
     return mock_client
 

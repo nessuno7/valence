@@ -18,6 +18,7 @@ from app.api.routers.workflow_runs import router as runs_router
 from app.api.routers.node_types import router as node_types_router
 from app.api.routers.cloud_files import router as cloud_files_router
 from app.api.routers.subgraphs import router as subgraphs_router
+from app.api.routers.db_connections import router as db_connections_router
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -57,6 +58,7 @@ app.include_router(runs_router)
 app.include_router(node_types_router)
 app.include_router(cloud_files_router)
 app.include_router(subgraphs_router)
+app.include_router(db_connections_router)
 
 
 @app.get("/health")

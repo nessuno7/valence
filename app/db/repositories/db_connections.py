@@ -1,73 +1,44 @@
-from ..models import DatabaseConnection
-from sqlalchemy.orm import Session
+"""CRUD for the database-connection credential store.
+
+Every row is user-scoped. The plaintext password is encrypted on write
+(core.security) and is NEVER returned by the ordinary read paths — only
+`get_connection_secret`, used by the runtime binding resolver, decrypts it.
+"""
 from typing import Any
-from enum import StrEnum
 
-"""
-function needed (only working with the refernces):
-save file ref
-get file ref
-"""
+import uuid
 
-"""
-id: str,       # uuid; the ResourceRef target
-user_id: str,
-name: str,
-dialect_driver: str,      # "postgresql+asyncpg", "mysql+pymysql", ...
-host: str,
-port: int,           # None -> driver default
-database: str,
-username: str,
-password_encrypted: str # encrypted password
-options: dict[str, Any]) # json that carries other info
+from sqlalchemy.orm import Session
 
-"""
-
-
-class Dialect(StrEnum):
-    POSTGRESQL = "postgresql"
-    MYSQL      = "mysql"
-    MSSQL      = "mssql"
-    SQLITE     = "sqlite"
-
-    @property
-    def driver(self) -> str:                     # deployment detail, code-owned
-        return {
-            Dialect.POSTGRESQL: "asyncpg",
-            Dialect.MYSQL:      "pymysql",
-            Dialect.MSSQL:      "pyodbc",
-            Dialect.SQLITE:     "",
-        }[self]
-
-    @property
-    def sqlalchemy_name(self) -> str:            # what URL.create() wants
-        return f"{self}+{self.driver}" if self.driver else str(self)
+from ..models import DatabaseConnection
+from ..enums import Dialect
+from ...core.security import encrypt, decrypt
+from app.workflow_engine.core.binding import ResourceRef
 
 def save_db_conn(
     db: Session,
     *,
-    id: str,       # uuid; the ResourceRef target
     user_id: str,
     name: str,
-    dialect_driver: str,      # "postgresql+asyncpg", "mysql+pymysql", ...
+    dialect: Dialect,
     host: str,
-    port: int,           # None -> driver default
     database: str,
     username: str,
-    password_encrypted: str, # encrypted password
-    options: dict[str, Any] | None = None, # carries other info
+    password: str,                          # plaintext in; encrypted before it touches the row
+    port: int | None = None,
+    options: dict[str, Any] | None = None,
 ) -> DatabaseConnection:
     row = DatabaseConnection(
-        id = id,      
-        user_id = user_id,
-        name = name,
-        dialect_driver = dialect_driver,  
-        host = host,
-        port = port,
-        database = database,
-        username = username,
-        password_encrypted = password_encrypted, 
-        options = options, 
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        name=name,
+        dialect_driver=Dialect(dialect).sqlalchemy_name,   # "postgresql" -> "postgresql+asyncpg"
+        host=host,
+        port=port,
+        database=database,
+        username=username,
+        password_encrypted=encrypt(password),
+        options=options,
     )
     db.add(row)
     db.commit()
@@ -78,30 +49,29 @@ def save_db_conn(
 def get_db_conn(db: Session, *, id: str, user_id: str) -> DatabaseConnection | None:
     return (
         db.query(DatabaseConnection)
-        .filter_by(id=id, user_id=user_id) # filter only by is and user_id
+        .filter_by(id=id, user_id=user_id)
         .first()
     )
 
-def list_db_conn(db: Session, *, user_id: str) -> dict[str, str]: # id -> name
-    """Distinct `uploaded` batch ids for this node, newest first (ordered by the
-    most recent uploaded_at within each batch). Lets the reader walk batches
-    latest -> oldest and pick the first intact one."""
-    rows = (
-        db.query(DatabaseConnection)
-        .filter(
-            user_id == user_id,
-        )
-        .all()
-    )
-    return {r.id: r.name for r in rows} # {"dr3ce4i6d" : "Sales Prod"}
 
-def delete_db_by_id(db: Session, *, id: str, user_id: str) -> None:
-    """Drop a single file row (any status). Used to clean a stale `uploaded` row
-    whose object has expired/vanished from storage — caught at run start or on
-    panel open. Idempotent: deleting an already-gone row is a no-op."""
+def list_db_conns(db: Session, *, user_id: str) -> list[DatabaseConnection]:
+    return db.query(DatabaseConnection).filter_by(user_id=user_id).all()
 
-    db.query(DatabaseConnection).filter_by(id=id, user_id=user_id).delete()
+
+def delete_db_conn(db: Session, *, id: str, user_id: str) -> bool:
+    row = get_db_conn(db, id=id, user_id=user_id)
+    if row is None:
+        return False
+    db.delete(row)
     db.commit()
+    return True
 
 
-
+def get_connection_secret(db: Session, *, id: str, user_id: str) -> str | None:
+    """Decrypt-on-read of the stored password. FOR THE RUNTIME BINDING RESOLVER
+    ONLY — never call this from an API read path, or the secret leaks into a
+    response. Returns None when the connection doesn't exist / isn't the user's."""
+    row = get_db_conn(db, id=id, user_id=user_id)
+    if row is None:
+        return None
+    return decrypt(row.password_encrypted)

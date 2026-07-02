@@ -3,6 +3,8 @@ import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } f
 import { categoryColor, getSpec, type NodeSpec, type Port } from "./catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
+import type { ResourceRef } from "../api/types";
+import BindingSlots from "../components/BindingSlots";
 
 // Per-port hover tooltip — rendered as a styled div child of the Handle.
 // `side` controls which way the pill grows (left for inputs, right for outputs).
@@ -83,6 +85,8 @@ function NodeTooltip({ spec }: { spec: NodeSpec }) {
 export type PipelineNodeData = {
   nodeType: string;                  // backend type string, e.g. "v1_gate"
   config: Record<string, unknown>;
+  // alias -> ResourceRef for bindings attached to this node's declared slots.
+  bindings?: Record<string, ResourceRef>;
   runTint?: "idle" | "running" | "completed" | "failed" | "paused";
   // View-only: when true, inputs render on the right and outputs on the left
   // (handle `type` is unchanged, so connection rules are unaffected).
@@ -188,6 +192,12 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
           : "0 1px 2px rgba(0,0,0,0.08)",
       }}
     >
+      <BindingSlots
+        nodeId={id}
+        slots={spec.bindings ?? {}}
+        attached={data.bindings ?? {}}
+      />
+
       <div
         className="pn-header"
         style={{

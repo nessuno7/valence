@@ -21,6 +21,7 @@ from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
+from app.workflow_engine.bindings.registry import ref_exists
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -33,7 +34,7 @@ def _get_client(request: Request):
 
 
 async def _check_worker_running(client) -> bool:
-    resp = await client.service_client.describe_task_queue(
+    resp = await client.workflow_service.describe_task_queue(
         DescribeTaskQueueRequest(
             namespace=NAMESPACE,
             task_queue=TaskQueue(name=TASK_QUEUE),
@@ -165,9 +166,9 @@ async def start_run(
     if graph_row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
 
-    graph_def = GraphDef(nodes=graph_row.nodes, edges=graph_row.edges)
+    graph_def = GraphDef(nodes=graph_row.nodes, edges=graph_row.edges, resources=graph_row.resources)
 
-    b = GraphBuilder(partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID))
+    b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     result = b.validate_with_errors()

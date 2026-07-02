@@ -1,5 +1,7 @@
 import axios, { AxiosError } from "axios";
 import type {
+  DbConnection,
+  DbConnectionCreate,
   FileRef,
   FolderRef,
   FolderPresignResponse,
@@ -108,6 +110,23 @@ export async function updateSubgraph(id: string, body: GraphPayload): Promise<Gr
 
 export async function deleteSubgraph(id: string): Promise<void> {
   await http.delete(`/subgraphs/${id}`);
+}
+
+// ── Resource bindings: credential store (/db-connections) ──────────
+// The password is sent plaintext once on create, encrypted server-side, and is
+// NEVER returned — every read shape (DbConnection) omits it.
+export async function listDbConnections(): Promise<DbConnection[]> {
+  const r = await http.get<DbConnection[]>("/db-connections");
+  return r.data;
+}
+
+export async function createDbConnection(body: DbConnectionCreate): Promise<DbConnection> {
+  const r = await http.post<DbConnection>("/db-connections", body);
+  return r.data;
+}
+
+export async function deleteDbConnection(id: string): Promise<void> {
+  await http.delete(`/db-connections/${id}`);
 }
 
 // ── Runs ───────────────────────────────────────────────────────────

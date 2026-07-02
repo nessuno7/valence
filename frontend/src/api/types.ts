@@ -1,9 +1,49 @@
 // Mirrors app/workflow_engine/core/{node,edge,graph}.py and the /graphs, /runs router shapes.
 
+// A resource binding filled into one of a node's declared slots. Mirrors
+// app/workflow_engine/core/binding.py ResourceRef. `alias` equals the slot name;
+// `id` points at a saved credential row; `kind` is the slot's kind (e.g. "db").
+export type ResourceRef = {
+  kind: string;
+  alias: string;
+  id: string;
+};
+
 export type NodeDef = {
   id: string;
   type: string;
   config: Record<string, unknown>;
+  // alias -> ResourceRef. Absent/empty when the node has no attached bindings.
+  bindings?: Record<string, ResourceRef>;
+};
+
+// ── Resource bindings: credential store (/db-connections) ───────────
+// Allowlisted DB dialects; mirrors app/db/enums.py Dialect.
+export type Dialect = "postgresql" | "mysql" | "mssql" | "sqlite";
+
+// What the create form sends. PLAINTEXT password — encrypted server-side; the
+// ciphertext is never accepted from, nor returned to, the client.
+export type DbConnectionCreate = {
+  name: string;
+  dialect: Dialect;
+  host: string;
+  database: string;
+  username: string;
+  password: string;
+  port?: number | null;
+  options?: Record<string, unknown> | null;
+};
+
+// What GET/POST return — mirrors DbConnectionRead. Deliberately NO password field.
+export type DbConnection = {
+  id: string;
+  name: string;
+  dialect_driver: string;
+  host: string;
+  port: number | null;
+  database: string;
+  username: string;
+  options: Record<string, unknown> | null;
 };
 
 export type EdgeDef = {

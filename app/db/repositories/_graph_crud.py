@@ -18,6 +18,7 @@ def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
         name=name,
         nodes=dumped["nodes"],
         edges=dumped["edges"],
+        resources=dumped["resources"]
     )
     if "mapping" in dumped:                      # subgraph defs carry a mapping; graphs don't
         cols["mapping"] = dumped["mapping"]
@@ -58,6 +59,7 @@ def update(db: Session, model: type, *, user_id: str, graph_id: str, name: str, 
     row.name = name
     row.nodes = dumped["nodes"]
     row.edges = dumped["edges"]
+    row.resources = dumped["resources"]
     if "mapping" in dumped:
         row.mapping = dumped["mapping"]
     db.commit()

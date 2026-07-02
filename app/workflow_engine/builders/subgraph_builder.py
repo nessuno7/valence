@@ -14,8 +14,8 @@ class OkSubgraph(Ok):
     mapping: InternalMapping
 
 class SubgraphBuilder(BaseBuilder):
-    def __init__(self, func):
-        super().__init__("Subgraph")
+    def __init__(self, func, ref_check_func):
+        super().__init__("Subgraph", ref_check_func=ref_check_func)
         self._subgraph_schema: SubgraphSchema = SubgraphSchema()
         self._internal_mapping: InternalMapping = InternalMapping()
         self._get_subgraph_def: partial[SubgraphDef] = func # function to fetch the subgraph definition from db

@@ -16,6 +16,7 @@ def _graph_def():
             "sink": NodeDef(id="sink", type="v1_sink"),
         },
         edges=[EdgeDef(from_node_id="t1", from_slot="default", to_node_id="sink", to_port="default")],
+        resources={},
     )
 
 

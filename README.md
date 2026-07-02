@@ -139,6 +139,27 @@ The activity that actually runs a node: `resolve(type)()`, sets `_run_id`, calls
 `execute`. `ValidationError` and missing-object `ClientError` → non-retryable
 `ApplicationError`; transient storage errors retry (max 3 attempts).
 
+**Async vs sync `execute` (event-loop safety).** `node_runner` is an **async**
+activity, so it runs on the worker's single event loop alongside every other
+concurrent node activity — a blocking call inside it would stall all of them (the
+`activity_executor` thread pool only covers *sync* `def` activities, and
+`node_runner` is `async def`). Rather than make each node remember
+`asyncio.to_thread`, the choice is **centralised in `node_runner`**: it inspects the
+node's `execute` and dispatches accordingly —
+- **`async def execute`** → awaited directly on the loop. Use for I/O-bound nodes
+  that `await` (the LLM node's `agent.run`, a future async DB driver). These get
+  cheap concurrency — many can wait on the network at once on one loop.
+- **plain `def execute`** → offloaded via `asyncio.to_thread`. Use for blocking /
+  CPU-bound work (boto3, pandas/polars, a sync DB driver). The thread keeps the loop
+  free so concurrent nodes (map fan-out, parallel branches) aren't serialized.
+
+So a node author's *only* responsibility is writing `def` vs `async def`; there is
+no per-node `to_thread` to forget. The file/tabular nodes are plain `def`; the LLM
+node is `async def`; trivial nodes that only parse+emit (file/folder triggers) stay
+`async def` (no thread hop needed). Concurrency is bounded by
+`max_concurrent_activities` (20), which sits under `to_thread`'s default pool, so no
+extra tuning is required.
+
 ### Pause / resume / cancel
 - **soft pause**: stop launching new tasks, let in-flight finish.
 - **force pause**: cancel in-flight activity tasks, re-queue them, park until resume.

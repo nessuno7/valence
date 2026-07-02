@@ -32,8 +32,23 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   border-bottom: 1px solid var(--border);
   background: var(--panel);
   padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 .app-header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.header-bindings-btn {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.header-bindings-btn:hover { background: #f3f4f6; }
 
 .app-body {
   flex: 1;
@@ -454,3 +469,231 @@ button.link-button {
   color: var(--text);
 }
 /* ── end user-input modal ──────────────────────────────────────── */
+
+/* ── Binding slots on a node's top edge ─────────────────────────── */
+.pn-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.pn-slot { position: relative; }
+.pn-slot-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed #9ca3af;
+  background: #f9fafb;
+  color: #6b7280;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.pn-slot-empty:hover { border-color: #6b7280; color: #374151; }
+.pn-slot-kind-hint { color: #9ca3af; font-style: italic; }
+.pn-slot-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #6366f1;
+  background: #eef2ff;
+  color: #3730a3;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.pn-slot-tag:hover { background: #e0e7ff; }
+.pn-slot-kind {
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  background: #6366f1;
+  color: #fff;
+  border-radius: 999px;
+  padding: 0 5px;
+}
+.pn-slot-alias { color: #3730a3; }
+.pn-slot-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  z-index: 20;
+  min-width: 200px;
+  background: #fff;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  padding: 8px;
+  font-size: 11px;
+  cursor: default;
+}
+.pn-slot-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.pn-slot-detach {
+  border: none;
+  background: none;
+  color: #dc2626;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pn-slot-details { margin: 0; }
+.pn-slot-details > div { display: flex; gap: 6px; padding: 1px 0; }
+.pn-slot-details dt { margin: 0; width: 62px; color: #6b7280; }
+.pn-slot-details dd { margin: 0; color: #111827; word-break: break-all; }
+.pn-slot-missing { color: #6b7280; }
+.pn-slot-picklist { list-style: none; margin: 0; padding: 0; }
+.pn-slot-picklist li { margin: 2px 0; }
+.pn-slot-pick {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border, #e5e7eb);
+  background: #fff;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pn-slot-pick:hover { background: #f3f4f6; }
+.pn-slot-pick-meta { color: #9ca3af; }
+
+/* ── Bindings menu (modal overlay, distinct from the node Palette) ── */
+.bindings-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.45);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8vh;
+  z-index: 1000;
+}
+.bindings-modal {
+  width: 520px;
+  max-width: 92vw;
+  max-height: 80vh;
+  overflow: auto;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+.bindings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+}
+.bindings-head h2 { margin: 0; font-size: 16px; }
+.bindings-close {
+  border: none;
+  background: none;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  color: #6b7280;
+}
+.bindings-body { padding: 16px 18px; }
+.bindings-hint { margin: 0 0 10px; color: #374151; }
+.bindings-empty { color: #6b7280; padding: 10px 0; }
+.bindings-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.bindings-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.bindings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+.bindings-row-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bindings-row-name { font-weight: 600; }
+.bindings-row-meta { color: #6b7280; font-size: 12px; }
+.bindings-kind-badge {
+  text-transform: uppercase;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  background: #6366f1;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.bindings-del {
+  border: 1px solid #fecaca;
+  background: #fff;
+  color: #dc2626;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bindings-del:hover { background: #fef2f2; }
+.bindings-new, .bindings-save {
+  border: none;
+  background: #4f46e5;
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bindings-new:hover, .bindings-save:hover { background: #4338ca; }
+.bindings-save:disabled { opacity: 0.6; cursor: default; }
+.bindings-kind-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.bindings-kind-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-width: 120px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+.bindings-kind-card:hover { border-color: #6366f1; background: #f5f3ff; }
+.bindings-back {
+  border: none;
+  background: none;
+  color: #4f46e5;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+.bindings-form { display: flex; flex-direction: column; gap: 10px; }
+.bindings-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #374151; }
+.bindings-field input, .bindings-field select {
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.bindings-req { color: #dc2626; font-style: normal; }
+.bindings-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}

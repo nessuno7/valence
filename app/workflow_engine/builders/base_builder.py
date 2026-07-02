@@ -13,6 +13,7 @@ from ..nodes.special.subgraph import BaseSubgraphNode
 from ..core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import partial
 
 @dataclass
 class Ok:
@@ -23,13 +24,14 @@ class Err:
     errors: list[str]
 
 class BaseBuilder(ABC):
-    def __init__(self, type_name:str):
+    def __init__(self, type_name:str, ref_check_func):
         self._nodes: dict[str, NodeDef] = {}
         self._edges: list[EdgeDef] = []
         self._all_input_schemas: dict[str, dict[str, type[BaseModel]]] = {} # dict {node_id : {port: schema}}
         self._all_output_schemas: dict[str, dict[str, type[BaseModel]]] = {}
         self._type_name: str = type_name
         self._map_type_dict: dict[str, type[BaseModel]] = {} # node_id (of a map node), its Collection template type (output/input become Collection[T])
+        self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -48,6 +50,7 @@ class BaseBuilder(ABC):
         return GraphDef(
             nodes=self._nodes,
             edges=self._edges,
+            resources={},  # builder does structural/topo analysis only; resources play no part
         )
     
     def build_subgraph(self, node_def: NodeDef, _seen):
@@ -64,7 +67,7 @@ class BaseBuilder(ABC):
         if nested_sub is None:
             raise SubgraphNotFoundError(sid)
 
-        sub_builder = SubgraphBuilder(self._get_subgraph_def) # recursing now to find the actual mapping
+        sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding) # recursing now to find the actual mapping
         sub_builder._edges = nested_sub.edges
         sub_builder._nodes = nested_sub.nodes
         return sub_builder
@@ -130,6 +133,32 @@ class BaseBuilder(ABC):
     def return_error(self, errors) -> Err | Ok:
         ...
 
+    def _validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
+        if not node_def.bindings:
+            return                                         # no bindings → nothing to check (fast path)
+        # Named slots the node actually consumes (alias -> kind); the frontend picker
+        # only offers these, so a binding for any other alias is a real mistake.
+        declared = resolve(node_def.type).binding_kinds
+        for alias, resource_ref in node_def.bindings.items():
+            # 1. alias must be a declared slot on this node
+            if alias not in declared:
+                errors.append(f"node '{node_def.id}' has no binding slot '{alias}'")
+                continue
+            # 2. the bound resource's kind must match the slot's declared kind
+            if resource_ref.kind != declared[alias]:
+                errors.append(
+                    f"node '{node_def.id}' slot '{alias}' expects kind '{declared[alias]}', "
+                    f"got '{resource_ref.kind}'"
+                )
+                continue
+            # 3. the referenced credential must exist for this user
+            try:
+                if not self._check_binding(resource_ref):
+                    errors.append(f"No resource saved with of kind {resource_ref.kind} and alias {alias}")
+            except KeyError as e:
+                errors.append(str(e))
+
+
     def validate_with_errors(self, _seen: tuple[str, ...] = ()):
         """
         Full scan — collects every problem. The concrete builder's return_error()
@@ -152,6 +181,8 @@ class BaseBuilder(ABC):
         self._flag_invalid_cycles(errors=errors)
 
         for node_id, node_def in self._nodes.items():
+            self._validate_node_bindings(node_def, errors)
+
             node_class = resolve(node_def.type)            
             input_port_contracts = self._all_input_schemas[node_id]
             output_slot_contracts = self._all_output_schemas[node_id]

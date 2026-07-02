@@ -6,7 +6,7 @@ import httpx
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
-from tests.helpers import build_v1_example, no_subgraph_lookup
+from tests.helpers import build_v1_example, no_subgraph_lookup, all_refs_valid
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.api.deps import MOCK_USER_ID
@@ -39,7 +39,7 @@ def _has_error(result, keyword: str) -> bool:
 def test_invalid_input_port():
     # edge connects to a port name that doesn't exist on the destination node
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1", "v1_trigger_1")
         .add_node("p1", "v1_proc_1")
         .add_edge("t1", "default", "p1", "wrong_port")
@@ -53,7 +53,7 @@ def test_schema_mismatch_inbound():
     # p1 is inserted before t2 so it is iterated first — inbound check fires
     # t2 outputs Collection[IntBox] but p1's "default" port expects TriggerOutput
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("p1", "v1_proc_1")
         .add_node("t2", "v1_trigger_2")
         .add_edge("t2", "default", "p1", "default")
@@ -67,7 +67,7 @@ def test_schema_mismatch_inbound():
 def test_invalid_output_slot():
     # edge uses a slot name that doesn't exist on the source node
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1", "v1_trigger_1")
         .add_node("sink", "v1_sink")
         .add_edge("t1", "bad_slot", "sink", "default")
@@ -81,7 +81,7 @@ def test_schema_mismatch_outbound():
     # t2 is inserted before p1 so it is iterated first — outbound check fires
     # t2 outputs Collection[IntBox] but p1's "default" port expects TriggerOutput
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t2", "v1_trigger_2")
         .add_node("p1", "v1_proc_1")
         .add_edge("t2", "default", "p1", "default")
@@ -95,7 +95,7 @@ def test_schema_mismatch_outbound():
 def test_too_few_inputs():
     # v1_merger has two input ports ("str_int", "int_list"); only "str_int" is wired up
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1", "v1_trigger_1")
         .add_node("m1", "v1_merger")
         .add_edge("t1", "default", "m1", "str_int")
@@ -108,7 +108,7 @@ def test_too_few_inputs():
 def test_too_few_outputs():
     # v1_gate has two output slots ("geq", "les"); only "geq" is wired up
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1", "v1_trigger_1")
         .add_node("g1", "v1_gate", config={"condition": 20})
         .add_node("sink", "v1_sink")
@@ -122,7 +122,7 @@ def test_too_few_outputs():
 
 def test_no_trigger():
     # empty graph — loop never runs, t stays False
-    builder = GraphBuilder(no_subgraph_lookup)
+    builder = GraphBuilder(no_subgraph_lookup, all_refs_valid)
     assert builder.validate() is False
     errors = builder.validate_with_errors()
     assert _has_error(errors, "No trigger node found"), f"Expected trigger error in: {errors}"
@@ -131,7 +131,7 @@ def test_no_trigger():
 def test_no_sink():
     # p1 has a self-loop to satisfy its output slot, but there is no sink node
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1", "v1_trigger_1")
         .add_node("p1", "v1_proc_1")
         .add_edge("t1", "default", "p1", "default")
@@ -145,7 +145,7 @@ def test_no_sink():
 def test_config_invalid():
     # gate node present but config is missing the required 'condition' field
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("t1",   "v1_trigger_1")
         .add_node("g1",   "v1_gate", config={})   # condition missing
         .add_node("sink", "v1_sink")
@@ -161,7 +161,7 @@ def test_config_invalid():
 
 def test_good_graph():
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")
@@ -190,7 +190,7 @@ def test_folder_to_file_port_schema_mismatch():
     # FileRef. Wiring them must be rejected as a schema mismatch (FolderRef is a
     # distinct contract from FileRef, not an interchangeable list).
     builder = (
-        GraphBuilder(no_subgraph_lookup)
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
         .add_node("ft", "v1_folder_trigger")
         .add_node("hs", "v1_file_head_sink")
         .add_edge("ft", "default", "hs", "default")

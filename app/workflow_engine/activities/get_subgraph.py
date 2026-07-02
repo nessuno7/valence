@@ -11,7 +11,7 @@ def get_subgraph(subgraph_id: str, user_id: str) -> dict: # this activity is syn
         row = subgraphs_repo.get_graph(db, user_id=user_id, graph_id=subgraph_id)
         if row is None:
             raise ApplicationError(f"subgraph '{subgraph_id}' not found", non_retryable=True)
-        subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, mapping=row.mapping)
+        subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)
         # Lazy import: keep boto3 out of the workflow-module import graph (this
         # activity is imported under imports_passed_through by the executors).
         from app.cloud_storage.object_store import get_object_store

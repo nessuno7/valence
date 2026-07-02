@@ -12,12 +12,14 @@ from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
 from app.workflow_engine.builders.file_seeding import seed_graph
+from app.workflow_engine.bindings.registry import ref_exists
+
 
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
 
 def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> OkSubgraph | Err:
-    b = SubgraphBuilder(partial(get_subgraph_def, db, user_id))
+    b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     # Seed the graph's own id into the ancestor path so a direct self-reference is
@@ -67,7 +69,7 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
     validate_node_types(body.nodes)
-    graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
+    graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db))
     row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     # Uploads are keyed by the subgraph id, which only exists after save → check now.
@@ -86,7 +88,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore =
     row = subgraphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges)
+    graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources)
     validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
 
     file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
@@ -96,7 +98,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore =
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
     validate_node_types(body.nodes)
-    graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges)
+    graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
 
     row = subgraphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)

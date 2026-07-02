@@ -2,7 +2,7 @@
 Final strucutre should loook like this
 
 @activity.defn
-async def run_node_activity(node_def: NodeDef, input: dict) -> dict:
+async def run_node_activity(payload.node_def: NodeDef, input: dict) -> dict:
     node_type = Nodedef.type
     config    = node_def.config
 
@@ -10,6 +10,9 @@ async def run_node_activity(node_def: NodeDef, input: dict) -> dict:
     node       = node_class()
     return await node.execute(inputs, config)
 '''
+
+import asyncio
+import inspect
 
 from temporalio import activity, workflow
 from temporalio.exceptions import ApplicationError
@@ -32,30 +35,41 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..nodes.catalog.registry import resolve
     from ..nodes.core.loop import BaseLoopNode
+    from .node_runner_input import RunnerInput
 
 @activity.defn
-async def node_runner(node_def: NodeDef, input: dict, run_id: str = None, loop_count: int = None): #input dict should have already been normalized, it will also be checked in runner
+async def node_runner(payload: RunnerInput): #input dict should have already been normalized, it will also be checked in runner
     # Temporal serializes arguments to JSON between the workflow and the activity
     # makes sure node_def is correct in case you pass in dict insetad of NodeDef obejct
-    if isinstance(node_def, dict):
-        node_def = NodeDef.model_validate(node_def)
+    if isinstance(payload.node_def, dict):
+        payload.node_def = NodeDef.model_validate(payload.node_def)
 
-    node_class = resolve(node_def.type) # finds the node class that was saved in the registry by calling @register_node()
+    node_class = resolve(payload.node_def.type) # finds the node class that was saved in the registry by calling @register_node()
     node = node_class() # instantiating a new object of the node class
     # The ROOT run id (same for every nested subgraph) — file_keygen uses it to
     # scope intermediates under one prefix the root cleans up once.
-    node._run_id = run_id
+    node._run_id = payload.run_id
+    node._user_id = payload.user_id          # so get_resources() can scope the resolver
+    node._bindings = payload.node_def.bindings | payload.extra_bindings
+
+    execute_kwargs = {"inputs": payload.input, "configs": payload.node_def.config}
+    if issubclass(node_class, BaseLoopNode):
+        execute_kwargs["run_count"] = payload.loop_count
 
     try:
-        if issubclass(node_class, BaseLoopNode):
-            return await node.execute(inputs=input, configs=node_def.config, run_count = loop_count)
-        else:
-            return await node.execute(inputs=input, configs=node_def.config)
+        # Threading is centralised here so no node has to remember asyncio.to_thread:
+        # an `async def execute` is awaited on the worker's event loop (right for I/O-
+        # bound nodes like the LLM node); a plain `def execute` is offloaded to a
+        # thread so its blocking/CPU work (boto3, pandas, a sync DB driver) never
+        # stalls the loop and the concurrent node activities sharing it.
+        if inspect.iscoroutinefunction(node.execute):
+            return await node.execute(**execute_kwargs)
+        return await asyncio.to_thread(node.execute, **execute_kwargs)
 
     except ValidationError as e:
         # ValidationError is deterministic — retrying won't fix it, so fail immediately
         raise ApplicationError(
-            f"Node '{node_def.id}' ({node_def.type}): {e}",
+            f"Node '{payload.node_def.id}' ({payload.node_def.type}): {e}",
             non_retryable=True,
         ) from e
 
@@ -65,7 +79,7 @@ async def node_runner(node_def: NodeDef, input: dict, run_id: str = None, loop_c
         code = e.response.get("Error", {}).get("Code")
         if code in ("NoSuchKey", "NoSuchBucket", "404"):
             raise ApplicationError(
-                f"Node '{node_def.id}' ({node_def.type}): object not found in storage ({code})",
+                f"Node '{payload.node_def.id}' ({payload.node_def.type}): object not found in storage ({code})",
                 non_retryable=True,
             ) from e
         raise
