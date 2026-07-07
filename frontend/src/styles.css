@@ -72,6 +72,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   text-transform: uppercase;
   letter-spacing: 0.4px;
   margin-bottom: 4px;
+  color: var(--muted);
 }
 .palette-card {
   display: block;
@@ -286,6 +287,22 @@ button.link-button {
 }
 .error-row.clickable:hover {
   background: #fee2e2;
+}
+
+/* ── Warnings: non-blocking advisories (amber, not red) ─────────── */
+.warning-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  margin: 8px 0 4px;
+}
+.warning-row { color: #92400e; }   /* amber — overrides .error-list red */
+.warning-row.clickable {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.warning-row.clickable:hover {
+  background: #fef3c7;
 }
 .pn-invalid-badge {
   background: var(--danger);
@@ -520,7 +537,9 @@ button.link-button {
   top: 100%;
   left: 0;
   margin-top: 4px;
-  z-index: 20;
+  /* Above the node's inputs/outputs/schema hover tooltip (9999) so the preview
+     can't cover the open binding picker. */
+  z-index: 10000;
   min-width: 200px;
   background: #fff;
   border: 1px solid var(--border, #e5e7eb);
@@ -573,7 +592,9 @@ button.link-button {
   align-items: flex-start;
   justify-content: center;
   padding-top: 8vh;
-  z-index: 1000;
+  /* Above hovered nodes (1000) and their port/node tooltips (9999) so the canvas
+     preview can't bleed over the modal; matches the app's other .modal-overlay. */
+  z-index: 10000;
 }
 .bindings-modal {
   width: 520px;

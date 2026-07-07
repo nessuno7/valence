@@ -5,17 +5,18 @@ functions so this module adds nothing to the workflow-sandbox import graph.
 """
 from pydantic import BaseModel
 
-def load_dataframe(file_ref):
-    """Download a FileRef's object and read it into a pandas DataFrame.
-    Raises a non-retryable ApplicationError for unreadable formats."""
+def load_dataframe(file_ref, store):
+    """Download a FileRef's object (via the caller's graph `store` binding) and read
+    it into a pandas DataFrame. Raises a non-retryable ApplicationError for unreadable
+    formats. `store` is the resolved object store — passed in so reads hit the same
+    store the writer used (the whole graph shares one store)."""
     import io
     import os
     import pandas as pd
     from temporalio.exceptions import ApplicationError
-    from ....cloud_storage.object_store import get_object_store
 
     # Missing object raises ClientError, classified non-retryable in node_runner.
-    raw = get_object_store().download(file_ref.key)
+    raw = store.download(file_ref.key)
     ext = os.path.splitext(file_ref.filename)[1].lower()
     if ext == ".csv":
         return pd.read_csv(io.BytesIO(raw))

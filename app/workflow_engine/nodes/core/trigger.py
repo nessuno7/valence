@@ -13,7 +13,7 @@ for v1 make two triggers:
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr
+from ...schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr, v1_string_trigger_cntr
 
 class BaseTriggerNode(BaseNode):
     category = "trigger"
@@ -37,8 +37,20 @@ class v1Trigger2(BaseTriggerNode):
     description = "Emits { items: int[] }."
 
     async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
-        
+
         return self.emit("default", {"items": [{"value": 1}, {"value": 2}, {"value": 3}]})
+
+
+@register_node("v1_string_trigger")
+class v1StringTrigger(BaseTriggerNode):
+    contract = v1_string_trigger_cntr
+    label = "Trigger: string"
+    description = "Emits the string set in its config."
+    config_labels = {"sentence": "Text"}
+
+    async def execute(self, inputs={}, configs=None): # config carries the string to emit
+        cfg = self.parse_config(configs)              # SingleString(sentence=...)
+        return self.emit("default", {"sentence": cfg.sentence})
 
 
 

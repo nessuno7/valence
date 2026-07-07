@@ -10,7 +10,7 @@ from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraph_repo
 from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
-from app.cloud_storage.object_store import ObjectStore, get_object_store
+from app.workflow_engine.bindings.cloud_store import ObjectStore, get_graph_store
 from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
 from app.workflow_engine.nodes.catalog.registry import resolve
 from app.workflow_engine.nodes.file.file import BaseFileNode
@@ -84,7 +84,8 @@ def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: Objec
         filename=body.filename,
         content_type=body.content_type,
         size_bytes=body.size_bytes,
-        batch_id = batch_id
+        batch_id = batch_id,
+        bucket = client.bucket,
     )
 
     upload_url = client.presign_put(key, body.content_type)
@@ -97,11 +98,10 @@ def presign_upload(
     node_id: str,
     body: FileUploadRequest | FolderUploadRequest,
     db: Session = Depends(get_db),
-    client: ObjectStore = Depends(get_object_store),
 ):
     """Step 1: validate, reserve a 'pending' DB row, hand back a presigned PUT URL.
-    The frontend then PUTs the bytes straight to MinIO using `upload_url`."""
-    # first confirm that graph_id exists and node_id exixtx in graph_id. 
+    The frontend then PUTs the bytes straight to the graph's store using `upload_url`."""
+    # first confirm that graph_id exists and node_id exixtx in graph_id.
     # check for extension (pull allowed)
 
     graph_row = _get_graph_node(
@@ -110,6 +110,10 @@ def presign_upload(
         graph_id=graph_id,
         node_id=node_id
     )
+
+    # Option B: inputs go to THIS graph's store (default or the user's override), so the
+    # bytes land where the run's nodes will read them.
+    client = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
     node_cls = resolve(graph_row.nodes[node_id]["type"])
     if issubclass(node_cls, BaseFolderNode):
@@ -198,11 +202,10 @@ def complete_upload(
     node_id: str,
     file_id: str, # or batch id if node is folder Node
     db: Session = Depends(get_db),
-    client: ObjectStore = Depends(get_object_store),
 ):
     """Step 2: the frontend calls this after its PUT finishes. We verify the object
-    really landed in MinIO (HeadObject), then flip the row 'pending' -> 'uploaded'
-    with the server-verified size/etag."""
+    really landed in the graph's store (HeadObject), then flip the row 'pending' ->
+    'uploaded' with the server-verified size/etag."""
 
     # get folder req if it is folder, return a list
     graph_row = _get_graph_node(
@@ -211,6 +214,8 @@ def complete_upload(
         graph_id=graph_id,
         node_id=node_id
     )
+
+    client = get_graph_store(graph_row.resources, MOCK_USER_ID)
     
     if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
         batch_id = file_id
@@ -295,7 +300,6 @@ def get_current_file(
     graph_id: str,
     node_id: str,
     db: Session = Depends(get_db),
-    client: ObjectStore = Depends(get_object_store),
 ):
     """Return this node's current `uploaded` file as a FileRef, or null if none.
     Lets the frontend show 'uploaded: <name>' after a reload — the FileRef isn't
@@ -308,6 +312,8 @@ def get_current_file(
         graph_id=graph_id,
         node_id=node_id
     )
+
+    client = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
     if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
         try:

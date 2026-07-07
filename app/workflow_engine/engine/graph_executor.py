@@ -13,6 +13,7 @@ from collections import deque
 
 with workflow.unsafe.imports_passed_through():
     from ..core.graphs.graph_def import GraphDef
+    from ..core.binding import default_binding_pool
     from ..core.node import NodeDef
     from ..nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
@@ -146,7 +147,12 @@ class GraphExecutor(BaseExecutor):
 
     
     async def _initialize_inputs(self, inputs: dict[str, dict], graph_def: GraphDef):
-        self._graph_global_resources = graph_def.resources # in graph def intialized resource are exactly those of the graph def
+        # Inject the platform store as the fallback "store" binding, then let any
+        # explicit graph-level resource of the same alias override it. Not persisted
+        # (built here at run start), so it always tracks .env. Subgraphs inherit it
+        # via all_bindings, so this single injection covers the whole tree.
+        # NOTE: all default bindings are seeded here (single source of truth in core.binding)
+        self._graph_global_resources = default_binding_pool(graph_def.resources)
 
         self._run_id = workflow.info().workflow_id  # this IS the root run; children inherit it for file scoping
         self._initialize_all_dicts(graph_def)

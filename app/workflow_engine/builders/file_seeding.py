@@ -6,7 +6,7 @@ from app.workflow_engine.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.nodes.file.file import BaseFileNode
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from sqlalchemy.orm import Session
-from app.cloud_storage.object_store import ObjectStore
+from app.workflow_engine.bindings.cloud_store import ObjectStore
 import os
 
 class SeedError(Exception):

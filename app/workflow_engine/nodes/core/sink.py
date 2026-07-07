@@ -9,7 +9,7 @@ output schema: none, no zlots (output_slots = [])
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr
+from ...schemas.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr, v1_int_sink_cntr
 from ...schemas.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 
 class BaseSinkNode(BaseNode):
@@ -21,6 +21,7 @@ class BaseCloudSinkNode(BaseSinkNode):
     `dest_prefix` is server-seeded into config at run start (not user input), so
     the catalog suppresses its config form fields."""
     validate_config_at_build = False   # dest_prefix is server-seeded at run start
+    binding_kinds = {"store": "s3"}    # persists its input file to the graph object store
 
     @classmethod
     def catalog_extra(cls) -> dict:
@@ -80,9 +81,23 @@ class v1SentenceSink(BaseSinkNode):
         return {"sentence": sentence, "name": name}
 
 
+@register_node("v1_int_sink")
+class v1IntSink(BaseSinkNode):
+    contract = v1_int_sink_cntr
+    label = "Sink: int"
+    description = "Terminal node — prints a single int to backend stdout."
+
+    async def execute(self, inputs, configs=None):
+        value = self.parse_inputs(inputs)["default"].value
+        print(f"value: {value}")
+        # Terminal payload: the single int, shown to the user in the terminal.
+        return {"value": value}
+
+
 @register_node("v1_file_head_sink")
 class v1FileHeadSink(BaseSinkNode):
     contract = v1_file_head_sink_cntr
+    binding_kinds = {"store": "s3"}    # reads the uploaded file from the graph object store
     label = "Sink: file column head"
     description = "Reads a column from an uploaded CSV/XLS and prints its first N rows."
     config_labels = {"name": "Column name", "number": "Number of rows"}
@@ -93,7 +108,8 @@ class v1FileHeadSink(BaseSinkNode):
         file_ref = self.parse_inputs(inputs)["default"]   # FileRef from the file trigger
         cfg = self.parse_config(configs)                  # TriggerOutput: name=column, number=N
 
-        df = load_dataframe(file_ref)
+        store = self.get_resources("store")               # graph store (default MinIO unless overridden)
+        df = load_dataframe(file_ref, store)
         column, n = cfg.name, cfg.number
         require_column(df, column)
 
@@ -109,13 +125,10 @@ class v1FileDownloadSink(BaseCloudSinkNode):
     description = "Saves the incoming file to durable cloud storage (overwriting the previous output), making it downloadable."
 
     async def execute(self, inputs, configs=None):
-        # boto3 is non-deterministic / heavy → import lazily inside the activity.
-        from ....cloud_storage.object_store import get_object_store
-
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # OutputSinkConfig: dest_prefix (server-seeded)
 
-        store = get_object_store()
+        store = self.get_resources("store")          # graph store (default MinIO unless overridden)
         # Overwrite like uploads: clear any previous output for this node, then
         # copy the new file in. Server-side copy — no bytes through the activity.
         # dest_prefix is always a seeded "outputs/{graph_id}/{node_id}/" (never
@@ -152,12 +165,11 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
         import uuid
         import zipfile
         from app.core.config import settings
-        from ....cloud_storage.object_store import get_object_store
 
         folder: FolderRef = self.parse_inputs(inputs)["default"]   # FolderRef from upstream
         cfg = self.parse_config(configs)                           # OutputSinkConfig: dest_prefix (server-seeded)
 
-        store = get_object_store()
+        store = self.get_resources("store")          # graph store (default MinIO unless overridden)
 
         # Build the archive in memory. Each file is fetched in turn (one file held
         # at a time), but the finished zip is held whole for the upload — fine for

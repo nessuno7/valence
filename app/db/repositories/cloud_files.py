@@ -19,7 +19,8 @@ def save_file_req(
     filename: str,
     content_type: str,
     size_bytes: int,
-    batch_id: str | None
+    batch_id: str | None,
+    bucket: str,
 ) -> CloudFile:
     row = CloudFile(
         id = file_id,
@@ -27,7 +28,7 @@ def save_file_req(
         graph_id    = graph_id,
         node_id     = node_id,
         # status      = default= "pending"
-        # bucket      = default=settings.s3_bucket
+        bucket      = bucket,   # the graph's store bucket (default or the user's), not the column default
         key         = key,
         filename    = filename,
         content_type = content_type,

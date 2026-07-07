@@ -14,6 +14,7 @@ import {
 import type { GraphListItem } from "../api/types";
 import { loadCatalog } from "../nodes/catalog";
 import { deserializeGraph, useGraphStore } from "../store/useGraphStore";
+import { useBindingsStore } from "../store/useBindingsStore";
 
 export default function GraphActions() {
   const nodes = useGraphStore((s) => s.nodes);
@@ -27,9 +28,25 @@ export default function GraphActions() {
   const clearGraph = useGraphStore((s) => s.clearGraph);
   const setDirty = useGraphStore((s) => s.setDirty);
   const setValidationErrors = useGraphStore((s) => s.setValidationErrors);
+  const setWarnings = useGraphStore((s) => s.setWarnings);
   const setApiError = useGraphStore((s) => s.setApiError);
   const toPayload = useGraphStore((s) => s.toPayload);
   const bumpCatalogVersion = useGraphStore((s) => s.bumpCatalogVersion);
+  const graphResources = useGraphStore((s) => s.graphResources);
+  const setGraphStore = useGraphStore((s) => s.setGraphStore);
+  const setGraphResources = useGraphStore((s) => s.setGraphResources);
+
+  // Saved s3 credentials, for the graph-store picker. Load once on mount.
+  const loadBindings = useBindingsStore((s) => s.load);
+  const bindingsLoaded = useBindingsStore((s) => s.loaded);
+  const connections = useBindingsStore((s) => s.connections);
+  const s3Bindings = connections.filter((c) => c.kind === "s3"); // derive in render (stable selector)
+  const selectedStore = graphResources.store?.id
+    ? s3Bindings.find((b) => b.id === graphResources.store!.id)
+    : undefined;
+  useEffect(() => {
+    if (!bindingsLoaded) void loadBindings();
+  }, [bindingsLoaded, loadBindings]);
 
   const [graphList, setGraphList] = useState<GraphListItem[]>([]);
   const [subgraphList, setSubgraphList] = useState<GraphListItem[]>([]);
@@ -37,6 +54,8 @@ export default function GraphActions() {
   const [selectedSubToLoad, setSelectedSubToLoad] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Graph-store binding picker open/closed (mirrors the node binding-slot popover).
+  const [storeOpen, setStoreOpen] = useState(false);
 
   // Whether Save persists the canvas as a subgraph (reusable node) vs a runnable
   // graph. Follows the loaded kind so editing a loaded subgraph keeps the toggle on.
@@ -93,6 +112,7 @@ export default function GraphActions() {
     const local = clientChecks();
     if (local.length) {
       setValidationErrors(local);
+      setWarnings([]);
       return;
     }
     setSaving(true);
@@ -115,6 +135,7 @@ export default function GraphActions() {
         setLoadedGraph(res.id, res.name, nodes, edges, targetKind);
       }
       setValidationErrors(res.validation_errors ?? []);
+      setWarnings(res.warnings ?? []);
       setDirty(false);
       if (targetKind === "subgraph") await refreshCatalog();
       await refreshLists();
@@ -122,6 +143,7 @@ export default function GraphActions() {
       const e = toApiError(err);
       setApiError(e.message);
       setValidationErrors(e.validation_errors ?? []);
+      setWarnings([]);
     } finally {
       setSaving(false);
     }
@@ -135,7 +157,9 @@ export default function GraphActions() {
       const g = await getGraph(selectedToLoad);
       const { nodes: rfNodes, edges: rfEdges } = deserializeGraph(g.nodes, g.edges);
       setLoadedGraph(g.id, g.name, rfNodes, rfEdges, "graph");
+      setGraphResources(g.resources ?? {});   // reflect the saved graph store in the picker
       setValidationErrors(g.validation_errors ?? []);
+      setWarnings(g.warnings ?? []);
     } catch (err) {
       setApiError(toApiError(err).message);
     } finally {
@@ -152,6 +176,7 @@ export default function GraphActions() {
       const { nodes: rfNodes, edges: rfEdges } = deserializeGraph(g.nodes, g.edges);
       setLoadedGraph(g.id, g.name, rfNodes, rfEdges, "subgraph");
       setValidationErrors(g.validation_errors ?? []);
+      setWarnings(g.warnings ?? []);
     } catch (err) {
       setApiError(toApiError(err).message);
     } finally {
@@ -186,6 +211,65 @@ export default function GraphActions() {
           onChange={(e) => setGraphName(e.target.value)}
         />
       </label>
+
+      <div className="field">
+        <span>Object store (whole graph)</span>
+        {/* Same chip + popover picklist as a node's binding slot (BindingSlots),
+            with the platform default as the first item in the list. */}
+        <div className="pn-slot" style={{ alignSelf: "flex-start" }}>
+          <button
+            type="button"
+            className="pn-slot-tag"
+            title="Choose the object store for the whole graph"
+            onClick={() => setStoreOpen((o) => !o)}
+          >
+            <span className="pn-slot-kind">s3</span>
+            <span className="pn-slot-alias">
+              {selectedStore ? selectedStore.name : "Default (platform storage)"}
+            </span>
+          </button>
+          {storeOpen && (
+            <div className="pn-slot-pop" onClick={(e) => e.stopPropagation()}>
+              <div className="pn-slot-pop-head">
+                <strong>store</strong>
+              </div>
+              <ul className="pn-slot-picklist">
+                <li>
+                  <button
+                    type="button"
+                    className="pn-slot-pick"
+                    onClick={() => {
+                      setGraphStore(null);
+                      setStoreOpen(false);
+                    }}
+                  >
+                    Default (platform storage)
+                    {!selectedStore && <span className="pn-slot-pick-meta"> · current</span>}
+                  </button>
+                </li>
+                {s3Bindings.map((b) => (
+                  <li key={b.id}>
+                    <button
+                      type="button"
+                      className="pn-slot-pick"
+                      onClick={() => {
+                        setGraphStore(b.id);
+                        setStoreOpen(false);
+                      }}
+                    >
+                      {b.name}{" "}
+                      <span className="pn-slot-pick-meta">
+                        {b.kind === "s3" ? b.bucket : ""}
+                        {selectedStore?.id === b.id ? " · current" : ""}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
 
       <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <input

@@ -90,10 +90,20 @@ export default function BindingSlots({
                 {conn ? (
                   <dl className="pn-slot-details">
                     <div><dt>name</dt><dd>{conn.name}</dd></div>
-                    <div><dt>driver</dt><dd>{conn.dialect_driver}</dd></div>
-                    <div><dt>host</dt><dd>{conn.host}{conn.port != null ? `:${conn.port}` : ""}</dd></div>
-                    <div><dt>database</dt><dd>{conn.database}</dd></div>
-                    <div><dt>username</dt><dd>{conn.username}</dd></div>
+                    {conn.kind === "db" ? (
+                      <>
+                        <div><dt>driver</dt><dd>{conn.dialect_driver}</dd></div>
+                        <div><dt>host</dt><dd>{conn.host}{conn.port != null ? `:${conn.port}` : ""}</dd></div>
+                        <div><dt>database</dt><dd>{conn.database}</dd></div>
+                        <div><dt>username</dt><dd>{conn.username}</dd></div>
+                      </>
+                    ) : (
+                      <>
+                        <div><dt>bucket</dt><dd>{conn.bucket}</dd></div>
+                        <div><dt>endpoint</dt><dd>{conn.endpoint_url ?? "(AWS)"}</dd></div>
+                        <div><dt>region</dt><dd>{conn.region_name ?? "(default)"}</dd></div>
+                      </>
+                    )}
                   </dl>
                 ) : (
                   <div className="pn-slot-missing">
@@ -124,7 +134,7 @@ export default function BindingSlots({
                             setOpen(null);
                           }}
                         >
-                          {c.name} <span className="pn-slot-pick-meta">{c.dialect_driver}</span>
+                          {c.name} <span className="pn-slot-pick-meta">{c.kind === "db" ? c.dialect_driver : c.bucket}</span>
                         </button>
                       </li>
                     ))}

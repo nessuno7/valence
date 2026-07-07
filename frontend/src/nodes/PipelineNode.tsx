@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from "@xyflow/react";
-import { categoryColor, getSpec, type NodeSpec, type Port } from "./catalog";
+import { specColor, getSpec, type NodeSpec, type Port } from "./catalog";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
 import type { ResourceRef } from "../api/types";
@@ -174,7 +174,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
     ? "#dc2626"
     : data.runTint
       ? TINT[data.runTint]
-      : categoryColor(spec.category);
+      : specColor(spec);
   const borderWidth = selected ? 3 : isInvalid ? 3 : 2;
 
   return (
@@ -204,7 +204,7 @@ export default function PipelineNode({ id, data, selected }: NodeProps<PipelineN
           fontSize: 11,
           textTransform: "uppercase",
           letterSpacing: 0.4,
-          color: categoryColor(spec.category),
+          color: specColor(spec),
           fontWeight: 700,
           display: "flex",
           alignItems: "center",

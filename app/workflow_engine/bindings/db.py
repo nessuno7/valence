@@ -38,7 +38,6 @@ from ..core.binding import ResourceRef
 _engines: dict[str, object] = {}
 _lock = threading.Lock()
 
-
 def get_engine(conn_id: str, user_id: str):
     """Return the cached pooled `Engine` for a user's DB connection, building it once
     on first use. Safe to share across concurrent node activities — each `.connect()`
@@ -59,7 +58,7 @@ def _build_engine(conn_id: str, user_id: str):
     # only when we actually build an engine, not at import/registration time.
     from sqlalchemy import create_engine, URL
     from app.db.session import SessionLocal
-    from app.db.repositories.db_connections import get_db_conn, get_connection_secret
+    from app.db.repositories.resources.db_connections import get_db_conn, get_connection_secret
 
     # Read the credential row + decrypt the secret in one short-lived app-DB session.
     with SessionLocal() as db:
@@ -98,5 +97,5 @@ def db_ref_exists(ref: ResourceRef, user_id: str, db: Session) -> bool:
     # Does NOT open a connection to the target DB (that's the resolver's job at run
     # time). Reuses the store's user-scoped getter. Called from the builder (API
     # process) with a live session, so the lazy import here is already warm.
-    from app.db.repositories.db_connections import get_db_conn
+    from app.db.repositories.resources.db_connections import get_db_conn
     return get_db_conn(db, id=ref.id, user_id=user_id) is not None

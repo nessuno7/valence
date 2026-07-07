@@ -61,18 +61,23 @@ export function getSpec(type: string): NodeSpec | undefined {
   return SPEC_BY_TYPE[type];
 }
 
-// Category colors come from the backend node classes (NodeSpec.color), captured
-// per category in loadCatalog(). Color is uniform within a category (set on the
-// family base class), so a category->color map is enough. A category whose nodes
-// carry no color falls back to a stable hash of its name.
-const CATEGORY_COLORS: Record<string, string> = {};
+// Node colors come from the backend node classes (NodeSpec.color), resolved via
+// MRO so each node inherits its closest family base's color. Color is NOT uniform
+// within a category (e.g. file processors and llm processors are both "processor"
+// but differ), so resolve per node. A node/category with no color falls back to a
+// stable hash of the category name.
 const FALLBACK_PALETTE = ["#475569", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#ea580c"];
 
 export function categoryColor(category: Category): string {
-  if (CATEGORY_COLORS[category]) return CATEGORY_COLORS[category];
   let hash = 0;
   for (let i = 0; i < category.length; i++) hash = (hash * 31 + category.charCodeAt(i)) | 0;
   return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
+}
+
+// A node's own backend color, falling back to the category hash. Prefer this over
+// categoryColor for anything that renders a specific node.
+export function specColor(spec: NodeSpec): string {
+  return spec.color ?? categoryColor(spec.category);
 }
 
 type CatalogResponse = { categories: Category[]; nodes: NodeSpec[] };
@@ -93,7 +98,4 @@ export async function loadCatalog(): Promise<void> {
   CATEGORY_ORDER.splice(0, CATEGORY_ORDER.length, ...data.categories);
   for (const k of Object.keys(SPEC_BY_TYPE)) delete SPEC_BY_TYPE[k];
   for (const s of data.nodes) SPEC_BY_TYPE[s.type] = s;
-  // Capture backend-provided colors per category (see categoryColor).
-  for (const k of Object.keys(CATEGORY_COLORS)) delete CATEGORY_COLORS[k];
-  for (const s of data.nodes) if (s.color) CATEGORY_COLORS[s.category] = s.color;
 }

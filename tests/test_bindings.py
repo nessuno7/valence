@@ -3,7 +3,7 @@
 
   1. credential store   — encrypt/decrypt round-trip; repo stores ciphertext only;
                           the secret getter decrypts for the owner alone
-  2. /db-connections    — create/list/delete never leak the password
+  2. /resources/db-connections    — create/list/delete never leak the password
   3. resolver registry  — existence check (owned / bad id / unknown kind), kind
                           dispatch, and per-conn_id engine caching
   4. builder validation — a node binding a non-existent credential is rejected
@@ -18,15 +18,17 @@ import pytest
 
 from app.core.security import encrypt, decrypt
 from app.db.enums import Dialect
-from app.db.repositories import db_connections as repo
-from app.workflow_engine.core.binding import ResourceRef
+from app.db.repositories.resources import db_connections as repo
+from app.workflow_engine.core.binding import ResourceRef, default_binding_pool
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
+from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.bindings.registry import ref_exists, resolve_binding
 from app.workflow_engine.bindings import db as db_binding
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder
 from app.workflow_engine.nodes.catalog.registry import resolve
-from tests.helpers import no_subgraph_lookup
+from tests.helpers import no_subgraph_lookup, all_refs_valid
 
 USER = "user_dev_001"      # == MOCK_USER_ID, what the API + repo read
 OTHER = "user_other"
@@ -72,27 +74,27 @@ def test_secret_getter_decrypts_for_owner_only(db):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. /db-connections — the secret never leaves the server
+# 2. /resources/db-connections — the secret never leaves the server
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_router_create_and_list_never_expose_secret(client):
-    r = client.post("/db-connections", json=_CONN)
+    r = client.post("/resources/db-connections", json=_CONN)
     assert r.status_code == 200, r.text
     created = r.json()
     assert "password" not in created and "password_encrypted" not in created
     assert created["dialect_driver"] == "postgresql+psycopg2"
 
-    listed = client.get("/db-connections").json()
+    listed = client.get("/resources/db-connections").json()
     assert listed and all(
         "password" not in c and "password_encrypted" not in c for c in listed
     )
 
 
 def test_router_delete_round_trip(client):
-    cid = client.post("/db-connections", json=_CONN).json()["id"]
-    assert client.delete(f"/db-connections/{cid}").status_code == 200
-    assert client.get("/db-connections").json() == []
-    assert client.delete(f"/db-connections/{cid}").status_code == 404   # gone
+    cid = client.post("/resources/db-connections", json=_CONN).json()["id"]
+    assert client.delete(f"/resources/db-connections/{cid}").status_code == 200
+    assert client.get("/resources/db-connections").json() == []
+    assert client.delete(f"/resources/db-connections/{cid}").status_code == 404   # gone
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -155,12 +157,6 @@ def _sink_binding_errors(db, ref: ResourceRef) -> list[str]:
     return result.errors if isinstance(result, Err) else []
 
 
-def test_builder_rejects_undeclared_binding_slot(db):
-    # v1_sink declares no binding slots → any binding alias is a mistake.
-    errors = _sink_binding_errors(db, ResourceRef(kind="db", alias="x", id="whatever"))
-    assert any("has no binding slot 'x'" in e for e in errors), errors
-
-
 def test_builder_rejects_binding_kind_mismatch(db, monkeypatch):
     # Declare slot 'x' as an llm slot, then bind a db → kind mismatch.
     monkeypatch.setattr(resolve("v1_sink"), "binding_kinds", {"x": "llm"})
@@ -184,3 +180,62 @@ def test_builder_accepts_declared_matching_existing_binding(db, monkeypatch):
         ("binding slot" in e) or ("expects kind" in e) or ("No resource saved" in e)
         for e in errors
     ), errors
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. graph store binding — file nodes declare {"store": "s3"}; the builder resolves
+#    it against the effective pool (graph pool seeded like the API does), warns on a
+#    subgraph override, and skips the ownership check for the platform default.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _graph_errors(b: GraphBuilder) -> list[str]:
+    result = b.validate_with_errors()
+    return result.errors if isinstance(result, Err) else []
+
+
+def _file_graph(**bindings) -> GraphBuilder:
+    """A minimal file_trigger → file_head_sink graph. `bindings` seeds b._bindings,
+    mirroring how the API seeds the graph store pool."""
+    b = GraphBuilder(no_subgraph_lookup, all_refs_valid)
+    b._nodes = {
+        "t": NodeDef(id="t", type="v1_file_trigger"),
+        "sink": NodeDef(id="sink", type="v1_file_head_sink"),
+    }
+    b._edges = [EdgeDef(from_node_id="t", from_slot="default", to_node_id="sink", to_port="default")]
+    b._bindings = dict(bindings)
+    return b
+
+
+def test_missing_store_binding_errors():
+    # File sink requires an 's3' store, but the pool is empty (unseeded) → missing.
+    errors = _graph_errors(_file_graph())
+    assert any("missing required binding for slot 'store'" in e for e in errors), errors
+
+
+def test_wrong_kind_store_binding_errors():
+    # Pool binds 'store' to a db ref → kind mismatch against the file node's s3 slot.
+    errors = _graph_errors(_file_graph(store=ResourceRef(kind="db", alias="store", id="whatever")))
+    assert any("expects kind 's3'" in e and "got 'db'" in e for e in errors), errors
+
+
+def test_platform_default_store_needs_no_credential_row():
+    # Seeded with the platform default (id='default', a .env sentinel, not a DB row):
+    # the store slot resolves and is NOT rejected by the ownership check.
+    errors = _graph_errors(_file_graph(**default_binding_pool({})))
+    assert not any("store" in e for e in errors), errors
+
+
+def test_subgraph_overriding_store_warns():
+    # Parent uses the platform default store; the child subgraph binds a DIFFERENT s3
+    # store → a non-blocking conflict WARNING (not an error).
+    child = SubgraphDef(
+        nodes={"c": NodeDef(id="c", type="v1_proc_1")},
+        edges=[],
+        resources={"store": ResourceRef(kind="s3", alias="store", id="other-bucket")},
+    )
+    lookup = lambda sid: child if sid == "child-id" else None
+
+    b = GraphBuilder(lookup, all_refs_valid).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
+    b._bindings = default_binding_pool({})                 # parent store = platform default
+    b.validate_with_errors()
+    assert any("overrides inherited 'store'" in w for w in b._warnings), b._warnings

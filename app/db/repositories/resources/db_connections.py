@@ -10,10 +10,9 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from ..models import DatabaseConnection
-from ..enums import Dialect
-from ...core.security import encrypt, decrypt
-from app.workflow_engine.core.binding import ResourceRef
+from ...models import DatabaseConnection
+from ...enums import Dialect
+from ....core.security import encrypt, decrypt
 
 def save_db_conn(
     db: Session,

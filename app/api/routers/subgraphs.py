@@ -8,41 +8,47 @@ from app.db.repositories import subgraphs as subgraphs_repo
 from app.db.repositories.subgraphs import get_subgraph_def
 from app.api.deps import MOCK_USER_ID
 from app.api.routers._common import GraphPayload, validate_node_types
-from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
 from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
 from app.workflow_engine.builders.file_seeding import seed_graph
 from app.workflow_engine.bindings.registry import ref_exists
+from app.workflow_engine.bindings.cloud_store import get_graph_store
+from app.workflow_engine.core.binding import default_binding_pool
 
 
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> OkSubgraph | Err:
+def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> tuple[OkSubgraph | Err, list[str]]:
     b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
+    b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime
     # Seed the graph's own id into the ancestor path so a direct self-reference is
     # caught on the first save (otherwise the self-edge only surfaces on the second
     # update, once the stored copy already contains it).
     seen = (root_id,) if root_id else ()
     # SubgraphBuilder.validate_with_errors is the recursive function, so the hard
-    # errors are caught here at its top-level call (not inside the method).
+    # errors are caught here at its top-level call (not inside the method). It returns
+    # OkSubgraph|Err; warnings ride on the builder instance. The hard-error branches
+    # carry no warnings.
     try:
-        return b.validate_with_errors(seen)
+        return b.validate_with_errors(seen), b._warnings
     except SubgraphCycleError as e:
-        return Err([f"Subgraph cycle: {' -> '.join(e.cycle)}"])
+        return Err([f"Subgraph cycle: {' -> '.join(e.cycle)}"]), []
     except SubgraphNotFoundError as e:
-        return Err([f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"])
+        return Err([f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"]), []
 
 
-def _file_warnings(graph_def: SubgraphDef, db: Session, store: ObjectStore, *, graph_id: str, user_id: str = MOCK_USER_ID) -> list[str]:
+def _file_warnings(graph_def: SubgraphDef, db: Session, *, graph_id: str, user_id: str = MOCK_USER_ID) -> list[str]:
     """Non-blocking readiness check: same file logic as the get_subgraph activity,
     but it collects warnings instead of raising. Kept OUT of validation_errors so a
     missing/expired upload never flips the subgraph invalid (mapping=None) — it's
     run-time readiness, not a structural defect. Stale rows are pruned (mirrors the
     GET /files endpoint) so a re-upload is requested cleanly."""
-    
+
+    # Check readiness against the graph's own store (default or the user's override).
+    store = get_graph_store(graph_def.resources, MOCK_USER_ID)
     warnings: list[str] = seed_graph(
                             db=db,
                             client=store,
@@ -67,14 +73,16 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
 
 
 @router.post("/", status_code=201)
-def create_graph(body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
+def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
-    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db))
+    validation, build_warnings = _check_structure(graph_def, db=db)
+    validation_errors = _apply_validation(graph_def, validation)
     row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     # Uploads are keyed by the subgraph id, which only exists after save → check now.
-    file_warnings = _file_warnings(graph_def, db, store, graph_id=row.id)
-    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    file_warnings = _file_warnings(graph_def, db, graph_id=row.id)
+    warnings = build_warnings + file_warnings
+    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.get("/")
@@ -84,28 +92,32 @@ def list_graphs(db: Session = Depends(get_db)):
 
 
 @router.get("/{graph_id}")
-def get_graph(graph_id: str, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
+def get_graph(graph_id: str, db: Session = Depends(get_db)):
     row = subgraphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources)
-    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
+    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id)
+    validation_errors = _apply_validation(graph_def, validation)
 
-    file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
-    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id)
+    warnings = build_warnings + file_warnings
+    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.put("/{graph_id}")
-def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db), store: ObjectStore = Depends(get_object_store)):
+def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes)
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
-    validation_errors = _apply_validation(graph_def, _check_structure(graph_def, db=db, root_id=graph_id))
+    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id)
+    validation_errors = _apply_validation(graph_def, validation)
 
     row = subgraphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    file_warnings = _file_warnings(graph_def, db, store, graph_id=graph_id)
-    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "file_warnings": file_warnings}
+    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id)
+    warnings = build_warnings + file_warnings
+    return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.delete("/{graph_id}", status_code=204)

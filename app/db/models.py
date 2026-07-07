@@ -15,7 +15,7 @@ class GraphDefinition(Base):
     name        = Column(String, nullable=False)
     nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
     edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
-    resources = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
+    resources   = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -28,7 +28,7 @@ class SubgraphDefinition(Base):
     name        = Column(String, nullable=False)
     nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
     edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
-    resources = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
+    resources   = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
     mapping     = Column(JSON, nullable=True) # when null it means that it validated with errors
@@ -100,6 +100,32 @@ class DatabaseConnection(Base):
     # SSL/connect args, schema, timeouts, etc. Encrypt at the service layer if it
     # ever carries cert/key material.
     options  = Column(JSON, nullable=True)
+
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class CloudService(Base):
+    """A user's S3-compatible object-store credential. Ciphertext-only for the
+    secret key — the plaintext never leaves this table (encrypt/decrypt in the
+    repo layer, key from core.security). Row id is the ResourceRef target for a
+    kind="s3" binding."""
+    __tablename__ = "cloud_service"
+
+    id       = Column(String, primary_key=True)          # uuid; the ResourceRef target
+    user_id  = Column(String, nullable=False, index=True)
+    name     = Column(String, nullable=False)            # human label ("My AWS")
+
+    # ── non-secret metadata (safe to show read-only in the UI) ──
+    aws_access_key_id = Column(String, nullable=False)   # public identifier, like a username
+    bucket            = Column(String, nullable=False)   # target bucket — S3 analog of DatabaseConnection.database
+    endpoint_url      = Column(String, nullable=True)    # None → real AWS; set for MinIO/S3-compatible
+    region_name       = Column(String, nullable=True)    # None → boto3 default
+    public_endpoint_url = Column(String, nullable=True)    # browser-facing presign endpoint; None → falls back to endpoint_url
+    
+    # ── secret ──
+    # Ciphertext only. Encrypt on write, decrypt only in the runtime resolver.
+    aws_secret_access_key_encrypted = Column(String, nullable=False)
 
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

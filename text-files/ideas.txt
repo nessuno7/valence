@@ -94,7 +94,7 @@ caso reale:
 
 19- (DONE) AI API (with logging through langfuse)
 
-20- map() node for file
+20- (DONE) map() node for file
     function
 
     ADD THSE TESTS:
@@ -104,11 +104,14 @@ caso reale:
 21- db injection + other 
     db: remote
     file storage: cloud vs in-memory (servside memory)
-    LLM provider (operouter vs direct claude vs openAI call)
+    LLM provider operouter modesl + own API key along with langfuse client
     
+    fix frontend -> graph seeding should same style as normal seeding
 
 
 21- user node creator
+
+refactrong chnage: move node contract declaration to schemas (eg for DB query node)
 
 xx- web scraping with SearXNG (connect MCP with openclaw)
 

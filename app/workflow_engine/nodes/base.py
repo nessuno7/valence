@@ -24,6 +24,7 @@ class BaseNode(ABC):
     # catalog (GET /node-types) so the frontend renders one picker per slot, filtered
     # to the slot's kind. Empty ⇒ the node takes no bindings. Kinds must be ones
     # registered in bindings/registry.py.
+    
     binding_kinds: dict[str, str] = {}
 
     # Whether the builder validates this node's `config` against its contract at
@@ -107,7 +108,7 @@ class BaseNode(ABC):
     # blocking/CPU work (boto3, pandas, a sync DB driver) — node_runner offloads those
     # to a thread automatically, so no node ever needs its own asyncio.to_thread.
     @abstractmethod
-    async def execute(self, inputs: dict, configs: dict | None, bindings: dict | None) -> dict:
+    async def execute(self, inputs: dict, configs: dict | None) -> dict:
         # check that output follows the structure of output schema
         ...
         

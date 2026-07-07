@@ -1,5 +1,7 @@
 import axios, { AxiosError } from "axios";
 import type {
+  CloudService,
+  CloudServiceCreate,
   DbConnection,
   DbConnectionCreate,
   FileRef,
@@ -112,21 +114,35 @@ export async function deleteSubgraph(id: string): Promise<void> {
   await http.delete(`/subgraphs/${id}`);
 }
 
-// ── Resource bindings: credential store (/db-connections) ──────────
-// The password is sent plaintext once on create, encrypted server-side, and is
-// NEVER returned — every read shape (DbConnection) omits it.
+// ── Resource bindings: credential stores (/resources/*) ────────────
+// The secret is sent plaintext once on create, encrypted server-side, and is
+// NEVER returned — every read shape omits it. Each kind has its own subroute.
 export async function listDbConnections(): Promise<DbConnection[]> {
-  const r = await http.get<DbConnection[]>("/db-connections");
+  const r = await http.get<DbConnection[]>("/resources/db-connections");
   return r.data;
 }
 
 export async function createDbConnection(body: DbConnectionCreate): Promise<DbConnection> {
-  const r = await http.post<DbConnection>("/db-connections", body);
+  const r = await http.post<DbConnection>("/resources/db-connections", body);
   return r.data;
 }
 
 export async function deleteDbConnection(id: string): Promise<void> {
-  await http.delete(`/db-connections/${id}`);
+  await http.delete(`/resources/db-connections/${id}`);
+}
+
+export async function listCloudServices(): Promise<CloudService[]> {
+  const r = await http.get<CloudService[]>("/resources/cloud-services");
+  return r.data;
+}
+
+export async function createCloudService(body: CloudServiceCreate): Promise<CloudService> {
+  const r = await http.post<CloudService>("/resources/cloud-services", body);
+  return r.data;
+}
+
+export async function deleteCloudService(id: string): Promise<void> {
+  await http.delete(`/resources/cloud-services/${id}`);
 }
 
 // ── Runs ───────────────────────────────────────────────────────────

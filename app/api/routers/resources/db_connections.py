@@ -1,4 +1,4 @@
-# app/api/routers/db_connections.py
+# app/api/routers/resources/db_connections.py
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import MOCK_USER_ID
 from app.db.session import get_db
 from app.db.enums import Dialect
-from app.db.repositories import db_connections as repo
+from app.db.repositories.resources import db_connections as repo
 
 
 class DbConnectionCreate(BaseModel):

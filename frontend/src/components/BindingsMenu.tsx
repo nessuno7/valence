@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useBindingsStore } from "../store/useBindingsStore";
-import type { DbConnectionCreate, Dialect } from "../api/types";
+import type { CloudServiceCreate, DbConnectionCreate, Dialect } from "../api/types";
 
 // ── Per-kind create form definitions ───────────────────────────────
 // One entry per binding kind. Adding a kind = adding an entry here (+ a backend
@@ -28,6 +28,17 @@ const KIND_FORMS: Record<string, { label: string; fields: FieldDef[] }> = {
       { name: "database", label: "Database", type: "text", required: true },
       { name: "username", label: "Username", type: "text", required: true },
       { name: "password", label: "Password", type: "password", required: true },
+    ],
+  },
+  s3: {
+    label: "Object store (S3)",
+    fields: [
+      { name: "name", label: "Name", type: "text", required: true, placeholder: "My AWS" },
+      { name: "bucket", label: "Bucket", type: "text", required: true, placeholder: "my-bucket" },
+      { name: "aws_access_key_id", label: "Access key ID", type: "text", required: true },
+      { name: "aws_secret_access_key", label: "Secret access key", type: "password", required: true },
+      { name: "endpoint_url", label: "Endpoint URL", type: "text", placeholder: "(blank → real AWS; set for MinIO/R2)" },
+      { name: "region_name", label: "Region", type: "text", placeholder: "(blank → default)" },
     ],
   },
 };
@@ -88,17 +99,30 @@ export default function BindingsMenu() {
     }
     setSaving(true);
     setFormError(null);
-    // Only "db" exists; build its typed payload from the form strings.
-    const body: DbConnectionCreate = {
-      name: form.name.trim(),
-      dialect: form.dialect as Dialect,
-      host: form.host.trim(),
-      database: form.database.trim(),
-      username: form.username.trim(),
-      password: form.password,
-      port: form.port?.trim() ? Number(form.port) : null,
-    };
-    const saved = await create(body);
+    // Build the kind's typed payload from the form strings, then dispatch.
+    let saved;
+    if (kind === "db") {
+      const body: DbConnectionCreate = {
+        name: form.name.trim(),
+        dialect: form.dialect as Dialect,
+        host: form.host.trim(),
+        database: form.database.trim(),
+        username: form.username.trim(),
+        password: form.password,
+        port: form.port?.trim() ? Number(form.port) : null,
+      };
+      saved = await create("db", body);
+    } else {
+      const body: CloudServiceCreate = {
+        name: form.name.trim(),
+        bucket: form.bucket.trim(),
+        aws_access_key_id: form.aws_access_key_id.trim(),
+        aws_secret_access_key: form.aws_secret_access_key,
+        endpoint_url: form.endpoint_url?.trim() || null,
+        region_name: form.region_name?.trim() || null,
+      };
+      saved = await create("s3", body);
+    }
     setSaving(false);
     if (saved) setStep({ view: "list" });
     else setFormError(useBindingsStore.getState().error ?? "Failed to save");
@@ -128,15 +152,16 @@ export default function BindingsMenu() {
                       <span className="bindings-kind-badge">{c.kind}</span>
                       <span className="bindings-row-name">{c.name}</span>
                       <span className="bindings-row-meta">
-                        {c.dialect_driver} · {c.username}@{c.host}
-                        {c.port != null ? `:${c.port}` : ""}/{c.database}
+                        {c.kind === "db"
+                          ? `${c.dialect_driver} · ${c.username}@${c.host}${c.port != null ? `:${c.port}` : ""}/${c.database}`
+                          : `s3 · ${c.bucket}${c.endpoint_url ? ` @ ${c.endpoint_url}` : " (AWS)"}`}
                       </span>
                     </div>
                     <button
                       type="button"
                       className="bindings-del"
                       title="Delete binding"
-                      onClick={() => void remove(c.id)}
+                      onClick={() => void remove(c.id, c.kind)}
                     >
                       Delete
                     </button>

@@ -89,6 +89,19 @@ v1_user_input_multiplier = NodeContract(
 class SingleString(BaseModel):
     sentence: str
 
+# Config-driven string trigger (core/trigger.py) + single-int sink (core/sink.py).
+# The trigger's string is set in config at build time; the sink just prints one int.
+v1_string_trigger_cntr = NodeContract(
+    input_ports={},
+    output_slots={"default": SingleString},
+    config_schema=SingleString,          # the string is supplied in the node's config
+)
+
+v1_int_sink_cntr = NodeContract(
+    input_ports={"default": IntBox},     # a single boxed int
+    output_slots={},
+)
+
 # Single source of truth for the selectable LLM model *names*. Lives here (a
 # sandbox-safe module) rather than in langfuse_client, which pulls in pydantic_ai/
 # langfuse and must not load in the Temporal workflow sandbox. langfuse_client

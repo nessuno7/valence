@@ -12,7 +12,6 @@ from functools import partial
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
-from app.cloud_storage.object_store import ObjectStore, get_object_store
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
@@ -22,6 +21,7 @@ from app.workflow_engine.engine.input_class.executor_input import BaseExecutorIn
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
+from app.workflow_engine.bindings.cloud_store import get_graph_store
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -160,13 +160,16 @@ async def start_run(
     graph_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    client: ObjectStore = Depends(get_object_store),
 ):
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if graph_row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
 
     graph_def = GraphDef(nodes=graph_row.nodes, edges=graph_row.edges, resources=graph_row.resources)
+
+    # Seed/stage against THIS graph's store (default or the user's override), so inputs
+    # land in the same store the nodes will read/write.
+    store = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
     b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
@@ -177,7 +180,7 @@ async def start_run(
     try:
         seed_graph(
             db=db,
-            client=client,
+            client=store,
             graph_def=graph_def,
             graph_id=graph_id,
             user_id=MOCK_USER_ID
@@ -253,10 +256,15 @@ async def download_output(
     node_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    store: ObjectStore = Depends(get_object_store),
 ):
-    if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is None:
+    run = workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id)
+    if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
+
+    # Presign against the run's graph store (default or the user's override) — where
+    # the sink actually wrote the output.
+    graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=run.graph_id)
+    store = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
     client = _get_client(request)
     handle = client.get_workflow_handle(workflow_id)

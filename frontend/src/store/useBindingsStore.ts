@@ -3,14 +3,27 @@ import {
   listDbConnections,
   createDbConnection,
   deleteDbConnection,
+  listCloudServices,
+  createCloudService,
+  deleteCloudService,
 } from "../api/client";
 import { toApiError } from "../api/client";
-import type { DbConnection, DbConnectionCreate } from "../api/types";
+import type {
+  CloudService,
+  CloudServiceCreate,
+  DbConnection,
+  DbConnectionCreate,
+} from "../api/types";
 
-// A saved credential, tagged with its binding `kind` so a node slot can filter to
-// the connections it accepts. The list endpoint only returns DB connections today,
-// so every row is kind "db"; when more kinds land, load() tags each accordingly.
-export type SavedBinding = DbConnection & { kind: string };
+// A saved credential, tagged with its binding `kind` so a node slot / graph picker
+// can filter to the ones it accepts. Discriminated on `kind` — each kind carries
+// its own read shape. Adding a kind = a new arm here + its list/create/delete calls.
+export type SavedBinding =
+  | ({ kind: "db" } & DbConnection)
+  | ({ kind: "s3" } & CloudService);
+
+// Create payloads, keyed by kind. Keeps `create` typed without a giant union.
+export type CreateBody = { db: DbConnectionCreate; s3: CloudServiceCreate };
 
 type BindingsState = {
   connections: SavedBinding[];
@@ -23,10 +36,10 @@ type BindingsState = {
   closeMenu: () => void;
 
   load: () => Promise<void>;
-  create: (body: DbConnectionCreate) => Promise<SavedBinding | null>;
-  remove: (id: string) => Promise<void>;
+  create: <K extends keyof CreateBody>(kind: K, body: CreateBody[K]) => Promise<SavedBinding | null>;
+  remove: (id: string, kind: SavedBinding["kind"]) => Promise<void>;
 
-  // Connections matching a slot's declared kind (for the node-slot picker).
+  // Connections matching a slot's declared kind (for the node-slot / graph picker).
   byKind: (kind: string) => SavedBinding[];
   byId: (id: string) => SavedBinding | undefined;
 };
@@ -42,17 +55,23 @@ export const useBindingsStore = create<BindingsState>((set, get) => ({
 
   load: async () => {
     try {
-      const rows = await listDbConnections();
-      set({ connections: rows.map((r) => ({ ...r, kind: "db" })), loaded: true, error: null });
+      const [dbs, stores] = await Promise.all([listDbConnections(), listCloudServices()]);
+      const connections: SavedBinding[] = [
+        ...dbs.map((r): SavedBinding => ({ kind: "db", ...r })),
+        ...stores.map((r): SavedBinding => ({ kind: "s3", ...r })),
+      ];
+      set({ connections, loaded: true, error: null });
     } catch (e) {
       set({ error: toApiError(e).message, loaded: true });
     }
   },
 
-  create: async (body) => {
+  create: async (kind, body) => {
     try {
-      const row = await createDbConnection(body);
-      const saved: SavedBinding = { ...row, kind: "db" };
+      const saved: SavedBinding =
+        kind === "db"
+          ? { kind: "db", ...(await createDbConnection(body as DbConnectionCreate)) }
+          : { kind: "s3", ...(await createCloudService(body as CloudServiceCreate)) };
       set((s) => ({ connections: [...s.connections, saved], error: null }));
       return saved;
     } catch (e) {
@@ -61,9 +80,10 @@ export const useBindingsStore = create<BindingsState>((set, get) => ({
     }
   },
 
-  remove: async (id) => {
+  remove: async (id, kind) => {
     try {
-      await deleteDbConnection(id);
+      if (kind === "db") await deleteDbConnection(id);
+      else await deleteCloudService(id);
       set((s) => ({ connections: s.connections.filter((c) => c.id !== id) }));
     } catch (e) {
       set({ error: toApiError(e).message });

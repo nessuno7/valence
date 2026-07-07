@@ -46,6 +46,28 @@ export type DbConnection = {
   options: Record<string, unknown> | null;
 };
 
+// ── Resource bindings: object store (/resources/cloud-services) ─────
+// kind "s3". What the create form sends — PLAINTEXT secret key, encrypted
+// server-side and never returned. Mirrors CloudServiceCreate.
+export type CloudServiceCreate = {
+  name: string;
+  aws_access_key_id: string;
+  aws_secret_access_key: string;
+  bucket: string;
+  endpoint_url?: string | null;   // null → real AWS
+  region_name?: string | null;    // null → boto3 default
+};
+
+// What GET/POST return — mirrors CloudServiceRead. No secret field.
+export type CloudService = {
+  id: string;
+  name: string;
+  aws_access_key_id: string;
+  bucket: string;
+  endpoint_url: string | null;
+  region_name: string | null;
+};
+
 export type EdgeDef = {
   from_node_id: string;
   from_slot: string;
@@ -62,6 +84,9 @@ export type GraphPayload = {
   name: string;
   nodes: Record<string, NodeDef>;
   edges: EdgeDef[];
+  // Graph-level bindings (alias -> ResourceRef), e.g. {"store": <s3 ref>}. Absent
+  // means the graph uses the platform defaults. Mirrors GraphPayload.resources.
+  resources?: Record<string, ResourceRef>;
 };
 
 export type GraphSaveResponse = {
@@ -69,6 +94,9 @@ export type GraphSaveResponse = {
   name: string;
   valid: boolean;
   validation_errors: string[];
+  // Non-blocking findings (e.g. a node/subgraph bound to a different object store
+  // than the rest of the graph). The graph is still valid; these are advisory.
+  warnings: string[];
 };
 
 export type GraphListItem = {
@@ -85,6 +113,10 @@ export type GraphFull = {
   created_at: string;
   valid: boolean;
   validation_errors: string[];
+  warnings: string[];              // advisory, non-blocking (see GraphSaveResponse)
+  // Graph-level bindings (alias -> ResourceRef). Absent/empty when the graph uses
+  // platform defaults. Requires the backend GET to echo row.resources.
+  resources?: Record<string, ResourceRef>;
 };
 
 export type RunStartResponse = {

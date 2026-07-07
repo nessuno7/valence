@@ -33,7 +33,10 @@ class SubgraphBuilder(BaseBuilder):
         for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
-                match self.build_subgraph(node_def, _seen).validate_with_errors(_seen + (node_def.config["subgraph_id"],)):
+                sub_builder = self.build_subgraph(node_def, _seen)
+                result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
+                self._warnings.extend(sub_builder._warnings)
+                match result:
                     case OkSubgraph(schema, _):
                         self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
                         self._all_output_schemas[node_id] = schema.external_output_slots
@@ -50,7 +53,10 @@ class SubgraphBuilder(BaseBuilder):
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
                 input_ports = {port: False for port in node_type.contract.input_ports}
                 output_slots = {slot: False for slot in node_type.contract.output_slots}
-                match self.build_subgraph(node_def, _seen).validate_with_errors(_seen + (node_def.config["subgraph_id"],)):
+                sub_builder = self.build_subgraph(node_def, _seen)
+                result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
+                self._warnings.extend(sub_builder._warnings)
+                match result:
                     case OkSubgraph(schema, _):
                         if len(schema.external_output_slots) != 1:
                             return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
@@ -142,7 +148,7 @@ class SubgraphBuilder(BaseBuilder):
 
     def validate(self) -> bool:
         match self.validate_with_errors():
-            case Err(errors):
+            case Err(_):
                 return False
             case OkSubgraph(_, _):
                 return True

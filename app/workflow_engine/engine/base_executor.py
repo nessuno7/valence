@@ -25,7 +25,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
     from ..activities.get_subgraph import get_subgraph
-    from ..core.binding import ResourceRef
+    from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
@@ -185,9 +185,13 @@ class BaseExecutor(ABC):
     async def _cleanup_files(self):
         if not self.IS_SUBGRAPH:
             try:
+                # Delete intermediates from THIS graph's store (default or the user's
+                # override), not a hardcoded default — otherwise a non-default graph's
+                # scratch files never get reaped.
+                store_ref = self._graph_global_resources.get(DEFAULT_S3_REF.alias, DEFAULT_S3_REF)
                 await workflow.execute_activity(
                     cleanup_run_files,
-                    args=[workflow.info().workflow_id],
+                    args=[workflow.info().workflow_id, store_ref.id, self._user_id],
                     start_to_close_timeout=timedelta(seconds=30),
                     retry_policy=RetryPolicy(maximum_attempts=1),
                 )
@@ -250,7 +254,7 @@ class BaseExecutor(ABC):
             subgraph_inputs=inputs[node_def.id],
             previous_subgraphs=self._previous_subgraphs,
             graph_root_node_id=node_def.id,
-            all_bindings = self._previous_subgraphs[node_def.config["subgraph_id"]].resources | self._graph_global_resources # TODO: check this is the correct order of concatenation
+            all_bindings = self._graph_global_resources | self._previous_subgraphs[node_def.config["subgraph_id"]].resources | node_def.bindings # TODO: check this is the correct order of concatenation
         )
 
         handle = await workflow.start_child_workflow(
@@ -281,7 +285,7 @@ class BaseExecutor(ABC):
         handles: list[ChildWorkflowHandle] = []
         
         # NOTE: in map node the order of binding dominance is map node bindings -> subgraph ref bindings -> parebnt workflow bindings
-        bindings = node_def.bindings | sub_def.resources | self._graph_global_resources
+        bindings =  self._graph_global_resources | sub_def.resources | node_def.bindings
         
         for i, item in enumerate(coll["items"]):
             handle = await workflow.start_child_workflow( # start all the handles

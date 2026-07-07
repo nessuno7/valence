@@ -11,31 +11,36 @@ from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.db.repositories.subgraphs import get_subgraph_def
 from app.workflow_engine.bindings.registry import ref_exists
+from app.workflow_engine.core.binding import default_binding_pool
 
 router = APIRouter(prefix="/graphs", tags=["graphs"])
 
 
-def _errors(result) -> list[str]:
-    """validate_with_errors returns an Ok/Err; these graph endpoints only need the
-    flat error list (Ok → valid → no errors)."""
-    return result.errors if isinstance(result, Err) else []
+def _validate(b: GraphBuilder) -> tuple[list[str], list[str]]:
+    """Run the builder → (errors, warnings). validate_with_errors returns Ok|Err;
+    warnings are collected on the builder instance and read alongside, regardless
+    of validity."""
+    result = b.validate_with_errors()
+    errors = result.errors if isinstance(result, Err) else []
+    return errors, b._warnings
 
 
-def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_ID) -> tuple[bool, list[str]]:
+def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_ID) -> tuple[bool, list[str], list[str]]:
     b = GraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
-    errors = _errors(b.validate_with_errors())
-    return not errors, errors
+    b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime graph_executor
+    errors, warnings = _validate(b)
+    return not errors, errors, warnings
 
 
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes)
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
-    valid, validation_errors = _check_structure(graph_def, db)
+    valid, validation_errors, warnings = _check_structure(graph_def, db)
     row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.get("/")
@@ -51,8 +56,8 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = GraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources)
 
-    valid, validation_errors = _check_structure(graph_def, db)
-    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors}
+    valid, validation_errors, warnings = _check_structure(graph_def, db)
+    return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": valid, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.put("/{graph_id}")
@@ -68,19 +73,20 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
-    validation_errors = _errors(b.validate_with_errors())
+    b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime graph_executor
+    validation_errors, warnings = _validate(b)
     if b.prune_dead_edges():
         graph_def.edges = b._edges
         b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
         b._nodes = graph_def.nodes
         b._edges = graph_def.edges
-        validation_errors = _errors(b.validate_with_errors())
+        validation_errors, warnings = _validate(b)
     valid = not validation_errors
 
     row = graphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    return {"id": row.id, "name": row.name, "edges": row.edges, "valid": valid, "validation_errors": validation_errors}
+    return {"id": row.id, "name": row.name, "edges": row.edges, "valid": valid, "validation_errors": validation_errors, "warnings": warnings}
 
 
 @router.delete("/{graph_id}", status_code=204)

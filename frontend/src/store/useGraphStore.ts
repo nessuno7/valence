@@ -63,12 +63,18 @@ type StoreState = {
   graphName: string;
   selectedNodeId: string | null;
 
+  // Graph-level bindings (alias -> ResourceRef). Today just an optional "store"
+  // (kind "s3") binding the whole graph's file I/O to a saved object store; absent
+  // ⇒ the backend injects the platform default store.
+  graphResources: Record<string, ResourceRef>;
+
   // True when the in-memory graph has payload-affecting edits (nodes/edges/
   // config/name) that haven't been persisted via save. Pure view changes
   // (node moves, selection, port swap) do NOT set it.
   dirty: boolean;
 
   validationErrors: string[];
+  warnings: string[];              // advisory, non-blocking findings from save/load
   apiError: string | null;
   // Bumped after the node catalog is refetched (e.g. a subgraph was created/
   // deleted) so catalog-driven views (Palette) re-render off the new module state.
@@ -96,6 +102,11 @@ type StoreState = {
 
   // graph-level
   setGraphName: (name: string) => void;
+  // Bind the whole graph's object store to a saved s3 credential (id), or null to
+  // fall back to the platform default. Writes/clears graphResources["store"].
+  setGraphStore: (id: string | null) => void;
+  // Replace the whole graph-level resource pool (used when loading a graph).
+  setGraphResources: (resources: Record<string, ResourceRef>) => void;
   setLoadedGraph: (
     id: string,
     name: string,
@@ -106,6 +117,7 @@ type StoreState = {
   clearGraph: () => void;
   setDirty: (dirty: boolean) => void;
   setValidationErrors: (errors: string[]) => void;
+  setWarnings: (warnings: string[]) => void;
   setApiError: (msg: string | null) => void;
   bumpCatalogVersion: () => void;
 
@@ -169,8 +181,10 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   loadedKind: "graph",
   graphName: "",
   selectedNodeId: null,
+  graphResources: {},
   dirty: false,
   validationErrors: [],
+  warnings: [],
   apiError: null,
   catalogVersion: 0,
   run: initialRun,
@@ -271,6 +285,16 @@ export const useGraphStore = create<StoreState>((set, get) => ({
 
   setGraphName: (name) => set({ graphName: name, dirty: true }),
 
+  setGraphStore: (id) =>
+    set((s) => {
+      const graphResources = { ...s.graphResources };
+      if (id === null) delete graphResources.store;
+      else graphResources.store = { kind: "s3", alias: "store", id };
+      return { graphResources, dirty: true };
+    }),
+
+  setGraphResources: (resources) => set({ graphResources: resources }),
+
   setLoadedGraph: (id, name, nodes, edges, kind = "graph") =>
     set({
       loadedGraphId: id,
@@ -281,6 +305,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       selectedNodeId: null,
       dirty: false,
       validationErrors: [],
+      warnings: [],
       apiError: null,
       run: initialRun,
     }),
@@ -293,14 +318,17 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       loadedKind: "graph",
       graphName: "",
       selectedNodeId: null,
+      graphResources: {},
       dirty: false,
       validationErrors: [],
+      warnings: [],
       apiError: null,
       run: initialRun,
     }),
 
   setDirty: (dirty) => set({ dirty }),
   setValidationErrors: (errors) => set({ validationErrors: errors }),
+  setWarnings: (warnings) => set({ warnings }),
   setApiError: (msg) => set({ apiError: msg }),
   bumpCatalogVersion: () => set((s) => ({ catalogVersion: s.catalogVersion + 1 })),
 
@@ -388,7 +416,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
   closeInputModal: () => set({ inputModalNodeId: null }),
 
   toPayload: () => {
-    const { nodes, edges, graphName } = get();
+    const { nodes, edges, graphName, graphResources } = get();
     const nodeDict: Record<string, NodeDef> = {};
     for (const n of nodes) {
       nodeDict[n.id] = {
@@ -409,7 +437,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
         to_node_id: e.target,
         to_port: e.targetHandle as string,
       }));
-    return { name: graphName, nodes: nodeDict, edges: edgeList };
+    return { name: graphName, nodes: nodeDict, edges: edgeList, resources: graphResources };
   },
 }));
 

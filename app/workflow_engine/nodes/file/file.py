@@ -19,6 +19,14 @@ class BaseFileNode(BaseNode):
         # form, so suppress configFields and advertise the accepted formats.
         return {"fileInput": True, "supportedFormats": cls.supported_formats, "configFields": []}
 
+
+class BaseFileProcessorNode(BaseProcessorNode):
+    """A processor that reads/writes files against the graph object store, so it binds
+    the graph 'store' (s3). NOT a BaseFileNode — that marker wires in the upload UI and
+    start-run seeding; these nodes consume an upstream file and emit a new one."""
+    color = "#0d9488"                  # file-processor teal — distinct from file input (#0e7490) and folder (#b45309)
+    binding_kinds = {"store": "s3"}
+
 # this way validation becomes: if issubclass of BaseFileNode: is there a file uploaded for this nodeid?
 # this means that file node is used just for file input
 @register_node("v1_file_trigger") 
@@ -43,7 +51,7 @@ class v1FileTrigger(BaseFileNode, BaseTriggerNode):
 # upload UI + start_run validation + catalog special-case. This node consumes an
 # upstream file and produces a new one.
 @register_node("v1_file_filter")
-class v1FileFilter(BaseProcessorNode):
+class v1FileFilter(BaseFileProcessorNode):
     contract = v1_file_filter_cntr
     label = "File: filter rows"
     description = "Keeps rows where an integer column is greater than a threshold; emits a new file."
@@ -58,13 +66,13 @@ class v1FileFilter(BaseProcessorNode):
         from uuid import uuid4
         import pandas as pd
         from temporalio.exceptions import ApplicationError
-        from ....cloud_storage.object_store import get_object_store
         from ..other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # FileFilterConfig: column, threshold
 
-        df = load_dataframe(src)
+        store = self.get_resources("store")          # graph store (default MinIO unless overridden)
+        df = load_dataframe(src, store)
         column, threshold = cfg.column, cfg.threshold
         require_column(df, column)
 
@@ -86,7 +94,7 @@ class v1FileFilter(BaseProcessorNode):
 
         # file_keygen -> runs/{workflow_id}/{uuid}/<name>; call once per activity.
         key = self.file_keygen(out_filename)
-        get_object_store().upload(key, body, "text/csv")
+        store.upload(key, body, "text/csv")
 
         new_ref = FileRef(
             id=uuid4().hex,            # logical id; no cloud_files DB row for derived files
@@ -99,7 +107,7 @@ class v1FileFilter(BaseProcessorNode):
 
 
 @register_node("grouping_forma_sociale")
-class v1FileGrouper(BaseProcessorNode):
+class v1FileGrouper(BaseFileProcessorNode):
     contract = v1_grouping_cntr
     label = "File: group by ragione sociale"
     description = ("Groups rows that refer to the same company (ragione sociale). "
@@ -122,15 +130,14 @@ class v1FileGrouper(BaseProcessorNode):
         from uuid import uuid4
         import pandas as pd
         import polars as pl
-        from ....cloud_storage.object_store import get_object_store
         from ..other_functions.demo_pipeline import pipeline as grouping
         from ..other_functions._tabular import load_dataframe, require_column
 
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
         cfg = self.parse_config(configs)             # GroupingConfig: column
 
-        store = get_object_store()
-        pdf = load_dataframe(src)
+        store = self.get_resources("store")          # graph store (default MinIO unless overridden)
+        pdf = load_dataframe(src, store)
         column = cfg.column
         require_column(pdf, column)
 
@@ -184,7 +191,7 @@ class v1FileGrouper(BaseProcessorNode):
 
 
 @register_node("grouping_apply_decisions")
-class v1FileGroupApply(BaseProcessorNode):
+class v1FileGroupApply(BaseFileProcessorNode):
     contract = v1_group_apply_cntr
     label = "File: apply grouping review"
     description = ("Reads the reviewed grouping workbook (.xlsx) and re-clusters its "
@@ -204,7 +211,6 @@ class v1FileGroupApply(BaseProcessorNode):
         import pandas as pd
         import polars as pl
         from temporalio.exceptions import ApplicationError
-        from ....cloud_storage.object_store import get_object_store
         from ..other_functions.demo_pipeline import pipeline as grouping
 
         src = self.parse_inputs(inputs)["default"]   # reviewed .xlsx FileRef
@@ -217,7 +223,7 @@ class v1FileGroupApply(BaseProcessorNode):
                 non_retryable=True,
             )
 
-        store = get_object_store()
+        store = self.get_resources("store")          # graph store (default MinIO unless overridden)
         # Missing object raises ClientError, classified non-retryable in node_runner.
         raw = store.download(src.key)
 

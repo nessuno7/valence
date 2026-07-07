@@ -15,14 +15,16 @@ export function parseInvalidNodeIds(errors: string[]): Set<string> {
 export default function ValidationErrors({
   apiError,
   validationErrors,
+  warnings = [],
 }: {
   apiError: string | null;
   validationErrors: string[];
+  warnings?: string[];
 }) {
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode);
   const nodeIds = useGraphStore((s) => new Set(s.nodes.map((n) => n.id)));
 
-  if (!apiError && validationErrors.length === 0) return null;
+  if (!apiError && validationErrors.length === 0 && warnings.length === 0) return null;
 
   const handleClickError = (err: string) => {
     const m = err.match(/'([^']+)'/);
@@ -53,6 +55,30 @@ export default function ValidationErrors({
                   title={clickable ? `Select node ${m![1]}` : undefined}
                 >
                   {e}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {/* ── warnings: non-blocking advisories (graph is still valid) ── */}
+      {warnings.length > 0 && (
+        <>
+          <div className="warning-title">
+            {warnings.length} {warnings.length === 1 ? "warning" : "warnings"}
+          </div>
+          <ul className="error-list">
+            {warnings.map((w, i) => {
+              const m = w.match(/'([^']+)'/);
+              const clickable = m && nodeIds.has(m[1]);
+              return (
+                <li
+                  key={i}
+                  className={clickable ? "warning-row clickable" : "warning-row"}
+                  onClick={clickable ? () => handleClickError(w) : undefined}
+                  title={clickable ? `Select node ${m![1]}` : undefined}
+                >
+                  ⚠ {w}
                 </li>
               );
             })}

@@ -1,6 +1,7 @@
 from ..core.graphs.graph_def import GraphDef
 from ..core.node import NodeDef
 from ..core.edge import EdgeDef
+from ..core.binding import ResourceRef, GRAPH_DEFAULT_BINDINGS
 from ..nodes.core.trigger import BaseTriggerNode
 from ..nodes.core.sink import BaseSinkNode
 from ..nodes.map.map import MapNode
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from ..core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
 from ..nodes.special.subgraph import BaseSubgraphNode
+from ..nodes.map.reference import SubgraphReferenceNode
 from ..core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -27,11 +29,13 @@ class BaseBuilder(ABC):
     def __init__(self, type_name:str, ref_check_func):
         self._nodes: dict[str, NodeDef] = {}
         self._edges: list[EdgeDef] = []
+        self._bindings: dict[str, ResourceRef] = {}
         self._all_input_schemas: dict[str, dict[str, type[BaseModel]]] = {} # dict {node_id : {port: schema}}
         self._all_output_schemas: dict[str, dict[str, type[BaseModel]]] = {}
         self._type_name: str = type_name
         self._map_type_dict: dict[str, type[BaseModel]] = {} # node_id (of a map node), its Collection template type (output/input become Collection[T])
         self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
+        self._warnings: list[str] = []   # non-blocking findings collected during validate_with_errors (read by the API alongside errors)
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -70,6 +74,24 @@ class BaseBuilder(ABC):
         sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding) # recursing now to find the actual mapping
         sub_builder._edges = nested_sub.edges
         sub_builder._nodes = nested_sub.nodes
+
+        subgraph_extra_bindings = nested_sub.resources | node_def.bindings
+
+        for alias in subgraph_extra_bindings:
+            if alias in self._bindings and alias in GRAPH_DEFAULT_BINDINGS:
+                if subgraph_extra_bindings[alias] != self._bindings[alias]:
+                    self._warnings.append(
+                        f"subgraph node '{node_def.id}': overrides inherited '{alias}' binding "
+                        f"('{self._bindings[alias].id}' → '{subgraph_extra_bindings[alias].id}') — "
+                        f"its nodes will use a different object store than the parent graph"
+                    )
+        
+        # Seed the subgraph's inherited resource pool: parent pool, overridden by the
+        # subgraph's own resources, overridden by this node's bindings. This is the
+        # graph-level pool ONLY — the per-node bindings of the nodes inside the subgraph
+        # are not merged here; each keeps its own node_def.bindings.
+        sub_builder._bindings = self._bindings | subgraph_extra_bindings
+
         return sub_builder
     
     def _handle_map_schema(self) -> "Err | None":
@@ -134,32 +156,49 @@ class BaseBuilder(ABC):
         ...
 
     def _validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
-        if not node_def.bindings:
-            return                                         # no bindings → nothing to check (fast path)
-        # Named slots the node actually consumes (alias -> kind); the frontend picker
-        # only offers these, so a binding for any other alias is a real mistake.
-        declared = resolve(node_def.type).binding_kinds
-        for alias, resource_ref in node_def.bindings.items():
-            # 1. alias must be a declared slot on this node
-            if alias not in declared:
-                errors.append(f"node '{node_def.id}' has no binding slot '{alias}'")
-                continue
-            # 2. the bound resource's kind must match the slot's declared kind
-            if resource_ref.kind != declared[alias]:
-                errors.append(
-                    f"node '{node_def.id}' slot '{alias}' expects kind '{declared[alias]}', "
-                    f"got '{resource_ref.kind}'"
-                )
-                continue
-            # 3. the referenced credential must exist for this user
-            try:
-                if not self._check_binding(resource_ref):
-                    errors.append(f"No resource saved with of kind {resource_ref.kind} and alias {alias}")
-            except KeyError as e:
-                errors.append(str(e))
+        node_type = resolve(node_def.type)
+        declared = node_type.binding_kinds # these are the bindings that must be there
+        effectve_bindings = self._bindings | node_def.bindings
+        for alias in declared: # looping through declared ensure that all bindings are there
+            resource_ref = effectve_bindings.get(alias, None) 
+            if resource_ref is None:
+                errors.append(f"node '{node_def.id}' is missing required binding for slot '{alias}' (kind '{declared[alias]}')")
+            else:
+                if resource_ref.kind != declared[alias]:
+                    errors.append(
+                        f"node '{node_def.id}' slot '{alias}' expects kind '{declared[alias]}', "
+                        f"got '{resource_ref.kind}'"
+                    )
+                    continue
+
+                # Warn when this node overrides a graph-default-backed binding (e.g.
+                # 'store') with a DIFFERENT resource than the graph uses — its I/O will
+                # hit a different object store than the rest of the graph (a file written
+                # to the graph store upstream won't be found by a node bound elsewhere).
+                # Checked before the platform-default skip below so it fires in both
+                # directions (node→custom vs graph-default, and node→default vs graph-custom).
+                if alias in GRAPH_DEFAULT_BINDINGS and alias in node_def.bindings:
+                    graph_ref = self._bindings.get(alias, GRAPH_DEFAULT_BINDINGS[alias])
+                    if node_def.bindings[alias] != graph_ref:
+                        self._warnings.append(
+                            f"node '{node_def.id}': overrides the graph '{alias}' binding "
+                            f"('{graph_ref.id}' → '{node_def.bindings[alias].id}') — it will use "
+                            f"a different object store than the rest of the graph"
+                        )
+
+                if resource_ref in GRAPH_DEFAULT_BINDINGS.values():
+                    continue
+                try:
+                    if not self._check_binding(resource_ref): # check that the ref is actually owned by the user
+                        errors.append(f"No resource saved with of kind {resource_ref.kind} and alias {alias}")
+                except KeyError as e:
+                    errors.append(str(e))
+            
+
+            
 
 
-    def validate_with_errors(self, _seen: tuple[str, ...] = ()):
+    def validate_with_errors(self, _seen: tuple[str, ...] = ()) -> tuple[str, str]:
         """
         Full scan — collects every problem. The concrete builder's return_error()
         shapes the result: GraphBuilder returns a plain list[str] (empty == valid),
@@ -169,7 +208,7 @@ class BaseBuilder(ABC):
         when a nested subgraph is missing or forms a cycle. Those are hard errors, not
         validation findings — let them propagate; do NOT continue validating.
         """
-
+        
         match self._recursive_schema_population(_seen):
             case Err(err):
                 return Err(err)

@@ -14,8 +14,9 @@ def get_subgraph(subgraph_id: str, user_id: str) -> dict: # this activity is syn
         subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)
         # Lazy import: keep boto3 out of the workflow-module import graph (this
         # activity is imported under imports_passed_through by the executors).
-        from app.cloud_storage.object_store import get_object_store
-        client = get_object_store()
+        # Seed against the subgraph's own store (default or the user's override).
+        from ..bindings.cloud_store import get_graph_store
+        client = get_graph_store(row.resources, user_id)
         
         try:
             seed_graph(

@@ -1,5 +1,5 @@
 import {
-  categoryColor,
+  specColor,
   CATEGORY_ORDER,
   NODE_CATALOG,
   type Port,
@@ -47,12 +47,7 @@ export default function Palette() {
       <h2 className="palette-title">Nodes</h2>
       {CATEGORY_ORDER.map((cat) => (
         <section key={cat} className="palette-section">
-          <header
-            className="palette-header"
-            style={{ color: categoryColor(cat) }}
-          >
-            {cat}
-          </header>
+          <header className="palette-header">{cat}</header>
           {NODE_CATALOG.filter((n) => n.category === cat).map((spec) => (
             <button
               key={spec.type}
@@ -63,7 +58,7 @@ export default function Palette() {
                 const jitter = () => Math.round(Math.random() * 120);
                 addNodeOfType(spec.type, { x: 80 + jitter(), y: 80 + jitter() });
               }}
-              style={{ borderColor: spec.valid === false ? "#dc2626" : categoryColor(cat) }}
+              style={{ borderColor: spec.valid === false ? "#dc2626" : specColor(spec) }}
             >
               {/* Subgraph types are "base_subgraph.{uuid}" — show just the family;
                   the title below shows the subgraph name. */}

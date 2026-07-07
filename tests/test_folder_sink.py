@@ -32,9 +32,7 @@ class _FakeStore:
 
 
 def test_folder_download_sink_zips_dedups_and_overwrites(monkeypatch):
-    import app.cloud_storage.object_store as os_mod
     fake = _FakeStore()
-    monkeypatch.setattr(os_mod, "get_object_store", lambda: fake)
 
     folder = {"items": [
         {"id": "1", "bucket": "b", "key": "runs/r/1/a.csv", "filename": "a.csv",
@@ -46,7 +44,10 @@ def test_folder_download_sink_zips_dedups_and_overwrites(monkeypatch):
     ]}
     cfg = {"dest_prefix": "outputs/g/n/"}
 
-    res = asyncio.run(v1FolderDownloadSink().execute({"default": folder}, cfg))
+    # The sink now pulls its store from the graph "store" binding; inject the fake.
+    node = v1FolderDownloadSink()
+    monkeypatch.setattr(node, "get_resources", lambda alias: fake)
+    res = asyncio.run(node.execute({"default": folder}, cfg))
 
     # previous output cleared before writing the new archive
     assert fake.deleted == ["outputs/g/n/"]

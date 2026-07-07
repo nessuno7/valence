@@ -8,16 +8,17 @@ export default function RightPanel() {
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId);
   const loadedKind = useGraphStore((s) => s.loadedKind);
   const validationErrors = useGraphStore((s) => s.validationErrors);
+  const warnings = useGraphStore((s) => s.warnings);
   const apiError = useGraphStore((s) => s.apiError);
 
-  const hasErrors = apiError !== null || validationErrors.length > 0;
+  const hasBanner = apiError !== null || validationErrors.length > 0 || warnings.length > 0;
 
   return (
     <aside className="right-panel">
       {/* ── validation banner pinned to top so it's never missed ── */}
-      {hasErrors && (
+      {hasBanner && (
         <>
-          <ValidationErrors apiError={apiError} validationErrors={validationErrors} />
+          <ValidationErrors apiError={apiError} validationErrors={validationErrors} warnings={warnings} />
           <hr />
         </>
       )}

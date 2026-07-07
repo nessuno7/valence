@@ -231,3 +231,81 @@ See `text-files/ideas.txt` for the running roadmap/TODO list. The notable in-fli
 1. (Mostly done) per-slot output schemas — `output_slots` is now a dict.
 2. Full workflow-tree cancellation on terminate/force-pause.
 3. User input from inside a child workflow (signal up to parent) — partially wired.
+
+---
+
+## Resource-binding demo databases (`make start-test-db`)
+
+`make start-test-db` stands up **two throwaway databases in different dialects**,
+seeds each with its own table + data, and registers **both as `db` bindings** via
+`POST /db-connections` — so you can drag a DB node onto the canvas and attach either
+one. It exercises the per-node binding chain (`ResourceRef` → resolver → live pooled
+`Engine`) across more than one dialect. Both containers join the app's docker network,
+so the worker reaches them by hostname (the binding's `host` *is* the container name).
+`make terminate-test-db` tears both containers + bindings down. Config lives in the
+`Makefile` `TEST_DB_*` / `TEST_DB2_*` variables.
+
+### DB 1 — Postgres (`sales-db`)
+Binding **"Sales Prod"** · dialect `postgresql` (`postgresql+psycopg2`) · host
+`sales-db` · port `5432` · db `sales` · user `sales_user` / `sales_pw`.
+
+Table **`sales`**:
+
+| column    | type                        |
+|-----------|-----------------------------|
+| `id`      | `SERIAL PRIMARY KEY`        |
+| `product` | `TEXT NOT NULL`             |
+| `amount`  | `NUMERIC NOT NULL`          |
+
+Seed rows: `('widget',19.99)`, `('gadget',49.50)`, `('gizmo',12.00)`, `('sprocket',7.25)`.
+
+### DB 2 — MySQL (`inventory-db`)
+Binding **"Inventory Prod"** · dialect `mysql` (`mysql+pymysql`) · host `inventory-db`
+· port `3306` · db `inventory` · user `inv_user` / `inv_pw` (root `inv_root_pw`).
+
+Table **`inventory`**:
+
+| column      | type                          |
+|-------------|-------------------------------|
+| `id`        | `INT AUTO_INCREMENT PRIMARY KEY` |
+| `warehouse` | `VARCHAR(64) NOT NULL`        |
+| `item`      | `VARCHAR(64) NOT NULL`        |
+| `quantity`  | `INT NOT NULL`                |
+
+Seed rows: `('north','bolts',1200)`, `('north','nuts',3400)`, `('south','washers',560)`, `('east','screws',890)`.
+
+> These are the same dialects shipped as sync drivers in `requirements.txt`
+> (`psycopg2-binary`, `pymysql`) and allow-listed in `app/db/enums.py` `Dialect`.
+> Passwords are stored **Fernet-encrypted** in the credential store — needs a valid
+> `CREDENTIALS_ENCRYPTION_KEY` in `.env`.
+
+### Running it
+```bash
+make up               # app + worker + temporal + minio must be running first
+make start-test-db    # create + seed both DBs, register both bindings
+# ... build a graph with a DB node, attach a binding, run it ...
+make terminate-test-db
+```
+
+## Binding tests (pytest)
+
+Two test files cover the binding path, both **self-contained** (in-memory SQLite,
+mocked Temporal — no Docker, no real Postgres/MySQL needed):
+
+- **`tests/test_bindings.py`** — the credential store (encrypt/decrypt round-trip,
+  secret never leaves the server), the resolver registry (existence check, kind
+  dispatch, per-`conn_id` engine caching), and builder validation (rejects a binding
+  pointing at a missing/undeclared/kind-mismatched credential).
+- **`tests/test_db_node.py`** — end-to-end check of the `demo_db_query` node: seeds a
+  150-row `sales(name, sales)` SQLite table, runs a query directly for the ground
+  truth, then runs the *same* query through the node (its `db` binding pointed at that
+  engine) and asserts the node's answer matches byte-for-byte.
+
+Run them:
+```bash
+make venv-test                          # whole suite in .venv (no Docker)
+.venv/bin/pytest tests/test_db_node.py tests/test_bindings.py -v   # just the binding tests
+make test                               # whole suite inside the app container
+```
+A valid `CREDENTIALS_ENCRYPTION_KEY` must be set (the Makefile test targets provide
+one) so Fernet can build.
