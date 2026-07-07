@@ -50,7 +50,7 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
     # scope intermediates under one prefix the root cleans up once.
     node._run_id = payload.run_id
     node._user_id = payload.user_id          # so get_resources() can scope the resolver
-    node._bindings = payload.node_def.bindings | payload.extra_bindings
+    node._bindings = payload.extra_bindings | payload.node_def.bindings
 
     execute_kwargs = {"inputs": payload.input, "configs": payload.node_def.config}
     if issubclass(node_class, BaseLoopNode):

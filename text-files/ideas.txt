@@ -111,7 +111,11 @@ caso reale:
 
 21- user node creator
 
-refactrong chnage: move node contract declaration to schemas (eg for DB query node)
+refactoring change: move node contract declaration to schemas (eg for DB query node)
+
+
+22- v2 bindings make it a checkbox (eager binding or shy binding)
+
 
 xx- web scraping with SearXNG (connect MCP with openclaw)
 
