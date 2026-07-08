@@ -73,7 +73,7 @@ class BaseNode(ABC):
         else:
             return {}
 
-    def get_resources(self, alias: str):
+    def get_resources(self, alias: str, **kwargs):
         """Resolve a bound resource by alias to a live client (a SQLAlchemy Engine for
         kind='db', an LLM client for kind='llm', …). Looks up this node's ResourceRef
         for `alias`, then dispatches on its `kind` through the resolver registry and
@@ -86,7 +86,7 @@ class BaseNode(ABC):
                 f"No binding aliased '{alias}' on this node (have: {list(self._bindings)})"
             )
         # kind -> resolver (resolve_db / resolve_llm / …) -> live client
-        return resolve_binding(ref.kind)(ref, self._user_id)
+        return resolve_binding(ref.kind)(ref, self._user_id, **kwargs)
 
     def emit(self, slot: str, payload) -> dict:
         """Validate `payload` against this node's output-slot schema and return the

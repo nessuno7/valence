@@ -27,6 +27,7 @@ from app.db.session import SessionLocal                                    # noq
 from app.db.repositories.resources.cloud_services import (                 # noqa: E402
     list_cloud_services,
     save_cloud_service,
+    delete_cloud_service,
 )
 from app.workflow_engine.bindings.cloud_store import get_cloud_store       # noqa: E402
 from app.workflow_engine.core.binding import DEFAULT_S3_ID                 # noqa: E402
@@ -55,30 +56,50 @@ def _ensure_bucket(client, bucket: str) -> None:
             raise
 
 
-def main() -> None:
+def _seed(db) -> None:
     # Reuse the configured default-store boto3 client (built from S3_* settings) to
     # create the buckets — no need to re-derive endpoint/credentials here.
     client = get_cloud_store(DEFAULT_S3_ID, USER).client
 
+    existing = {c.name for c in list_cloud_services(db, user_id=USER)}
+    for name, bucket in SEED.items():
+        _ensure_bucket(client, bucket)
+        if name in existing:
+            print(f"skip (row exists): {name}")
+            continue
+        row = save_cloud_service(
+            db,
+            user_id=USER,
+            name=name,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
+            bucket=bucket,
+            endpoint_url=settings.s3_endpoint_url,
+            public_endpoint_url=settings.s3_public_endpoint_url,
+            region_name=settings.s3_region,
+        )
+        print(f"seeded: {name} -> {bucket} (id={row.id})")
+
+
+def _teardown(db) -> None:
+    """Remove the rows `_seed` created (matched by name from the SAME `SEED` dict),
+    so `terminate` leaves the app DB symmetric with a fresh `seed` — no stale
+    cloud-service entries lingering in the picker. Buckets are intentionally left
+    in place: they're harmless and `_ensure_bucket` reuses them on the next seed."""
+    by_name = {c.name: c for c in list_cloud_services(db, user_id=USER)}
+    for name in SEED:
+        row = by_name.get(name)
+        if row is None:
+            print(f"skip (no row): {name}")
+            continue
+        delete_cloud_service(db, id=row.id, user_id=USER)
+        print(f"removed row: {name} (id={row.id})")
+
+
+def main() -> None:
+    teardown = "--teardown" in sys.argv[1:]
     with SessionLocal() as db:
-        existing = {c.name for c in list_cloud_services(db, user_id=USER)}
-        for name, bucket in SEED.items():
-            _ensure_bucket(client, bucket)
-            if name in existing:
-                print(f"skip (row exists): {name}")
-                continue
-            row = save_cloud_service(
-                db,
-                user_id=USER,
-                name=name,
-                aws_access_key_id=settings.s3_access_key,
-                aws_secret_access_key=settings.s3_secret_key,
-                bucket=bucket,
-                endpoint_url=settings.s3_endpoint_url,
-                public_endpoint_url=settings.s3_public_endpoint_url,
-                region_name=settings.s3_region,
-            )
-            print(f"seeded: {name} -> {bucket} (id={row.id})")
+        _teardown(db) if teardown else _seed(db)
 
 
 if __name__ == "__main__":

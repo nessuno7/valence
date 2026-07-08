@@ -186,6 +186,40 @@ def build_v1_loop_with_user_input(max_iters: int = 3, condition: int = 1000) -> 
     )
 
 
+def build_v1_llm_pipeline(
+    model_id: str,
+    prompt: str = "Fix the grammar of the sentence.",
+    sentence: str = "helo wrld how is you",
+) -> GraphDef:
+    '''
+    LLM pipeline exercising the default "llm" binding end to end:
+
+      ti (string_trigger, sentence) ──► llm.input
+      tp (string_trigger, prompt)   ──► llm.prompt
+      llm (v1_llm_proc_1, config.sentence = model_id) ──► sink (sentence_sink)
+
+    Carries NO explicit resources, so `default_binding_pool` injects
+    DEFAULT_LANGFUSE_REF under alias "llm" — the processor resolves the platform
+    default (env creds + OpenRouter key). `model_id` is the raw OpenRouter id read
+    from the processor's config; a bogus one makes the run fail with
+    "llm agent not recognized or not supported".
+    '''
+    return (
+        GraphBuilder(no_subgraph_lookup, all_refs_valid)
+
+        .add_node("ti",   "v1_string_trigger", config={"sentence": sentence})
+        .add_node("tp",   "v1_string_trigger", config={"sentence": prompt})
+        .add_node("llm",  "v1_llm_proc_1",     config={"sentence": model_id})
+        .add_node("sink", "v1_sentence_sink")
+
+        .add_edge("ti",  "default", "llm",  "input")
+        .add_edge("tp",  "default", "llm",  "prompt")
+        .add_edge("llm", "default", "sink", "default")
+
+        .build()
+    )
+
+
 def build_v1_example() -> GraphDef:
     '''
     Example graph that exercises all v1 node types:

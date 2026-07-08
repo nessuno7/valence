@@ -106,14 +106,8 @@ v1_int_sink_cntr = NodeContract(
 # sandbox-safe module) rather than in langfuse_client, which pulls in pydantic_ai/
 # langfuse and must not load in the Temporal workflow sandbox. langfuse_client
 # imports this enum and maps each name → its OpenRouter model id.
-class ModelName(str, Enum):
-    DEEPSEEK = "DeepSeek"
-    QWEN = "Qwen"
-    GEMINI = "Gemini"
-    LLAMA = "Llama"
 
-class LlmConfig(BaseModel):
-    agent_name: ModelName = ModelName.DEEPSEEK  # user picks from the catalog dropdown
+
 
 class LlmTestOutput(BaseModel):
     sentence: str
@@ -122,7 +116,7 @@ class LlmTestOutput(BaseModel):
 v1_llm_cntr = NodeContract(
     input_ports={"prompt": SingleString, "input":SingleString},
     output_slots={"default":LlmTestOutput},
-    config_schema=LlmConfig # the model the user picks
+    config_schema=SingleString # the model the user picks
 )
 
 v1_sentence_user_input_cntr = NodeContract(

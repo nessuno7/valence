@@ -4,6 +4,9 @@ import type {
   CloudServiceCreate,
   DbConnection,
   DbConnectionCreate,
+  LangfuseProject,
+  LangfuseProjectCreate,
+  GraphDefaultBinding,
   FileRef,
   FolderRef,
   FolderPresignResponse,
@@ -143,6 +146,25 @@ export async function createCloudService(body: CloudServiceCreate): Promise<Clou
 
 export async function deleteCloudService(id: string): Promise<void> {
   await http.delete(`/resources/cloud-services/${id}`);
+}
+
+export async function listLangfuseProjects(): Promise<LangfuseProject[]> {
+  const r = await http.get<LangfuseProject[]>("/resources/langfuse-projects");
+  return r.data;
+}
+
+export async function createLangfuseProject(body: LangfuseProjectCreate): Promise<LangfuseProject> {
+  const r = await http.post<LangfuseProject>("/resources/langfuse-projects", body);
+  return r.data;
+}
+
+export async function deleteLangfuseProject(id: string): Promise<void> {
+  await http.delete(`/resources/langfuse-projects/${id}`);
+}
+
+export async function listGraphDefaults(): Promise<GraphDefaultBinding[]> {
+  const r = await http.get<GraphDefaultBinding[]>("/resources/graph-defaults");
+  return r.data;
 }
 
 // ── Runs ───────────────────────────────────────────────────────────

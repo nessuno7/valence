@@ -158,9 +158,9 @@ class BaseBuilder(ABC):
     def _validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
         node_type = resolve(node_def.type)
         declared = node_type.binding_kinds # these are the bindings that must be there
-        effectve_bindings = self._bindings | node_def.bindings
+        effective_bindings = self._bindings | node_def.bindings
         for alias in declared: # looping through declared ensure that all bindings are there
-            resource_ref = effectve_bindings.get(alias, None) 
+            resource_ref = effective_bindings.get(alias, None) 
             if resource_ref is None:
                 errors.append(f"node '{node_def.id}' is missing required binding for slot '{alias}' (kind '{declared[alias]}')")
             else:

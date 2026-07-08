@@ -102,19 +102,23 @@ caso reale:
     add test actually using with subgraph_ref
 
 21- db injection + other 
-    db: remote
-    file storage: cloud vs in-memory (servside memory)
-    LLM provider operouter modesl + own API key along with langfuse client
+    (DONE) db: remote
+    (DONE) file storage: cloud vs in-memory (servside memory)
+    () LLM provider: axctually no binding neede as one person usually has only one clietn
     
     fix frontend -> graph seeding should same style as normal seeding
 
 
-21- user node creator
+21- user node creator:
+    1) modify schema vaidation from model validation to per field validation: eg Trigger: value:int and Number: value:int should typecheck.
+    2) make schema builder: field name, field type + use other felds
+        be aware of cicular "imports" eg (class Trigger has a field of type Foo, that ah field of type Trigger) 
+    3) refactoring change: move node contract declaration to schemas (eg for DB query node)
 
-refactoring change: move node contract declaration to schemas (eg for DB query node)
-
-
-22- v2 bindings make it a checkbox (eager binding or shy binding)
+    deelete from ..other_functions._tabular import get_agent
+    
+22- v2 make bindings either greedy or lazy:
+    greedy: 
 
 
 xx- web scraping with SearXNG (connect MCP with openclaw)

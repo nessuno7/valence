@@ -22,6 +22,7 @@ from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
+from app.workflow_engine.core.binding import default_binding_pool
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -174,6 +175,7 @@ async def start_run(
     b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
+    b._bindings = default_binding_pool(graph_def.resources)   # inject platform defaults, mirroring the runtime executor + save-time validation
     result = b.validate_with_errors()
     errors = result.errors if isinstance(result, Err) else []
 

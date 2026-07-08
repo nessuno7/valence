@@ -8,8 +8,10 @@ never edits `main.py` — just add a module and include it below.
 """
 from fastapi import APIRouter
 
-from . import db_connections, cloud_services
+from . import db_connections, cloud_services, langfuse_projects, graph_defaults
 
 router = APIRouter(prefix="/resources")
 router.include_router(db_connections.router)
 router.include_router(cloud_services.router)
+router.include_router(langfuse_projects.router)
+router.include_router(graph_defaults.router)

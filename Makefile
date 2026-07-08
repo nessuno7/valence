@@ -56,7 +56,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         shell shell-temporal \
         dev \
         db-shell db-reset \
-        start-test-db terminate-test-db seed-all \
+        start-test-db terminate-test-db seed-all terminate-all \
         test test-cov lint format typecheck \
         venv venv-install venv-test venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
@@ -200,6 +200,12 @@ seed-all: start-test-db ## Seed ALL test data: demo DBs + db bindings, then the 
 	@echo "→ seeding cloud-service bindings (distinct MinIO buckets)"
 	@$(COMPOSE) exec -T $(APP_SERVICE) python /app/scripts/seed_cloud_services.py
 	@echo "✓ all test data seeded (db bindings + cloud bindings)"
+
+terminate-all: terminate-test-db ## Inverse of seed-all: remove demo DBs + db bindings, then the seeded cloud (bucket) bindings
+	@echo "→ removing seeded cloud-service (bucket) bindings"
+	@$(COMPOSE) exec -T $(APP_SERVICE) python /app/scripts/seed_cloud_services.py --teardown \
+	  || echo "(app container not running — skipped cloud-binding teardown)"
+	@echo "✓ all test data removed (db bindings + cloud bindings)"
 
 
 # ══════════════════════════════════════════════════════════════════

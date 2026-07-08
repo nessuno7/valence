@@ -103,8 +103,10 @@ type StoreState = {
   // graph-level
   setGraphName: (name: string) => void;
   // Bind the whole graph's object store to a saved s3 credential (id), or null to
-  // fall back to the platform default. Writes/clears graphResources["store"].
-  setGraphStore: (id: string | null) => void;
+  // Generic graph-level binding setter for any alias/kind; null clears the entry
+  // (→ the graph falls back to the platform default for that alias). One picker per
+  // platform default (fetched from /resources/graph-defaults) drives this.
+  setGraphBinding: (alias: string, kind: string, id: string | null) => void;
   // Replace the whole graph-level resource pool (used when loading a graph).
   setGraphResources: (resources: Record<string, ResourceRef>) => void;
   setLoadedGraph: (
@@ -285,11 +287,11 @@ export const useGraphStore = create<StoreState>((set, get) => ({
 
   setGraphName: (name) => set({ graphName: name, dirty: true }),
 
-  setGraphStore: (id) =>
+  setGraphBinding: (alias, kind, id) =>
     set((s) => {
       const graphResources = { ...s.graphResources };
-      if (id === null) delete graphResources.store;
-      else graphResources.store = { kind: "s3", alias: "store", id };
+      if (id === null) delete graphResources[alias];
+      else graphResources[alias] = { kind, alias, id };
       return { graphResources, dirty: true };
     }),
 

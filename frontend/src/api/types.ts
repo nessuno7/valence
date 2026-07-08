@@ -68,6 +68,32 @@ export type CloudService = {
   region_name: string | null;
 };
 
+// ── Resource bindings: LLM / Langfuse project (/resources/langfuse-projects) ──
+// kind "llm". Create sends PLAINTEXT secret + OpenRouter key, both encrypted
+// server-side and never returned. Mirrors LangProjCreate.
+export type LangfuseProjectCreate = {
+  name: string;
+  public_key: string;
+  secret_key: string;
+  host: string;
+  open_router_key: string;
+};
+
+// What GET/POST return — mirrors LangProjRead. No keys (public_key is safe to
+// show, but the read model omits it today; add here if the API starts returning it).
+export type LangfuseProject = {
+  id: string;
+  name: string;
+  host: string;
+};
+
+// A platform graph-level default binding (from GRAPH_DEFAULT_BINDINGS). The frontend
+// renders one graph-level picker per entry; `kind` selects which saved bindings apply.
+export type GraphDefaultBinding = {
+  alias: string;
+  kind: string;
+};
+
 export type EdgeDef = {
   from_node_id: string;
   from_slot: string;

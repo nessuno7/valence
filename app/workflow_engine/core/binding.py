@@ -12,13 +12,17 @@ class ResourceRef(BaseModel):
 DEFAULT_S3_ID = "default"
 DEFAULT_S3_REF = ResourceRef(kind="s3", alias="store", id=DEFAULT_S3_ID)
 
+
+DEFAULT_LANGFUSE_ID = "default"
+DEFAULT_LANGFUSE_REF = ResourceRef(kind="llm", alias="llm", id=DEFAULT_LANGFUSE_ID)
+
 # The graph-level bindings the platform injects into every graph's resource pool as a
 # fallback (a user's own binding for the same alias overrides it). This ONE set drives
 # both jobs: default seeding (default_binding_pool below) and the parent↔subgraph
 # conflict warning in the builder — only these aliases are conflict-checked, since only
 # they carry a platform default a subgraph could silently diverge from. Add a kind here
 # and both behaviours pick it up.
-GRAPH_DEFAULT_BINDINGS: dict[str, ResourceRef] = {DEFAULT_S3_REF.alias: DEFAULT_S3_REF}
+GRAPH_DEFAULT_BINDINGS: dict[str, ResourceRef] = {DEFAULT_S3_REF.alias: DEFAULT_S3_REF, DEFAULT_LANGFUSE_REF.alias: DEFAULT_LANGFUSE_REF}
 
 
 def default_binding_pool(resources: dict[str, ResourceRef]) -> dict[str, ResourceRef]:

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useGraphStore } from "../store/useGraphStore";
 import { useBindingsStore } from "../store/useBindingsStore";
+import { kindDef } from "../bindings/kinds";
 import type { ResourceRef } from "../api/types";
 
 // The row of binding slots along a node's top edge. One chip per declared slot
@@ -53,7 +54,12 @@ export default function BindingSlots({
                   setOpen(isOpen ? null : alias);
                 }}
               >
-                <span className="pn-slot-kind">{ref.kind}</span>
+                <span
+                  className="pn-slot-kind"
+                  style={{ background: kindDef(ref.kind)?.colour, color: kindDef(ref.kind)?.fg }}
+                >
+                  {ref.kind}
+                </span>
                 <span className="pn-slot-alias">{alias}</span>
               </button>
             ) : (
@@ -90,20 +96,9 @@ export default function BindingSlots({
                 {conn ? (
                   <dl className="pn-slot-details">
                     <div><dt>name</dt><dd>{conn.name}</dd></div>
-                    {conn.kind === "db" ? (
-                      <>
-                        <div><dt>driver</dt><dd>{conn.dialect_driver}</dd></div>
-                        <div><dt>host</dt><dd>{conn.host}{conn.port != null ? `:${conn.port}` : ""}</dd></div>
-                        <div><dt>database</dt><dd>{conn.database}</dd></div>
-                        <div><dt>username</dt><dd>{conn.username}</dd></div>
-                      </>
-                    ) : (
-                      <>
-                        <div><dt>bucket</dt><dd>{conn.bucket}</dd></div>
-                        <div><dt>endpoint</dt><dd>{conn.endpoint_url ?? "(AWS)"}</dd></div>
-                        <div><dt>region</dt><dd>{conn.region_name ?? "(default)"}</dd></div>
-                      </>
-                    )}
+                    {kindDef(conn.kind)?.details(conn as never).map(([k, v]) => (
+                      <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
+                    ))}
                   </dl>
                 ) : (
                   <div className="pn-slot-missing">
@@ -134,7 +129,7 @@ export default function BindingSlots({
                             setOpen(null);
                           }}
                         >
-                          {c.name} <span className="pn-slot-pick-meta">{c.kind === "db" ? c.dialect_driver : c.bucket}</span>
+                          {c.name} <span className="pn-slot-pick-meta">{kindDef(c.kind)?.meta(c as never)}</span>
                         </button>
                       </li>
                     ))}

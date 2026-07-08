@@ -130,4 +130,16 @@ class CloudService(Base):
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
+class LangfuseProject(Base):
+    __tablename__ = "langfuse_project"
+
+    id       = Column(String, primary_key=True)         
+    user_id  = Column(String, nullable=False, index=True)
+    name     = Column(String, nullable=False)
+
+    public_key  = Column(String, nullable=False)   
+    host        = Column(String, nullable=True)  
+    secret_key_encrypted    = Column(String, nullable=False)  # encrypted
+
+    open_router_key_encrypted         = Column(String, nullable=False)
 
