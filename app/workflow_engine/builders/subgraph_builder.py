@@ -67,10 +67,13 @@ class SubgraphBuilder(BaseBuilder):
 
                         output_schema = next(iter(schema.external_output_slots.values()))
                         input_schema = next(iter(schema.external_input_ports.values()))
-                        if output_schema is not input_schema:
+                        path: list[str] = []
+                        if not self._types_match(output_schema, input_schema, path):
+                            trace = " → ".join(reversed(path))
+                            detail = f" (at {trace})" if trace else ""
                             return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
                                         f"a map processor must map a type to itself, but input is {input_schema.__name__} "
-                                        f"and output is {output_schema.__name__}"])
+                                        f"and output is {output_schema.__name__}{detail}"])
 
                         self._map_type_dict[node_def.id] = output_schema # the single (and only) external boundary type, A in Collection[A]
                     case Err(err):

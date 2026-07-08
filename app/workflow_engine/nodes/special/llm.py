@@ -16,7 +16,6 @@ class v1LlmProcessor1(BaseLlmNode):
     description = "Fixes grammar mistakes"
 
     async def execute(self, inputs, configs):
-        from ..other_functions._tabular import get_agent
         
         parsed_configs = self.parse_config(configs)
         agent_name = parsed_configs.sentence

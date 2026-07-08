@@ -3,7 +3,6 @@
 All heavy / non-deterministic deps (pandas, boto) are imported lazily inside the
 functions so this module adds nothing to the workflow-sandbox import graph.
 """
-from pydantic import BaseModel
 
 def load_dataframe(file_ref, store):
     """Download a FileRef's object (via the caller's graph `store` binding) and read
@@ -36,9 +35,3 @@ def require_column(df, column: str):
             f"Column '{column}' not found. Available columns: {list(df.columns)}",
             non_retryable=True,
         )
-    
-def get_agent(name: str, output_type: type[BaseModel], prompt: str):
-    from ....langfuse_client.langfuse_client import get_langfuse_client
-
-    client = get_langfuse_client()
-    return client.return_agent(name, output_type, prompt)

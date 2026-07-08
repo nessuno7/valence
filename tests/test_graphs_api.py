@@ -1,4 +1,3 @@
-import pytest
 
 VALID_PAYLOAD = {
     "name": "test graph",

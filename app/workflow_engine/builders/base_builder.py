@@ -11,11 +11,17 @@ from pydantic import ValidationError
 from ..core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
 from ..nodes.special.subgraph import BaseSubgraphNode
-from ..nodes.map.reference import SubgraphReferenceNode
 from ..core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import partial
+from typing import Any, get_origin, get_args
+
+def _ann_name(t: "type[Any] | Any") -> str:
+    """Display name for an annotation. Models/scalars have __name__; generic
+    aliases (list[int], dict[str, int]) don't, so fall back to str()."""
+    return getattr(t, "__name__", str(t))
+
 
 @dataclass
 class Ok:
@@ -86,13 +92,62 @@ class BaseBuilder(ABC):
                         f"its nodes will use a different object store than the parent graph"
                     )
         
-        # Seed the subgraph's inherited resource pool: parent pool, overridden by the
-        # subgraph's own resources, overridden by this node's bindings. This is the
-        # graph-level pool ONLY — the per-node bindings of the nodes inside the subgraph
-        # are not merged here; each keeps its own node_def.bindings.
         sub_builder._bindings = self._bindings | subgraph_extra_bindings
 
         return sub_builder
+    
+
+    
+
+    def _base_model_validation(self, a: type[BaseModel], b: type[BaseModel], path: list[str], _seen: frozenset[type[Any]]) -> bool:
+        if a in _seen:            # cyclic model reference: consistent so far, stop descending
+            return True
+        _seen = _seen | {a}       # per-branch copy so sibling fields don't share the guard
+
+        b_fields = dict(b.model_fields)   # consumed as matched; leftovers = fields on b but not a
+        for field_name, field_info in a.model_fields.items():
+            if field_name not in b_fields:
+                path.append(f"{field_name} (missing on {b.__name__})")
+                return False
+            if not self._types_match(field_info.annotation,
+                                     b_fields.pop(field_name).annotation, path, _seen):
+                path.append(field_name)
+                return False
+
+        if b_fields:              
+            path.append(f"{b.__name__} has extra field(s) {list(b_fields)}")
+            return False
+        return True
+
+    def _normal_type_validation(self, type_a: type[Any], type_b: type[Any], path: list[str], _seen: frozenset[type[Any]]) -> bool:
+        origin_a, origin_b = get_origin(type_a), get_origin(type_b)
+        if origin_a is not origin_b:      # must be both list, both dict, or both scalar
+            path.append(f"{_ann_name(type_a)} ≠ {_ann_name(type_b)}")
+            return False
+
+        if origin_a is None:              # scalar (int, str, float, ...)
+            if type_a is not type_b:
+                path.append(f"{_ann_name(type_a)} ≠ {_ann_name(type_b)}")
+                return False
+            return True
+
+        a_args, b_args = get_args(type_a), get_args(type_b)   # loop the container's type args
+        if len(a_args) != len(b_args):
+            path.append(f"{_ann_name(type_a)} ≠ {_ann_name(type_b)}")
+            return False
+        return all(self._types_match(i, j, path, _seen) for i, j in zip(a_args, b_args))
+
+    def _types_match(self, a: type[Any], b: type[Any],
+                     path: list[str], _seen: frozenset[type[Any]] = frozenset()) -> bool:
+        a_model = isinstance(a, type) and issubclass(a, BaseModel)
+        b_model = isinstance(b, type) and issubclass(b, BaseModel)
+        if a_model or b_model:
+            if not (a_model and b_model):   # one is a model, the other isn't
+                path.append(f"{_ann_name(a)} ≠ {_ann_name(b)}")
+                return False
+            return self._base_model_validation(a, b, path, _seen)
+        return self._normal_type_validation(a, b, path, _seen)
+
     
     def _handle_map_schema(self) -> "Err | None":
         for node_id, schema in self._map_type_dict.items():
@@ -271,12 +326,15 @@ class BaseBuilder(ABC):
                     if edge_def.from_slot not in from_slot_contracts:
                         continue  # invalid slot reported when processing from_node's outbound edges
                     output_contract = from_slot_contracts[edge_def.from_slot]
-                    if output_contract is not input_port_contracts[port]:
+                    path: list[str] = []
+                    if not self._types_match(output_contract, input_port_contracts[port], path):
+                        trace = " → ".join(reversed(path))
+                        detail = f" (at {trace})" if trace else ""
                         msg = (f"Edge '{edge_def.from_node_id}'→'{node_id}' "
                                f"(slot '{edge_def.from_slot}' → port '{port}'): "
                                f"schema mismatch — {from_node.type} outputs "
                                f"{output_contract.__name__} but {node_def.type} "
-                               f"expects {input_port_contracts[port].__name__}")
+                               f"expects {input_port_contracts[port].__name__}{detail}")
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                     else:
@@ -298,12 +356,16 @@ class BaseBuilder(ABC):
                         continue  # invalid port caught when processing to_node
 
                     input_contract = to_port_contracts[edge_def.to_port]
-                    if output_slot_contracts[edge_def.from_slot] is not input_contract:
+                    out_contract = output_slot_contracts[edge_def.from_slot]
+                    path: list[str] = []
+                    if not self._types_match(out_contract, input_contract, path):
+                        trace = " → ".join(reversed(path))
+                        detail = f" (at {trace})" if trace else ""
                         msg = (f"Edge '{node_id}'→'{edge_def.to_node_id}' "
                                f"(slot '{slot}' → port '{edge_def.to_port}'): "
                                f"schema mismatch — {node_def.type} outputs "
-                               f"{output_slot_contracts[edge_def.from_slot].__name__} but {to_node.type} "
-                               f"expects {input_contract.__name__}")
+                               f"{out_contract.__name__} but {to_node.type} "
+                               f"expects {input_contract.__name__}{detail}")
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                     else:

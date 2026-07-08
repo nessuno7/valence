@@ -1,4 +1,3 @@
-from enum import Enum
 from ..core.contract import NodeContract
 from pydantic import BaseModel
 from .map_schema import Collection

@@ -107,7 +107,7 @@ caso reale:
     () LLM provider: axctually no binding neede as one person usually has only one clietn
     
     fix frontend -> graph seeding should same style as normal seeding
-
+    (DONE)
 
 21- user node creator:
     1) modify schema vaidation from model validation to per field validation: eg Trigger: value:int and Number: value:int should typecheck.
@@ -116,7 +116,7 @@ caso reale:
     3) refactoring change: move node contract declaration to schemas (eg for DB query node)
 
     deelete from ..other_functions._tabular import get_agent
-    
+
 22- v2 make bindings either greedy or lazy:
     greedy: 
 

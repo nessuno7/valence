@@ -1,4 +1,3 @@
-import pytest
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import workflow_runs as runs_repo
 from app.workflow_engine.core.graphs.graph_def import GraphDef
