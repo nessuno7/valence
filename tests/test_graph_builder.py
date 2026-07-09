@@ -5,7 +5,7 @@ import pytest
 import httpx
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
-from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
 from tests.helpers import build_v1_example, no_subgraph_lookup, all_refs_valid
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput

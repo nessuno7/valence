@@ -18,7 +18,7 @@ from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
-from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store

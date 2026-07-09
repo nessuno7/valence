@@ -1,7 +1,9 @@
 from ..core.contract import NodeContract
 from pydantic import BaseModel
 from .map_schema import Collection
+from .catalog.registry import register_schema
 
+@register_schema("TriggerOutput")
 class TriggerOutput(BaseModel):
     number: int
     name: str
@@ -14,6 +16,7 @@ v1_trigger_str_int_cntr = NodeContract(
 # element model for int collections — Collection[IntBox] replaces the old
 # bespoke Collection[IntBox]{items: list[int]}. The map node needs every collection
 # element to be a BaseModel (it becomes a subgraph port type), so ints are boxed.
+@register_schema("IntBox")
 class IntBox(BaseModel):
     value: int
 
@@ -35,6 +38,7 @@ v1_processor_int_list_cntr = NodeContract(
     output_slots={"default": Collection[IntBox]},
 )
 
+@register_schema("IntGateCondition")
 class IntGateCondition(BaseModel):
     condition: int
 
@@ -60,6 +64,7 @@ v1_sink_cntr = NodeContract(
     output_slots={},
 )
 
+@register_schema("IntLoopCondition")
 class IntLoopCondition(BaseModel):
     condition: int = 100 # defualt value at 100
     max_iters: int
@@ -85,6 +90,7 @@ v1_user_input_multiplier = NodeContract(
     config_schema=IntGateCondition # in this cse the int is not a loop or gate condition, it is just a multiplier
 )
 
+@register_schema("SingleString")
 class SingleString(BaseModel):
     sentence: str
 
@@ -108,6 +114,7 @@ v1_int_sink_cntr = NodeContract(
 
 
 
+@register_schema("LlmTestOutput")
 class LlmTestOutput(BaseModel):
     sentence: str
     name: str

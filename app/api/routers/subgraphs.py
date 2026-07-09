@@ -9,7 +9,7 @@ from app.db.repositories.subgraphs import get_subgraph_def
 from app.api.deps import MOCK_USER_ID
 from app.api.routers._common import GraphPayload, validate_node_types
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef, SubgraphCycleError, SubgraphNotFoundError
-from app.workflow_engine.builders.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
+from app.workflow_engine.builders.graphs.subgraph_builder import SubgraphBuilder, Err, OkSubgraph
 from app.workflow_engine.builders.file_seeding import seed_graph
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store

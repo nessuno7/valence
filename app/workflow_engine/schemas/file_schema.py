@@ -3,7 +3,9 @@ from app.core.config import settings
 from ..core.contract import NodeContract
 from .common_contracts import TriggerOutput
 from .map_schema import Collection
+from .catalog.registry import register_schema
 
+@register_schema("FileRef")
 class FileRef(BaseModel):
     id: str
     bucket: str = settings.s3_bucket # The container the object lives in, for dev it is defaulted to
@@ -27,6 +29,7 @@ v1_file_head_sink_cntr = NodeContract(
     config_schema=TriggerOutput,
 )
 
+@register_schema("FileFilterConfig")
 class FileFilterConfig(BaseModel):
     column: str    # name of the integer column to test
     threshold: int # keep rows where column > threshold
@@ -41,6 +44,7 @@ v1_file_filter_cntr = NodeContract(
     config_schema=FileFilterConfig,
 )
 
+@register_schema("GroupingConfig")
 class GroupingConfig(BaseModel):
     column: str    # name of the company-name (ragione sociale) column to group on
 
@@ -64,6 +68,7 @@ v1_group_apply_cntr = NodeContract(
     output_slots={"default": FileRef},
 )
 
+@register_schema("OutputSinkConfig")
 class OutputSinkConfig(BaseModel):
     dest_prefix: str  # server-seeded at run start: "outputs/{graph_id}/{node_id}/"
 
@@ -77,7 +82,7 @@ v1_file_download_sink_cntr = NodeContract(
     config_schema=OutputSinkConfig,
 )
 
-FolderRef = Collection[FileRef] # allows for easy mapping of files in a folder
+FolderRef = register_schema("FolderRef")(Collection[FileRef]) # allows for easy mapping of files in a folder
 
 v1_folder_trigger_cntr = NodeContract(
     input_ports={},

@@ -22,7 +22,7 @@ from app.core.security import decrypt
 from app.db.repositories.resources import cloud_services as repo
 from app.workflow_engine.bindings import cloud_store          # imported → registers the s3 checks
 from app.workflow_engine.bindings.registry import ref_exists
-from app.workflow_engine.builders.workflow_builder import GraphBuilder
+from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder
 from app.workflow_engine.core.binding import (
     DEFAULT_S3_ID,
     DEFAULT_S3_REF,

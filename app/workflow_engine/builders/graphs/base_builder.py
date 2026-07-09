@@ -1,17 +1,17 @@
-from ..core.graphs.graph_def import GraphDef
-from ..core.node import NodeDef
-from ..core.edge import EdgeDef
-from ..core.binding import ResourceRef, GRAPH_DEFAULT_BINDINGS
-from ..nodes.core.trigger import BaseTriggerNode
-from ..nodes.core.sink import BaseSinkNode
-from ..nodes.map.map import MapNode
-from ..schemas.map_schema import Collection, SubgraphReference
-from ..nodes.catalog.registry import resolve
+from ...core.graphs.graph_def import GraphDef
+from ...core.node import NodeDef
+from ...core.edge import EdgeDef
+from ...core.binding import ResourceRef, GRAPH_DEFAULT_BINDINGS
+from ...nodes.core.trigger import BaseTriggerNode
+from ...nodes.core.sink import BaseSinkNode
+from ...nodes.map.map import MapNode
+from ...schemas.map_schema import Collection, SubgraphReference
+from ...nodes.catalog.registry import resolve
 from pydantic import ValidationError
-from ..core.graphs.graph_meta import GraphMeta
+from ...core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
-from ..nodes.special.subgraph import BaseSubgraphNode
-from ..core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
+from ...nodes.special.subgraph import BaseSubgraphNode
+from ...core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import partial
@@ -95,9 +95,6 @@ class BaseBuilder(ABC):
         sub_builder._bindings = self._bindings | subgraph_extra_bindings
 
         return sub_builder
-    
-
-    
 
     def _base_model_validation(self, a: type[BaseModel], b: type[BaseModel], path: list[str], _seen: frozenset[type[Any]]) -> bool:
         if a in _seen:            # cyclic model reference: consistent so far, stop descending
@@ -109,8 +106,7 @@ class BaseBuilder(ABC):
             if field_name not in b_fields:
                 path.append(f"{field_name} (missing on {b.__name__})")
                 return False
-            if not self._types_match(field_info.annotation,
-                                     b_fields.pop(field_name).annotation, path, _seen):
+            if not self._types_match(field_info.annotation, b_fields.pop(field_name).annotation, path, _seen):
                 path.append(field_name)
                 return False
 
@@ -137,8 +133,7 @@ class BaseBuilder(ABC):
             return False
         return all(self._types_match(i, j, path, _seen) for i, j in zip(a_args, b_args))
 
-    def _types_match(self, a: type[Any], b: type[Any],
-                     path: list[str], _seen: frozenset[type[Any]] = frozenset()) -> bool:
+    def _types_match(self, a: type[Any], b: type[Any], path: list[str], _seen: frozenset[type[Any]] = frozenset()) -> bool:
         a_model = isinstance(a, type) and issubclass(a, BaseModel)
         b_model = isinstance(b, type) and issubclass(b, BaseModel)
         if a_model or b_model:

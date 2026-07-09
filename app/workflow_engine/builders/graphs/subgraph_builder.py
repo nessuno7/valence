@@ -1,11 +1,11 @@
-from ..core.graphs.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
-from ..core.node import NodeDef
-from ..nodes.special.subgraph import BaseSubgraphNode
-from ..nodes.catalog.registry import resolve
+from ...core.graphs.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
+from ...core.node import NodeDef
+from ...nodes.special.subgraph import BaseSubgraphNode
+from ...nodes.catalog.registry import resolve
 from dataclasses import dataclass
 from functools import partial
 from .base_builder import Ok, Err, BaseBuilder
-from ..nodes.map.reference import SubgraphReferenceNode
+from ...nodes.map.reference import SubgraphReferenceNode
 
 
 @dataclass

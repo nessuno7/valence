@@ -16,6 +16,8 @@ from app.db.session import create_tables
 from app.api.routers.graphs import router as graphs_router
 from app.api.routers.workflow_runs import router as runs_router
 from app.api.routers.node_types import router as node_types_router
+from app.api.routers.schema_types import router as schema_types_router
+from app.api.routers.schemas import router as schemas_router
 from app.api.routers.cloud_files import router as cloud_files_router
 from app.api.routers.subgraphs import router as subgraphs_router
 from app.api.routers.resources import router as resources_router
@@ -56,6 +58,8 @@ app.add_middleware(
 app.include_router(graphs_router)
 app.include_router(runs_router)
 app.include_router(node_types_router)
+app.include_router(schema_types_router)
+app.include_router(schemas_router)
 app.include_router(cloud_files_router)
 app.include_router(subgraphs_router)
 app.include_router(resources_router)

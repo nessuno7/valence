@@ -8,7 +8,7 @@ from app.db.repositories import graphs as graphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.api.routers._common import GraphPayload, validate_node_types
 from app.workflow_engine.core.graphs.graph_def import GraphDef
-from app.workflow_engine.builders.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
 from app.db.repositories.subgraphs import get_subgraph_def
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.core.binding import default_binding_pool
