@@ -18,6 +18,11 @@ import type {
   RunStartResponse,
   RunStatus,
   RunSummary,
+  SchemaCatalog,
+  SchemaDetail,
+  SchemaListItem,
+  SchemaPayload,
+  SchemaSaveResponse,
 } from "./types";
 
 const baseURL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -63,6 +68,49 @@ export async function getNodeTypes(etag: string | null): Promise<NodeTypesResult
   });
   if (r.status === 304) return { notModified: true, etag, data: null };
   return { notModified: false, etag: (r.headers["etag"] as string) ?? null, data: r.data };
+}
+
+// ── User-defined schemas (/schemas) + schema catalog (/schema-types) ─
+// CRUD over a user's SchemaDefinition rows. create/update may 422 (direct unknown
+// field ref) or 409 (name clash) — both thrown; otherwise a 2xx carries valid +
+// validation_errors even when the schema is invalid (see SchemaSaveResponse).
+export async function listSchemas(): Promise<SchemaListItem[]> {
+  const r = await http.get<SchemaListItem[]>("/schemas/");
+  return r.data;
+}
+
+export async function getSchema(id: string): Promise<SchemaDetail> {
+  const r = await http.get<SchemaDetail>(`/schemas/${id}`);
+  return r.data;
+}
+
+export async function createSchema(body: SchemaPayload): Promise<SchemaSaveResponse> {
+  const r = await http.post<SchemaSaveResponse>("/schemas/", body);
+  return r.data;
+}
+
+export async function updateSchema(id: string, body: SchemaPayload): Promise<SchemaSaveResponse> {
+  const r = await http.put<SchemaSaveResponse>(`/schemas/${id}`, body);
+  return r.data;
+}
+
+export async function deleteSchema(id: string): Promise<void> {
+  await http.delete(`/schemas/${id}`);
+}
+
+// Full schema catalog (developer + user), fields rendered as display strings.
+// Used to populate the type picker and build the dependency graph. No ETag
+// handling here — the studio refetches on demand, so a plain 200 is fine.
+export async function getSchemaTypes(): Promise<SchemaCatalog> {
+  const r = await http.get<SchemaCatalog>("/schema-types/");
+  return r.data;
+}
+
+// Names of the user's schemas that currently don't build (unknown refs, bad
+// specs, cycles, or anything downstream). Used to red-flag them in the graph.
+export async function getInvalidSchemas(): Promise<string[]> {
+  const r = await http.get<{ invalid: string[] }>("/schemas/invalid");
+  return r.data.invalid;
 }
 
 // ── Graphs ─────────────────────────────────────────────────────────

@@ -1,11 +1,8 @@
 from pydantic import BaseModel
 from typing import Any
-from ...core.schema import SchemaDef
-import networkx as nx
-from pydantic import BaseModel
 
+# this schema registry is only for dev nodes
 _schema_registry: dict[str, type[BaseModel]] = {}
-# TODO: must poplate _schema_registry
 
 '''
 Decorator @register_schema(type_name= "schema name")
@@ -35,18 +32,7 @@ SCALARS = {"int": int, "str": str, "float": float, "bool": bool}
 CONTAINERS = {"list": list}
 
 
-# models will reference the 
-def resolve_schema(spec) -> type[Any]:
-    # leaf: a bare string — scalar keyword or a model name
-    if isinstance(spec, str):
-        if spec in SCALARS:
-            return SCALARS[spec]
-        if spec in _schema_registry:              # models already built in topo order
-            return _schema_registry[spec]
-        raise ValueError(f"unknown type '{spec}'")
-    # container: {"container": "Collection", "arg": <spec>}
-    container = CONTAINERS[spec["container"]]
-    return container[resolve_schema(spec["arg"])]
+
 
 
 

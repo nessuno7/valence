@@ -110,12 +110,18 @@ caso reale:
     (DONE)
 
 21- user node creator:
-    1) modify schema vaidation from model validation to per field validation: eg Trigger: value:int and Number: value:int should typecheck.
-    2) make schema builder: field name, field type + use other felds
+    1) (DONE) modify schema vaidation from model validation to per field validation: eg Trigger: value:int and Number: value:int should typecheck.
+    2) (DONE) make schema builder: field name, field type + use other felds
         be aware of cicular "imports" eg (class Trigger has a field of type Foo, that ah field of type Trigger) 
+    3) API endpoint and db managing of NodeContracts
+    4) API endpoint and db managing of Node (probably the lngest)
     3) refactoring change: move node contract declaration to schemas (eg for DB query node)
 
     deelete from ..other_functions._tabular import get_agent
+
+    TODO: in matyerialzie.py if needed will have to chnage the model uplaod from my current version
+
+22- fix layout of grahps (save coordinates of nodes)
 
 22- v2 make bindings either greedy or lazy:
     greedy: 

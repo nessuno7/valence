@@ -1,13 +1,19 @@
 from ..core.contract import NodeContract
 from pydantic import BaseModel
 from typing import Generic, TypeVar
-from .catalog.registry import register_schema
+from .catalog.registry import register_schema, CONTAINERS
 
 T = TypeVar("T")
 
-@register_schema("Collection")
 class Collection(BaseModel, Generic[T]):
     items: list[T]
+
+# Collection is a container, not a leaf schema: user field specs reference it as
+# {"container": "Collection", "arg": <spec>} → Collection[<type>], exactly like
+# list. Registered here (after the class) rather than in registry.py to avoid a
+# circular import — registry is imported by this module, so it can't import
+# Collection itself. Mirrors how @register_schema mutates _schema_registry.
+CONTAINERS["Collection"] = Collection
 
 
 @register_schema("SubgraphReference")

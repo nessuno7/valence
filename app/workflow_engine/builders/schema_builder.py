@@ -1,5 +1,5 @@
 # TODO: might delete file later
-from ..schemas.catalog.registry import SCALARS
+from ..schemas.catalog.registry import SCALARS, CONTAINERS
 import networkx as nx
 from .graphs.base_builder import Ok, Err
 
@@ -24,9 +24,13 @@ class SchemaBuilder():
             return True, spec
         # not a str → a container spec like {"container": "list", "arg": <spec>}
         try:
+            container = spec["container"]
             contained_arg = spec["arg"]
         except (KeyError, TypeError):
-            errors.append(f"invalid type spec {spec!r}: expected a scalar/model name or a container with an 'arg' key")
+            errors.append(f"invalid type spec {spec!r}: expected a scalar/model name or a container with 'container' and 'arg' keys")
+            return False, ""
+        if container not in CONTAINERS:
+            errors.append(f"unknown container '{container}': expected one of {', '.join(sorted(CONTAINERS))}")
             return False, ""
         return self.is_base_model(contained_arg, errors)
 
@@ -93,7 +97,6 @@ class SchemaBuilder():
                 [f"schema '{name}' references unknown type '{fn}'" for fn in fields_not_present]
             )
         
-        # TODO: Raise an error to stop it from being uploaded
         errors.extend(self.populate_digraph(name=name))
 
         rs = self.cycle_through(name)
@@ -104,6 +107,41 @@ class SchemaBuilder():
             return Err(errors=errors)
         else:
             return Ok()
+        
+    def get_correct_schemas(self) -> tuple[list[str], list[str]]:
+        self.G = nx.DiGraph() # creating the digraph object
+
+        broken_schemas: set[str] = set()
+
+        # find all the brokne nodes
+        for schema_name, fields in self.schemas_dict.items():    # each value is a schema and schema name
+            self.G.add_node(schema_name)                         # add the name which shoudl be unique (the name is what it used as other fields)
+            for field in fields:    # all the other fields, some can be scalars
+                errors = []
+                is_model, field_name = self.is_base_model(fields[field], errors) # this ensures is its is a lsit of basemodel, it return the inner model
+                if errors:
+                    broken_schemas.add(schema_name)
+                if is_model:            # dict contanis direct ref to othe models only — no recursion
+                    if field_name not in self.schemas_dict:
+                        broken_schemas.add(schema_name)                        
+                    else:
+                        self.G.add_edge(field_name, schema_name)
+        
+        # remove all the children of broken nodes
+        
+        for schema_name in list(broken_schemas):
+            broken_schemas |= nx.descendants(self.G, schema_name)
+
+
+        # find all the nodes in cycles
+        for schema_name in self.schemas_dict:
+            if schema_name not in broken_schemas:
+                if self.cycle_through(schema_name) is not None:
+                    broken_schemas.add(schema_name)
+
+        # return all schemas that are not broken
+        valid = {k: v for k, v in self.schemas_dict.items() if k not in broken_schemas}
+        return list(nx.topological_sort(self.G.subgraph(valid))), list(broken_schemas)
 
 
     def get_declaration_order(self) -> list[str]: # Raises NetworkXUnfeasible if the graph has cycles.

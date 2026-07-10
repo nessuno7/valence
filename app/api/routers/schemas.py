@@ -67,6 +67,19 @@ def validate_all_schemas(db: Session = Depends(get_db)):
     return {"valid": valid, "validation_errors": validation_errors}
 
 
+# Declared before /{schema_id} so FastAPI doesn't capture "invalid" as a schema id.
+@router.get("/invalid")
+def list_invalid_schemas(db: Session = Depends(get_db)):
+    """Names of the user's schemas that currently don't build — bad type specs,
+    unknown refs, cycles, or anything downstream of those. Drives the red-border
+    flagging in the schema graph."""
+    db_schema_dict = repo.get_schemas_dict(db=db, user_id=MOCK_USER_ID)
+    dev_schema_dict = developer_schema_dict()
+    _valid, broken = SchemaBuilder(db_schema_dict | dev_schema_dict).get_correct_schemas()
+    # dev schemas can't be broken; return only the user's own names.
+    return {"invalid": [n for n in broken if n in db_schema_dict]}
+
+
 @router.get("/{schema_id}")
 def get_schema(schema_id: str, db: Session = Depends(get_db)):
     row = repo.get_schema_by_id(db, user_id=MOCK_USER_ID, id=schema_id)

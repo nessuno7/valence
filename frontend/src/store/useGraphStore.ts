@@ -474,7 +474,7 @@ export function deserializeGraph(
 // iterative DFS and ignoring them during layering — otherwise each pass
 // around a cycle would bump layer values unbounded, producing nodes at
 // x ≈ 13000px ("infinitely long edge" artifact).
-function autoLayout(
+export function autoLayout(
   nodesDict: Record<string, NodeDef>,
   edges: EdgeDef[],
 ): Record<string, { x: number; y: number }> {

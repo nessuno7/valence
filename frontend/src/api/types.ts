@@ -150,6 +150,45 @@ export type RunStartResponse = {
   graph_id: string;
 };
 
+// ── User-defined schemas (/schemas, /schema-types) ─────────────────
+// A field's type spec, mirroring the backend stored form (SchemaDefinition.fields):
+// a bare scalar/model name ("int", "IntBox"), or a container wrapping another spec.
+// Only the "list" container exists today (registry.CONTAINERS).
+export type SchemaTypeSpec = string | { container: string; arg: SchemaTypeSpec };
+
+export type SchemaListItem = { id: string; name: string; updated_at: string | null };
+
+// Raw stored schema (GET /schemas/{id}) — fields in spec form, for editing.
+export type SchemaDetail = {
+  id: string;
+  name: string;
+  fields: Record<string, SchemaTypeSpec>;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+export type SchemaPayload = { name: string; fields: Record<string, SchemaTypeSpec> };
+
+// Create/update response. Note: a schema with non-fatal errors (cycle, transitive
+// unknown ref) still saves and returns 2xx with valid=false; a direct unknown
+// field ref 422s and a name clash 409s (both thrown, surfaced via toApiError).
+export type SchemaSaveResponse = {
+  id: string;
+  name: string;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+// One entry from the schema catalog (GET /schema-types) — fields rendered as
+// display strings ("list[IntBox]"). Drives the type picker and dependency graph.
+export type SchemaCatalogField = { name: string; type: string };
+export type SchemaCatalogEntry = {
+  name: string;
+  fields: SchemaCatalogField[];
+  category: string; // "developer" | "user"
+};
+export type SchemaCatalog = { categories: string[]; schemas: SchemaCatalogEntry[] };
+
 // ── File uploads (file-input nodes) ────────────────────────────────
 // Mirrors app/workflow_engine/schemas/file_schema.py FileRef and the
 // cloud_files router's request/response shapes.

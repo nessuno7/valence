@@ -154,3 +154,17 @@ class SchemaDefinition(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_schema_user_name"),)
+
+"""
+class ContractDefinition(Base):
+    __tablename__ = "schema_definition"
+
+    id         = Column(String, primary_key=True)
+    user_id    = Column(String, nullable=False, index=True)
+    name       = Column(String, nullable=False)
+    input_slots     = Column(JSON, nullable=False)
+    output_ports    = Column(JSON, nullable=False) 
+    config_schema   = Column(JSON, nullable=False)
+    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
+"""
+
