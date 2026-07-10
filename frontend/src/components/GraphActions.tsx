@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useReactFlow } from "@xyflow/react";
 import {
   createGraph,
   createSubgraph,
@@ -35,6 +36,16 @@ export default function GraphActions() {
   const toPayload = useGraphStore((s) => s.toPayload);
   const bumpCatalogVersion = useGraphStore((s) => s.bumpCatalogVersion);
   const setGraphResources = useGraphStore((s) => s.setGraphResources);
+  const applyAutoLayout = useGraphStore((s) => s.applyAutoLayout);
+
+  // fitView after a layout — GraphActions renders inside the builder's
+  // ReactFlowProvider (see App), so the canvas instance is available here.
+  const { fitView } = useReactFlow();
+  const handleAutoLayout = () => {
+    applyAutoLayout();
+    // Let React Flow commit the new positions before framing them.
+    window.requestAnimationFrame(() => void fitView({ duration: 300 }));
+  };
 
   // Load saved bindings once — the graph-level pickers read them from the store.
   const loadBindings = useBindingsStore((s) => s.load);
@@ -255,6 +266,14 @@ export default function GraphActions() {
           }}
         >
           New
+        </button>
+        <button
+          className="secondary"
+          onClick={handleAutoLayout}
+          disabled={nodes.length === 0}
+          title="Arrange nodes left-to-right (dagre)"
+        >
+          Auto-layout ↦
         </button>
       </div>
 

@@ -236,6 +236,19 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 }
 .sg-node-name { white-space: nowrap; }
 .sg-node:hover > .node-tooltip { display: block; }
+/* Auto-layout button in the graph's top-right Panel. */
+.sg-layout-btn {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.sg-layout-btn:hover { background: #f3f4f6; }
 /* ── end schema authoring studio ─────────────────────────────────── */
 
 .app-body {

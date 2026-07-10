@@ -162,9 +162,9 @@ class ContractDefinition(Base):
     id         = Column(String, primary_key=True)
     user_id    = Column(String, nullable=False, index=True)
     name       = Column(String, nullable=False)
-    input_slots     = Column(JSON, nullable=False)
-    output_ports    = Column(JSON, nullable=False) 
-    config_schema   = Column(JSON, nullable=False)
+    input_ports     = Column(JSON, nullable=False)
+    output_slots    = Column(JSON, nullable=False) 
+    config_schema   = Column(str, nullable=False)    # single string because it is a single BaseModel
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
 """
 

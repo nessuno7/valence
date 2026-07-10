@@ -1,19 +1,23 @@
-import { useMemo } from "react";
+import { useCallback, useEffect } from "react";
 import {
   Background,
   Controls,
   Handle,
+  Panel,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
   type Edge,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useSchemaStore } from "../store/useSchemaStore";
-import { autoLayout } from "../store/useGraphStore";
-import type { EdgeDef, NodeDef, SchemaCatalogField } from "../api/types";
+import { layoutWithDagre } from "../lib/layout";
+import type { SchemaCatalog, SchemaCatalogField, SchemaListItem } from "../api/types";
 
 // Strip container wrappers ("list[IntBox]" → "IntBox") down to the base type name
 // so we can tell whether a field references another schema.
@@ -70,6 +74,50 @@ function SchemaGraphNode({ data }: NodeProps) {
 // Module-level so React Flow doesn't warn about a new nodeTypes object per render.
 const nodeTypes = { schema: SchemaGraphNode };
 
+// Build the graph (nodes + dependency edges) from the catalog, laid out LR with
+// dagre for the initial positions. Edge points dependency → dependent, so base
+// types sit on the left and composites on the right.
+function buildGraph(
+  catalog: SchemaCatalog,
+  list: SchemaListItem[],
+  selectedId: string | null,
+  invalid: string[],
+  errorName: string | null,
+): { nodes: Node[]; edges: Edge[] } {
+  const names = new Set(catalog.schemas.map((s) => s.name));
+  const invalidSet = new Set(invalid);
+  if (errorName) invalidSet.add(errorName);
+  const selectedName = list.find((l) => l.id === selectedId)?.name ?? null;
+
+  const edges: Edge[] = [];
+  const seen = new Set<string>();
+  for (const s of catalog.schemas) {
+    for (const f of s.fields) {
+      const dep = baseType(f.type);
+      if (!names.has(dep) || dep === s.name) continue;
+      const key = `${dep}->${s.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ id: key, source: dep, target: s.name });
+    }
+  }
+
+  const nodes: Node[] = catalog.schemas.map((s) => ({
+    id: s.name,
+    type: "schema",
+    position: { x: 0, y: 0 },
+    data: {
+      name: s.name,
+      category: s.category,
+      selected: s.name === selectedName,
+      invalid: invalidSet.has(s.name),
+      fields: s.fields,
+    } satisfies SchemaNodeData,
+  }));
+
+  return { nodes: layoutWithDagre(nodes, edges, "LR"), edges };
+}
+
 function DependencyGraph() {
   const catalog = useSchemaStore((s) => s.catalog);
   const selectedId = useSchemaStore((s) => s.selectedId);
@@ -78,53 +126,32 @@ function DependencyGraph() {
   const errorName = useSchemaStore((s) => s.errorName);
   const select = useSchemaStore((s) => s.select);
 
-  const { nodes, edges } = useMemo(() => {
-    if (!catalog) return { nodes: [] as Node[], edges: [] as Edge[] };
-    const names = new Set(catalog.schemas.map((s) => s.name));
-    // Persistently-broken schemas (from the endpoint) + the one whose last save
-    // threw, if any — both drawn with a red border.
-    const invalidSet = new Set(invalid);
-    if (errorName) invalidSet.add(errorName);
-    const selectedName = list.find((l) => l.id === selectedId)?.name ?? null;
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const { fitView } = useReactFlow();
 
-    // Edge points dependency → dependent, so autoLayout puts base types on the
-    // left and composites on the right. Dedupe (a schema may reference the same
-    // type in several fields).
-    const nodesDict: Record<string, NodeDef> = {};
-    for (const s of catalog.schemas) nodesDict[s.name] = { id: s.name, type: "", config: {} };
-    const defEdges: EdgeDef[] = [];
-    const seen = new Set<string>();
-    for (const s of catalog.schemas) {
-      for (const f of s.fields) {
-        const dep = baseType(f.type);
-        if (!names.has(dep) || dep === s.name) continue;
-        const key = `${dep}->${s.name}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        defEdges.push({ from_node_id: dep, from_slot: "", to_node_id: s.name, to_port: "" });
-      }
+  // Rebuild when the data changes, but PRESERVE existing node positions — so
+  // selecting/flagging a schema restyles without moving anything, and manual
+  // drags or a prior Auto-layout survive. New nodes get dagre's initial position.
+  useEffect(() => {
+    if (!catalog) {
+      setNodes([]);
+      setEdges([]);
+      return;
     }
+    const built = buildGraph(catalog, list, selectedId, invalid, errorName);
+    setNodes((prev) => {
+      const pos = new Map(prev.map((n) => [n.id, n.position]));
+      return built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+    });
+    setEdges(built.edges);
+  }, [catalog, list, selectedId, invalid, errorName, setNodes, setEdges]);
 
-    const pos = autoLayout(nodesDict, defEdges);
-    const rfNodes: Node[] = catalog.schemas.map((s) => ({
-      id: s.name,
-      type: "schema",
-      position: pos[s.name] ?? { x: 0, y: 0 },
-      data: {
-        name: s.name,
-        category: s.category,
-        selected: s.name === selectedName,
-        invalid: invalidSet.has(s.name),
-        fields: s.fields,
-      } satisfies SchemaNodeData,
-    }));
-    const rfEdges: Edge[] = defEdges.map((e) => ({
-      id: `${e.from_node_id}->${e.to_node_id}`,
-      source: e.from_node_id,
-      target: e.to_node_id,
-    }));
-    return { nodes: rfNodes, edges: rfEdges };
-  }, [catalog, selectedId, list, invalid, errorName]);
+  // Re-run dagre using the nodes' measured sizes, then frame the result.
+  const onLayout = useCallback(() => {
+    setNodes((nds) => layoutWithDagre(nds, edges, "LR"));
+    window.requestAnimationFrame(() => void fitView({ duration: 300 }));
+  }, [edges, setNodes, fitView]);
 
   if (!catalog) return <div className="muted small schema-graph-empty">Loading graph…</div>;
   if (catalog.schemas.length === 0)
@@ -134,16 +161,22 @@ function DependencyGraph() {
     <ReactFlow
       nodes={nodes}
       edges={edges}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
       nodeTypes={nodeTypes}
       fitView
       nodesConnectable={false}
-      elementsSelectable
       onNodeClick={(_e, n) => {
         // Clicking a user schema selects it for editing; dev schemas aren't editable.
         const row = list.find((l) => l.name === n.id);
         if (row) select(row.id);
       }}
     >
+      <Panel position="top-right">
+        <button className="sg-layout-btn" onClick={onLayout} title="Arrange left-to-right (dagre)">
+          Auto-layout ↦
+        </button>
+      </Panel>
       <Background />
       <Controls showInteractive={false} />
     </ReactFlow>

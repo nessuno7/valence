@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import type { AwaitingEntry, EdgeDef, GraphPayload, NodeDef, ResourceRef, RunPhaseBackend, SinkOutput } from "../api/types";
 import { getSpec } from "../nodes/catalog";
+import { layoutWithDagre } from "../lib/layout";
 import type { PipelineNodeData } from "../nodes";
 
 export type PipelineRFNode = Node<PipelineNodeData, "pipeline">;
@@ -99,6 +100,9 @@ type StoreState = {
   // Attach (ref) or detach (null) a binding on a node's declared slot `alias`.
   setNodeBinding: (nodeId: string, alias: string, ref: ResourceRef | null) => void;
   toggleNodePorts: (nodeId: string) => void;
+  // Re-position every node with a dagre left-to-right auto-layout. View-only:
+  // positions aren't part of the saved payload, so this never sets dirty.
+  applyAutoLayout: () => void;
 
   // graph-level
   setGraphName: (name: string) => void;
@@ -284,6 +288,9 @@ export const useGraphStore = create<StoreState>((set, get) => ({
           : n,
       ),
     })),
+
+  applyAutoLayout: () =>
+    set((s) => ({ nodes: layoutWithDagre(s.nodes, s.edges, "LR") })),
 
   setGraphName: (name) => set({ graphName: name, dirty: true }),
 
