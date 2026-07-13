@@ -38,9 +38,10 @@ def list_all_contracts(db: Session, *, user_id: str):
     return db.query(ContractDefinition).filter_by(user_id=user_id).all()
 
 
-def get_schemas_dict(db: Session, *, user_id: str) -> dict[str, dict]:
-    rows = list_all_contracts(db=db, user_id=user_id) # TODO: modify this
-    return {row.name: row.fields for row in rows}
+def get_contract_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name, nodecontract]
+    rows = list_all_contracts(db=db, user_id=user_id) 
+    return {row.name: {"input_ports" : row.input_ports, "output_slots": row.output_slots, "config_schema": row.config_schema} for row in rows}
+
 
 def collection_schema_version(db: Session, *, user_id: str) -> tuple[int, object]:
     """Cheap (count, max(updated_at)) for a user's rows — a fingerprint that
@@ -53,17 +54,21 @@ def collection_schema_version(db: Session, *, user_id: str) -> tuple[int, object
     )
 
 
-def update_schema(db: Session, *, user_id: str, id: str, fields: dict):
+def update_contract(db: Session, *, user_id: str, id: str, input_ports: dict, output_slots:dict, config_schema:str):
     row = get_contract_by_id(db, user_id=user_id, id=id) 
     if row is None:
         return None
-    row.fields = fields
+    
+    row.input_ports=input_ports
+    row.output_slots=output_slots
+    row.config_schema=config_schema
+    
     db.commit()
     db.refresh(row)
     return row
 
 
-def delete_schema(db: Session, *, user_id: str, id: str) -> bool:
+def delete_contract(db: Session, *, user_id: str, id: str) -> bool:
     row = get_contract_by_id(db, user_id=user_id, id=id) 
     if row is None:
         return False

@@ -121,8 +121,7 @@ caso reale:
 
     TODO: in matyerialzie.py if needed will have to chnage the model uplaod from my current version
 
-22- fix layout of grahps (save coordinates of nodes)
-
+   
 22- v2 make bindings either greedy or lazy:
     greedy: 
 

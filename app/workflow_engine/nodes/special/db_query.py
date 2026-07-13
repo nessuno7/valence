@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from ..base import BaseNode
 from ..catalog.registry import register_node
 from ...core.contract import NodeContract
-from ...schemas.common_contracts import TriggerOutput, SingleString, IntBox
+from ...dev.common_contracts import TriggerOutput, SingleString, IntBox
 from ..core.trigger import BaseTriggerNode
 
 class SqlQueryConfig(BaseModel):

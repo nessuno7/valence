@@ -1,5 +1,4 @@
 from pydantic import BaseModel
-from typing import Any
 
 # this schema registry is only for dev nodes
 _schema_registry: dict[str, type[BaseModel]] = {}

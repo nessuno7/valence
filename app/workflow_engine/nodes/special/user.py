@@ -13,7 +13,7 @@ for v1 make two user input nodes:
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
+from ...dev.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
 from ..core.trigger import BaseTriggerNode
 
 class BaseUserNode(BaseNode):

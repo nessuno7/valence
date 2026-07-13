@@ -1,6 +1,6 @@
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.map_schema import map_contract
+from ...dev.map_schema import map_contract
 from temporalio.exceptions import ApplicationError
 
 

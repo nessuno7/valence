@@ -1,5 +1,5 @@
 # TODO: might delete file later
-from ..schemas.catalog.registry import SCALARS, CONTAINERS
+from ..schemas.registry import SCALARS, CONTAINERS
 import networkx as nx
 from .graphs.base_builder import Ok, Err
 
@@ -38,26 +38,40 @@ class SchemaBuilder():
     def populate_digraph(self, name=None):
         self.G = nx.DiGraph() # creating the digraph object
 
-        errors = []
+        spec_errors: dict[str, list[str]] = {}
         missing_ref_dict: dict[str, list[str]] = {} # schema_name -> list of field_name
         for schema_name, fields in self.schemas_dict.items():    # each value is a schema and schema name
             self.G.add_node(schema_name)                         # add the name which shoudl be unique (the name is what it used as other fields)
             for field in fields:    # all the other fields, some can be scalars
-                is_model, field_name = self.is_base_model(fields[field], errors) # this ensures is its is a lsit of basemodel, it return the inner model
+                local: list[str] = []
+
+                is_model, field_name = self.is_base_model(fields[field], local) # this ensures is its is a lsit of basemodel, it return the inner model
                 if is_model:            # dict contanis direct ref to othe models only — no recursion
                     if field_name not in self.schemas_dict:
                         if name is not None:
                             missing_ref_dict.setdefault(schema_name, []).append(field_name)
                         else:
-                            errors.append(f"schema '{schema_name}' references unknown type '{field_name}'")
+                            local.append(f"schema '{schema_name}' references unknown type '{field_name}'")
                     else:
                         self.G.add_edge(field_name, schema_name)
 
+                if local:
+                    spec_errors.setdefault(schema_name, []).extend(local)
+
+        errors = []
+        
         if name is not None:
+            ancestors = nx.ancestors(self.G, name) 
             for schema_name, fields_list in missing_ref_dict.items():
-                if nx.has_path(self.G, schema_name, name):
+                if schema_name in ancestors:
                     errors.append(f"schema '{schema_name}' references unknown type(s): {', '.join(fields_list)}")
 
+            for schema_name, msgs in spec_errors.items():
+                if schema_name in ancestors:
+                    errors.extend(msgs)
+        else:
+            for msgs in spec_errors.values():            # validate_schemas (whole-namespace) wants them all
+                errors.extend(msgs)
         return errors
 
     def validate_schemas(self):

@@ -5,7 +5,7 @@ from typing import TypeVar
 from ..base import BaseNode
 from ..catalog.registry import register_node
 from pydantic import BaseModel
-from ...schemas.common_contracts import v1_loop_cntr
+from ...dev.common_contracts import v1_loop_cntr
 
 
 T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input contract

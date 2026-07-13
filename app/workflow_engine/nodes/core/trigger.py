@@ -13,7 +13,7 @@ for v1 make two triggers:
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr, v1_string_trigger_cntr
+from ...dev.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr, v1_string_trigger_cntr
 
 class BaseTriggerNode(BaseNode):
     category = "trigger"

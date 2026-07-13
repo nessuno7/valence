@@ -12,7 +12,7 @@ output schema: int and string
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_gate_cntr
+from ...dev.common_contracts import v1_gate_cntr
 
 
 class BaseGateNode(BaseNode):

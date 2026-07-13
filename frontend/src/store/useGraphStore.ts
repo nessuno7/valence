@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   applyEdgeChanges,
   applyNodeChanges,
+  MarkerType,
   type Edge,
   type EdgeChange,
   type Node,
@@ -16,6 +17,10 @@ import type { PipelineNodeData } from "../nodes";
 
 export type PipelineRFNode = Node<PipelineNodeData, "pipeline">;
 export type PipelineRFEdge = Edge<{ from_slot: string; to_port: string }>;
+
+// Arrowhead pointing at the target — cosmetic (helps read edge direction, esp.
+// around loops). Shared by new (onConnect) and loaded (deserializeGraph) edges.
+const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
 type RunPhase = "idle" | "running" | "completed" | "failed" | "paused" | "cancelled";
 
@@ -218,6 +223,7 @@ export const useGraphStore = create<StoreState>((set, get) => ({
       target: conn.target!,
       sourceHandle: conn.sourceHandle,
       targetHandle: conn.targetHandle,
+      markerEnd: EDGE_MARKER,
       data: { from_slot: conn.sourceHandle, to_port: conn.targetHandle },
     };
     set((s) => ({ edges: addEdge(edge, s.edges) as PipelineRFEdge[], dirty: true }));
@@ -472,6 +478,7 @@ export function deserializeGraph(
     target: e.to_node_id,
     sourceHandle: e.from_slot,
     targetHandle: e.to_port,
+    markerEnd: EDGE_MARKER,
     data: { from_slot: e.from_slot, to_port: e.to_port },
   }));
   return { nodes: rfNodes, edges: rfEdges };

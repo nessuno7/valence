@@ -249,7 +249,9 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-venv-test: ## Run pytest inside .venv (no Docker needed)
+venv-test: ## Run pytest inside .venv (resets the app DB first so live tests start clean)
+	@echo "→ resetting app DB before tests (wipes ALL app data: graphs, schemas, contracts…)"
+	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database()"
 	$(VENV_PYTEST) tests/ -v
 
 venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv

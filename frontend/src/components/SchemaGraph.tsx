@@ -3,6 +3,7 @@ import {
   Background,
   Controls,
   Handle,
+  MarkerType,
   Panel,
   Position,
   ReactFlow,
@@ -98,7 +99,13 @@ function buildGraph(
       const key = `${dep}->${s.name}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push({ id: key, source: dep, target: s.name });
+      edges.push({
+        id: key,
+        source: dep,
+        target: s.name,
+        // Arrowhead points at the dependent, so a cycle (A→B→A) reads clearly.
+        markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
+      });
     }
   }
 

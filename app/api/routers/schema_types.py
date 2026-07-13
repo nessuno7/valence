@@ -4,7 +4,7 @@
 from fastapi import APIRouter, Request, Response
 
 import app.workflow_engine.nodes  # noqa: F401 — import triggers @register_schema decorators
-from app.workflow_engine.schemas.catalog.catalog import (
+from app.workflow_engine.schemas.catalog import (
     build_static_schema_catalog,
     build_dynamic_schema_catalog,
     schema_catalog_etag,

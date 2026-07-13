@@ -12,7 +12,7 @@ output schema: return int and string (summ all the list times the number), make 
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_merger_cntr
+from ...dev.common_contracts import v1_merger_cntr
 
 class BaseMergerNode(BaseNode):
     category = "merger"

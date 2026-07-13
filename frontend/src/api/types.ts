@@ -189,6 +189,54 @@ export type SchemaCatalogEntry = {
 };
 export type SchemaCatalog = { categories: string[]; schemas: SchemaCatalogEntry[] };
 
+// ── User node contracts (/contracts) + dev contract catalog (/contract-types) ─
+// A contract maps port/slot names to a schema NAME; config_schema is one schema
+// name or null. Mirrors app/api/routers/contracts.py and contracts/catalog.py.
+export type ContractCatalogPort = {
+  name: string; // port/slot name
+  schema: string; // the port's schema name (model.__name__)
+  fields: SchemaCatalogField[];
+};
+export type ContractCatalogEntry = {
+  type: string; // contract name
+  category: string; // "developer"
+  inputs: ContractCatalogPort[];
+  outputs: ContractCatalogPort[];
+  config_schema: string | null;
+  configFields: { kind: string; name: string; label: string; options?: string[]; default?: unknown }[];
+};
+export type ContractCatalog = { categories: string[]; contracts: ContractCatalogEntry[] };
+
+export type ContractListItem = { id: string; name: string; updated_at: string | null };
+
+// Raw stored contract (GET /contracts/{id}) — ports map name → schema name.
+export type ContractDetail = {
+  id: string;
+  name: string;
+  input_ports: Record<string, string>;
+  output_slots: Record<string, string>;
+  config_schema: string | null;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+export type ContractPayload = {
+  name: string;
+  input_ports: Record<string, string>;
+  output_slots: Record<string, string>;
+  config_schema: string | null;
+};
+
+export type ContractSaveResponse = {
+  id: string;
+  name: string;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+// GET /contracts/validate — invalid maps each broken contract name to its errors.
+export type ContractValidateResponse = { valid: boolean; invalid: Record<string, string[]> };
+
 // ── File uploads (file-input nodes) ────────────────────────────────
 // Mirrors app/workflow_engine/schemas/file_schema.py FileRef and the
 // cloud_files router's request/response shapes.

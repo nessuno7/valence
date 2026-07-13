@@ -1,6 +1,6 @@
 from ..core.processor import BaseProcessorNode 
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_llm_cntr
+from ...dev.common_contracts import v1_llm_cntr
 
 
 

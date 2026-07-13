@@ -41,7 +41,7 @@ export default function SchemaWorkspace() {
           {list.map((s) => (
             <li key={s.id}>
               <button
-                className={`schema-list-item${selectedId === s.id ? " active" : ""}`}
+                className={`schema-list-item${selectedId === s.id ? " active" : ""}${invalid.includes(s.name) ? " invalid" : ""}`}
                 onClick={() => select(s.id)}
               >
                 {s.name}

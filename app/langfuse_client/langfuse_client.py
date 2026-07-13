@@ -5,7 +5,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 from ..core.config import settings
-from ..workflow_engine.schemas.common_contracts import ModelName
+from ..workflow_engine.dev.common_contracts import ModelName
 
 
 # Maps each selectable model name (defined in common_contracts.ModelName, the

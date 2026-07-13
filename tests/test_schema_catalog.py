@@ -34,9 +34,12 @@ def test_schema_types_returns_developer_catalog(live):
     assert r.status_code == 200
     body = r.json()
     assert "developer" in body["categories"]
-    assert len(body["schemas"]) >= 13     # the registered developer schemas
+    assert len(body["schemas"]) >= 12     # the registered developer schemas
 
     by_name = {s["name"]: s for s in body["schemas"]}
+    # Collection is a container (registry.CONTAINERS), not a leaf schema, so it must
+    # NOT appear in the schema catalog — it's referenced as list/Collection[...] instead.
+    assert "Collection" not in by_name
     fileref = by_name.get("FileRef")
     assert fileref is not None
     assert fileref["category"] == "developer"
@@ -58,13 +61,10 @@ def test_created_schema_appears_as_user_category(live):
     name = f"test_cat_{uuid.uuid4().hex[:8]}"
     created = live.post("/schemas/", json={"name": name, "fields": {"a": "int"}})
     assert created.status_code == 201
-    sid = created.json()["id"]
-    try:
-        body = live.get("/schema-types/").json()
-        entry = next((s for s in body["schemas"] if s["name"] == name), None)
-        assert entry is not None
-        assert entry["category"] == "user"
-        assert entry["fields"] == [{"name": "a", "type": "int"}]
-        assert "user" in body["categories"]
-    finally:
-        live.delete(f"/schemas/{sid}")
+    # Left in the dev DB (uuid-unique name) so it stays visible in the frontend.
+    body = live.get("/schema-types/").json()
+    entry = next((s for s in body["schemas"] if s["name"] == name), None)
+    assert entry is not None
+    assert entry["category"] == "user"
+    assert entry["fields"] == [{"name": "a", "type": "int"}]
+    assert "user" in body["categories"]

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.db.session import get_db
 from app.workflow_engine.builders.schema_builder import SchemaBuilder, Err, Ok, SchemaValidationError
-from app.workflow_engine.schemas.catalog.registry import developer_schema_dict
+from app.workflow_engine.schemas.registry import developer_schema_dict
 from app.api.deps import MOCK_USER_ID
 from app.db.repositories import schemas as repo
 

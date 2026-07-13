@@ -6,7 +6,7 @@ from ..base import BaseNode
 from ..core.trigger import BaseTriggerNode
 from ..core.processor import BaseProcessorNode
 from ..catalog.registry import register_node
-from ...schemas.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
+from ...dev.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 
 class BaseFileNode(BaseNode):
     color = "#0e7490"

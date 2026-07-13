@@ -155,16 +155,17 @@ class SchemaDefinition(Base):
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_schema_user_name"),)
 
-"""
+
 class ContractDefinition(Base):
-    __tablename__ = "schema_definition"
+    __tablename__ = "contract_definition"
 
     id         = Column(String, primary_key=True)
     user_id    = Column(String, nullable=False, index=True)
     name       = Column(String, nullable=False)
     input_ports     = Column(JSON, nullable=False)
     output_slots    = Column(JSON, nullable=False) 
-    config_schema   = Column(str, nullable=False)    # single string because it is a single BaseModel
+    config_schema   = Column(String, nullable=True)    # single BaseModel name, or None when the contract takes no config
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
-"""
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_contract_user_name"),)
+
 

@@ -11,7 +11,7 @@ for v1 make two processors:
 
 from ..base import BaseNode
 from ..catalog.registry import register_node
-from ...schemas.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
+from ...dev.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
 
 class BaseProcessorNode(BaseNode):
     category = "processor"

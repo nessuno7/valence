@@ -5,7 +5,7 @@ from ...core.binding import ResourceRef, GRAPH_DEFAULT_BINDINGS
 from ...nodes.core.trigger import BaseTriggerNode
 from ...nodes.core.sink import BaseSinkNode
 from ...nodes.map.map import MapNode
-from ...schemas.map_schema import Collection, SubgraphReference
+from ...dev.map_schema import Collection, SubgraphReference
 from ...nodes.catalog.registry import resolve
 from pydantic import ValidationError
 from ...core.graphs.graph_meta import GraphMeta

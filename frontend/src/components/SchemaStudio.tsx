@@ -1,24 +1,28 @@
 import { useEffect, useState } from "react";
 import SchemaWorkspace from "./SchemaWorkspace";
+import ContractWorkspace from "./ContractWorkspace";
 import { useSchemaStore } from "../store/useSchemaStore";
+import { useContractStore } from "../store/useContractStore";
 
 // The authoring "studio": a side rail to pick what you're creating, and the
-// matching workspace. Only Schemas is wired to a backend today — Contracts and
-// Full Nodes have no API yet, so they render as disabled placeholders.
+// matching workspace. Schemas and Contracts are wired to a backend; Full Nodes
+// has no API yet, so it renders as a disabled placeholder.
 type Section = "schemas" | "contracts" | "nodes";
 const SECTIONS: { key: Section; label: string; enabled: boolean }[] = [
   { key: "schemas", label: "Schemas", enabled: true },
-  { key: "contracts", label: "Contracts", enabled: false },
+  { key: "contracts", label: "Contracts", enabled: true },
   { key: "nodes", label: "Full Nodes", enabled: false },
 ];
 
 export default function SchemaStudio() {
   const [section, setSection] = useState<Section>("schemas");
   const refresh = useSchemaStore((s) => s.refresh);
+  const refreshContracts = useContractStore((s) => s.refresh);
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+    refreshContracts();
+  }, [refresh, refreshContracts]);
 
   return (
     <div className="studio">
@@ -39,6 +43,7 @@ export default function SchemaStudio() {
       </nav>
       <div className="studio-main">
         {section === "schemas" && <SchemaWorkspace />}
+        {section === "contracts" && <ContractWorkspace />}
       </div>
     </div>
   );

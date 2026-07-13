@@ -1,7 +1,7 @@
 from app.db.session import SessionLocal
 from pydantic import BaseModel, create_model
 from app.db.repositories.schemas import get_schemas_dict, collection_schema_version
-from ...builders.schema_builder import SchemaBuilder
+from ..builders.schema_builder import SchemaBuilder
 from .registry import developer_schema_dict, _schema_registry, SCALARS, CONTAINERS
 from typing import Any
 

@@ -23,6 +23,12 @@ import type {
   SchemaListItem,
   SchemaPayload,
   SchemaSaveResponse,
+  ContractCatalog,
+  ContractListItem,
+  ContractDetail,
+  ContractPayload,
+  ContractSaveResponse,
+  ContractValidateResponse,
 } from "./types";
 
 const baseURL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -111,6 +117,47 @@ export async function getSchemaTypes(): Promise<SchemaCatalog> {
 export async function getInvalidSchemas(): Promise<string[]> {
   const r = await http.get<{ invalid: string[] }>("/schemas/invalid");
   return r.data.invalid;
+}
+
+// ── User node contracts (/contracts) + dev contract catalog (/contract-types) ─
+// CRUD over ContractDefinition rows. create/update carry valid + validation_errors
+// even when the contract references an unknown schema (2xx, flagged invalid); a
+// name clash 409s (thrown). Ports/slots/config reference schema names.
+export async function getContractTypes(): Promise<ContractCatalog> {
+  const r = await http.get<ContractCatalog>("/contract-types/");
+  return r.data;
+}
+
+export async function listContracts(): Promise<ContractListItem[]> {
+  const r = await http.get<ContractListItem[]>("/contracts/");
+  return r.data;
+}
+
+export async function getContract(id: string): Promise<ContractDetail> {
+  const r = await http.get<ContractDetail>(`/contracts/${id}`);
+  return r.data;
+}
+
+export async function createContract(body: ContractPayload): Promise<ContractSaveResponse> {
+  const r = await http.post<ContractSaveResponse>("/contracts/", body);
+  return r.data;
+}
+
+export async function updateContract(id: string, body: ContractPayload): Promise<ContractSaveResponse> {
+  const r = await http.put<ContractSaveResponse>(`/contracts/${id}`, body);
+  return r.data;
+}
+
+export async function deleteContract(id: string): Promise<void> {
+  await http.delete(`/contracts/${id}`);
+}
+
+// Per-contract validity: invalid maps each broken contract name → its errors
+// (e.g. a port referencing a schema that no longer builds). Dev contracts never
+// appear. Drives the red flags + Validate all count in the contract studio.
+export async function validateContracts(): Promise<ContractValidateResponse> {
+  const r = await http.get<ContractValidateResponse>("/contracts/validate");
+  return r.data;
 }
 
 // ── Graphs ─────────────────────────────────────────────────────────

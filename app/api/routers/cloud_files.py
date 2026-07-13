@@ -11,7 +11,7 @@ from app.db.repositories import subgraphs as subgraph_repo
 from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.bindings.cloud_store import ObjectStore, get_graph_store
-from app.workflow_engine.schemas.file_schema import FileRef, FolderRef
+from app.workflow_engine.dev.file_schema import FileRef, FolderRef
 from app.workflow_engine.nodes.catalog.registry import resolve
 from app.workflow_engine.nodes.file.file import BaseFileNode
 from app.workflow_engine.nodes.file.folder import BaseFolderNode

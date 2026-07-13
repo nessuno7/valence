@@ -1,8 +1,10 @@
 """Live-HTTP tests for the schema CRUD API (app/api/routers/schemas.py).
 
 These hit an ACTUAL running server (not TestClient) and mutate the real dev DB
-under MOCK_USER_ID — every created schema is deleted in teardown. Start the app
-first (e.g. `uvicorn app.main:app`); if it isn't reachable the whole module skips.
+under MOCK_USER_ID. ALL created schemas are LEFT in the DB (valid and invalid,
+uuid-unique names so reruns don't collide) so they're visible in the frontend —
+the broken ones flagged red. Start the app first (e.g. `uvicorn app.main:app`);
+if it isn't reachable the whole module skips.
 Override the target with SCHEMA_API_URL (default http://localhost:8000).
 
 Coverage: every endpoint, every 4xx branch, and both exception paths
@@ -32,14 +34,14 @@ def live():
 
 @pytest.fixture
 def track(live):
-    """Collects created schema ids and deletes them after the test."""
-    ids: list[str] = []
+    """Collects created (id, name) pairs but deletes NOTHING — every created
+    schema (valid AND invalid) is left in the dev DB so it shows up in the
+    frontend, with the broken ones flagged red. Safe because validate_single_schema
+    is scoped to a schema's own dependency subtree, so a lingering broken schema no
+    longer flags unrelated creates (see schema_builder.py). Names are uuid-unique so
+    reruns never collide; `make venv-test` resets the DB before each run."""
+    ids: list[tuple[str, str]] = []
     yield ids
-    for sid in ids:
-        try:
-            live.delete(f"/schemas/{sid}")
-        except httpx.HTTPError:
-            pass
 
 
 def _name(prefix: str = "s") -> str:
@@ -50,7 +52,7 @@ def _name(prefix: str = "s") -> str:
 def _create(live, track, name: str, fields: dict) -> httpx.Response:
     r = live.post("/schemas/", json={"name": name, "fields": fields})
     if r.status_code == 201:
-        track.append(r.json()["id"])
+        track.append((r.json()["id"], name))
     return r
 
 
@@ -199,6 +201,23 @@ def test_delete_204_then_404(live, track):
 def test_delete_nonexistent_404(live):
     r = live.delete(f"/schemas/{uuid.uuid4().hex}")
     assert r.status_code == 404
+
+
+def test_delete_schema_strands_dependent(live, track):
+    # Deleting a base schema strands its dependents: their refs now dangle, so
+    # they must flag invalid. The stranded dependent is LEFT in the DB as a
+    # persistent broken schema (mirrors the frontend's delete → revalidate flow).
+    base, dep = _name("base"), _name("dep")
+    base_id = _create(live, track, base, {"x": "int"}).json()["id"]
+    dep_id = _create(live, track, dep, {"ref": base}).json()["id"]
+    assert live.get(f"/schemas/{dep_id}").json()["valid"] is True   # valid while base exists
+
+    assert live.delete(f"/schemas/{base_id}").status_code == 204
+
+    assert dep in set(live.get("/schemas/invalid").json()["invalid"])
+    got = live.get(f"/schemas/{dep_id}").json()
+    assert got["valid"] is False
+    assert got["validation_errors"]
 
 
 # ── validate-all ────────────────────────────────────────────────────

@@ -16,6 +16,7 @@ import type {
   SchemaPayload,
   SchemaSaveResponse,
 } from "../api/types";
+import { useContractStore } from "./useContractStore";
 
 // State for the schema authoring studio. Holds the user's schema list + the full
 // catalog (developer + user, for the type picker and dependency graph), plus the
@@ -23,9 +24,9 @@ import type {
 type SchemaStore = {
   list: SchemaListItem[];
   catalog: SchemaCatalog | null;
-  // Names of schemas flagged red. Only refreshed wholesale by an explicit
-  // "Validate all" (validateAll) — never on save/load — plus per-schema tweaks
-  // from a single save's own result (see save).
+  // Names of schemas flagged red. Rebuilt wholesale by "Validate all"
+  // (validateAll) and after a delete (remove) — but never on plain save/load,
+  // which only reconcile the single saved schema's own flag (see save).
   invalid: string[];
   // Name of the schema whose last save/update threw (422 unknown ref / 409 clash),
   // flagged red alongside `invalid`. Cleared on the next successful save.
@@ -126,14 +127,21 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
   remove: async (id) => {
     const name = get().list.find((l) => l.id === id)?.name;
     await deleteSchema(id);
-    // A deleted schema can't be invalid — drop it from the flags/count. Schemas
-    // that referenced it are still stale until the next Validate all (by design).
     set((s) => ({
       selectedId: s.selectedId === id ? null : s.selectedId,
       editing: s.selectedId === id ? null : s.editing,
-      invalid: name ? s.invalid.filter((n) => n !== name) : s.invalid,
       errorName: s.errorName === name ? null : s.errorName,
     }));
     await get().refresh();
+    // Deleting a schema can strand its dependents (their refs now dangle), so
+    // re-run the whole-graph scan. This rebuilds `invalid` authoritatively (the
+    // deleted schema drops out, newly-broken dependents flag red) — surfacing in
+    // both the list and the dependency graph.
+    await get().validateAll();
+    // A deleted schema also strands contracts that referenced it. The contract
+    // store is a separate client-side cache, so re-run its scans too: refresh()
+    // updates its schema picker + list, validateAll() re-flags broken contracts.
+    await useContractStore.getState().refresh();
+    await useContractStore.getState().validateAll();
   },
 }));
