@@ -103,7 +103,7 @@ def build_v1_nested_loop(
 
 def build_v1_user_input() -> GraphDef:
     '''
-    Minimal user-input graph: a v1_user_trigger (acts as a trigger, no upstream
+    Minimal user-input graph: a v1_user_input_trigger (acts as a trigger, no upstream
     inputs; its config { number, name } is supplied at runtime via the /input
     signal) feeding a sink.
 
@@ -117,7 +117,7 @@ def build_v1_user_input() -> GraphDef:
     return (
         GraphBuilder(no_subgraph_lookup, all_refs_valid)
 
-        .add_node("u1",   "v1_user_trigger")
+        .add_node("u1",   "v1_user_input_trigger")
         .add_node("sink", "v1_sink")
 
         .add_edge("u1", "default", "sink", "default")
@@ -138,8 +138,8 @@ def build_v1_two_user_inputs() -> GraphDef:
     return (
         GraphBuilder(no_subgraph_lookup, all_refs_valid)
 
-        .add_node("u1", "v1_user_trigger")
-        .add_node("u2", "v1_user_trigger")
+        .add_node("u1", "v1_user_input_trigger")
+        .add_node("u2", "v1_user_input_trigger")
         .add_node("s1", "v1_sink")
         .add_node("s2", "v1_sink")
 
@@ -171,7 +171,7 @@ def build_v1_loop_with_user_input(max_iters: int = 3, condition: int = 1000) -> 
         .add_node("t1",   "v1_trigger_1")
         .add_node("t2",   "v1_trigger_2")
         .add_node("loop", "v1_loop", config={"condition": condition, "max_iters": max_iters})
-        .add_node("um",   "v1_user_multiplier")
+        .add_node("um",   "v1_user_input_multiplier")
         .add_node("m1",   "v1_merger")
         .add_node("sink", "v1_sink")
 

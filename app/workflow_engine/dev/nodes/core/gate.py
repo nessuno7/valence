@@ -11,13 +11,22 @@ output schema: int and string
 '''
 
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_gate_cntr
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_gate_cntr
+from ....core.contract import NodeContract
 
 
+@register_type("Gate")
 class BaseGateNode(BaseNode):
     category = "gate"
     color = "#b7791f"
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        #  gate: ≥2 output slots
+        if len(contract.output_slots) < 2:
+            return [f"Gate node must have at least 2 output slots to route between, got {len(contract.output_slots)}"]
+        return []
 
 @register_node("v1_gate")
 class v1Gate(BaseGateNode):

@@ -10,9 +10,10 @@ for v1 make two processors:
 '''
 
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
 
+@register_type("Processor")
 class BaseProcessorNode(BaseNode):
     category = "processor"
     color = "#2b6cb0"

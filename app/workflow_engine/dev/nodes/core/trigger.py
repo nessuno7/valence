@@ -12,12 +12,22 @@ for v1 make two triggers:
 
 
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr, v1_string_trigger_cntr
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_trigger_str_int_cntr, v1_trigger_int_list_cntr, v1_string_trigger_cntr
+from ....core.contract import NodeContract
 
+
+@register_type("Trigger")
 class BaseTriggerNode(BaseNode):
     category = "trigger"
     color = "#2f855a"
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        # trigger: input empty
+        if len(contract.input_ports) > 0:
+            return [f"Trigger node must have no input ports, got {sorted(contract.input_ports)}"]
+        return []
 
 @register_node("v1_trigger_1")
 class v1Trigger1(BaseTriggerNode):

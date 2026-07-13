@@ -8,8 +8,10 @@ that can be dropped into another graph as a single node and run as a Temporal
 **child workflow**.
 
 > This README is written primarily as a context primer (for humans and for
-> Claude across sessions). It reflects the state on branch `master` during the
-> subgraph work (latest commit fixes subgraph upload/validation edge cases).
+> Claude across sessions). Two feature lines are live: **subgraphs** (reusable
+> child-workflow pipelines) and the **schema / contract creators** — user-authored
+> data schemas and node contracts, persisted per-user and usable in graphs
+> alongside the developer catalog (see "User-defined schemas & node contracts").
 
 ---
 
@@ -19,8 +21,8 @@ that can be dropped into another graph as a single node and run as a Temporal
   Temporal (`temporalio`) for durable workflow execution, SQLAlchemy + Pydantic.
 - **Workflow engine:** `app/workflow_engine/` (the heart of the project).
 - **Storage:** S3-compatible object store (`app/cloud_storage/object_store.py`) for
-  file intermediates and outputs; a relational DB for graphs/subgraphs/runs
-  (SQLite via async SQLAlchemy / aiosqlite).
+  file intermediates and outputs; a relational DB for graphs/subgraphs/runs/schemas/
+  contracts/bindings (SQLite via **sync** SQLAlchemy — `app/db/session.py`).
 - **Frontend:** React + TypeScript + Vite + React Flow (`frontend/src/`). The node
   palette is generated from the backend catalog — no hand-maintained mirror.
 - **Worker:** `app/workflow_engine/worker/run_worker.py` hosts the Temporal worker
@@ -43,10 +45,15 @@ that can be dropped into another graph as a single node and run as a Temporal
   scopes intermediates under `runs/{root_run_id}/…` (see "File scoping" below).
   Carries UI metadata (`category`, `label`, `description`, `config_labels`).
 - **Node families** (`app/workflow_engine/nodes/`): `trigger`, `processor`, `gate`,
-  `merger`, `loop`, `user` (awaits user input), `file` (file upload trigger),
+  `merger`, `loop`, `user_input` (awaits end-user config at run time — `special/
+  user_input.py`, `BaseUserInputNode`; NOT the same as user-*defined* nodes),
+  `file` (file upload trigger),
   `sink` / cloud sink, `subgraph`. Each concrete node `@register_node("v1_…")`s
   itself into the registry (`nodes/registry.py`, `resolve()` maps type-string →
-  class). Contracts live in `schemas/common_contracts.py` and `schemas/file_schema.py`.
+  class). Developer data schemas register in `schemas/registry.py` (`@register_schema`);
+  developer node contracts in `contracts/registry.py`. (The old
+  `schemas/common_contracts.py` / `schemas/file_schema.py` are gone — see
+  "User-defined schemas & node contracts".)
 - **Loop nodes** use fixed port names `start` (iter 1) and `loop` (iter ≥2), and
   slots `break`/`continue`. The executor special-cases them (see below).
 - **`app/special_function/`** — a vendored business-name grouping (entity
@@ -105,6 +112,73 @@ input/output port *names* come from the saved `InternalMapping` keys
 (`"{inner_node_id}.{port}"`). `resolve()` maps that type back to the registered
 `base_subgraph` class; the specific subgraph rides in `config["subgraph_id"]`.
 `valid: mapping is not None` flags subgraphs last saved invalid.
+
+---
+
+## User-defined schemas & node contracts (the schema / contract creators)
+
+Beyond the developer-registered nodes and schemas, users author their **own** data
+schemas and **own** node contracts from the UI. Both are persisted per-user in the app
+DB (`MOCK_USER_ID` until real auth lands) and become first-class citizens — a user
+schema can be a port type, a user contract can describe a node's boundary — sitting
+alongside the developer catalog.
+
+### Schemas (`schemas/` + `builders/schema_builder.py`)
+- **Shape**: a schema is `{name, fields}`, `fields` = `{field_name: type_spec}`. A
+  `type_spec` is one of: a **scalar** name (`registry.SCALARS`), another **schema name**
+  (a reference, dev or user), or a **container** spec
+  `{"container": <registry.CONTAINERS>, "arg": <type_spec>}` (nests recursively).
+- **API** (`schemas.py`): `POST/GET/PUT/DELETE /schemas`, plus `GET /schemas/validate`
+  (whole-namespace scan) and `GET /schemas/invalid` (just the broken names — drives the
+  red flagging). `schema_types.py` serves `GET /schema-types` — the catalog the
+  type-picker and dependency graph read, split into `developer` / `user` categories
+  (ETag/304 supported).
+- **Validation (`SchemaBuilder`)**: builds a dependency `DiGraph` (edge = dependency →
+  dependent). Three error kinds — *unknown type* (a ref that doesn't resolve), *unknown
+  container* / bad spec, and *circular reference* / self-ref.
+  - `validate_single_schema(name)` (the create/update path) is **scoped to `name`'s own
+    dependency subtree**: it reports errors for `name` and its *ancestors* (the schemas
+    it depends on) only. A broken but **unrelated** schema — not a child/ancestor —
+    does not flag `name`. (This scoping is what lets broken schemas sit in the DB
+    without poisoning later creates.)
+  - `get_correct_schemas()` → `(valid, broken)`: broken = anything with a bad spec/ref,
+    **plus its descendants**, plus every schema in a cycle. This is the "valid schema
+    namespace" that everything else is checked against.
+- **Saved-but-invalid**: a create/update whose schema has an *unknown direct ref* is
+  rejected (422, not saved); anything else that fails to build (self-ref, cycle, a
+  dependency that later broke) is still **saved** and returned `valid: false`, so the
+  UI flags it red instead of losing the user's work.
+- **Materialization**: `schemas/materialize.py` turns valid schema dicts into live
+  Pydantic models; `schemas/catalog.py` caches them per user behind a version key, so
+  they rebuild only when the user's schema collection changes.
+
+### Node contracts (`contracts/` + `contracts.py` router)
+- **Shape**: `{name, input_ports, output_slots, config_schema}` — `input_ports` /
+  `output_slots` are `{port_name: schema_name}`, `config_schema` is a schema name or
+  `null`. Every value is a **bare schema name** (dev or user), not a nested spec.
+- **API** (`contracts.py`): `POST/GET/PUT/DELETE /contracts` + `GET /contracts/validate`
+  (contract name → error list for the broken ones). `contract_types.py` serves
+  `GET /contract-types` (developer + user contract catalog for the palette).
+- **Validation**: the *only* check is that every port/slot/config name resolves to a
+  schema in the **valid namespace** (`get_correct_schemas` — dev schemas + user schemas
+  that build). So a contract is invalid **iff it references an unknown schema**, where
+  "unknown" also covers a schema that exists but doesn't build, or one that was deleted.
+  Like schemas, an unresolved reference is **saved** `valid: false`, not rejected.
+- **Materialization**: `contracts/materialize.py` `user_contracts(user_id)` builds and
+  caches a user's contracts keyed on **both** the contract *and* schema collection
+  versions — a schema edit must invalidate cached contracts, because edge compatibility
+  is identity-based (a port's schema must be the *same object* on both ends of an edge).
+
+### Frontend (schema / contract studios)
+- `store/useSchemaStore.ts` / `useContractStore.ts` — each holds the list, the full
+  catalog, and an `invalid` set/map (rebuilt by the explicit **Validate all** button and
+  after a delete). `SchemaWorkspace` / `ContractWorkspace` = list + create/edit form +
+  live dependency graph (`SchemaGraph` / `ContractGraph`, React Flow). Broken items are
+  flagged **red in both the list and the graph**.
+- **Delete cascade**: deleting a schema can strand its dependents (refs now dangle) *and*
+  contracts that named it. `useSchemaStore.remove` therefore re-runs the schema scan
+  **and** the contract store's `refresh` + `validateAll`, so both studios re-flag the
+  newly-broken rows.
 
 ---
 
@@ -197,14 +271,20 @@ file produced inside a child and read by a parent sink would be deleted too earl
 ## API (`app/api/routers/`)
 - `graphs.py` — CRUD + validate top-level graphs.
 - `subgraphs.py` — CRUD + validate subgraphs (persists `mapping`).
-- `node_types.py` — serves the catalog (static + dynamic/subgraph palette).
+- `node_types.py` — serves the node catalog (static + dynamic/subgraph palette).
+- `schemas.py` / `schema_types.py` — user schema CRUD + validate, and the
+  developer/user schema catalog (see "User-defined schemas & node contracts").
+- `contracts.py` / `contract_types.py` — user node-contract CRUD + validate, and the
+  developer/user contract catalog.
 - `workflow_runs.py` — start/query/pause/resume/terminate runs, `provide_input`,
   status; reads live state from the workflow `status()` query and terminal state from
   Temporal.
 - `cloud_files.py` — file upload/download (presigned), backs file trigger/sink nodes.
-- `layouts.py` — canvas layout persistence.
+- `resources/` — credential/binding CRUD, one sub-router per kind, all mounted under
+  `/resources` (`db-connections`, `cloud-services`, `langfuse-projects`,
+  `graph-defaults`). See "Resource bindings" below.
 - DB access via `app/db/repositories/` (`graphs`, `subgraphs`, `workflow_runs`,
-  `cloud_files`); models in `app/db/models.py`.
+  `cloud_files`, `schemas`, `contracts`, …); models in `app/db/models.py`.
 
 ## Frontend (`frontend/src/`)
 - `nodes/catalog.ts` — `NodeSpec` shape (mirrors backend catalog JSON).
@@ -212,18 +292,35 @@ file produced inside a child and read by a parent sink would be deleted too earl
 - `components/` — `Palette`, `Canvas`, `NodeConfigForm`, `RunControls`, `InputModal`
   (user-input prompts), `ValidationErrors`, `FileUploadField`, `GraphActions`,
   `RightPanel`, etc.
-- `store/useGraphStore.ts` — graph state; `api/client.ts` + `api/types.ts` — backend
-  client.
+- **Schema / contract studios** — `SchemaWorkspace` + `SchemaForm` + `SchemaGraph`, and
+  `ContractWorkspace` + `ContractForm` + `ContractGraph`; broken items flag red in both
+  the list and the dependency graph.
+- `store/` — `useGraphStore.ts` (graph state), `useSchemaStore.ts` / `useContractStore.ts`
+  (schema/contract studios, with delete-triggered re-validation). `api/client.ts` +
+  `api/types.ts` — backend client.
 
 ---
 
 ## Running / testing
-- Tests: `tests/` (`test_graph_builder.py`, `test_workflow_integration.py`,
-  `test_graphs_api.py`, `test_subgraphs.py`, `test_runs_api.py`,
-  `test_repositories.py`, `test_terminal_status.py`; shared fixtures in
-  `conftest.py` / `helpers.py`). Run with `pytest`.
+- Tests: `tests/` — graph/run engine (`test_graph_builder.py`,
+  `test_workflow_integration.py`, `test_graphs_api.py`, `test_subgraphs.py`,
+  `test_runs_api.py`, `test_repositories.py`, `test_terminal_status.py`), bindings
+  (`test_bindings.py`, `test_db_node.py`, `test_cloud_bindings.py`), and the schema/
+  contract creators (`test_schemas_api.py`, `test_schema_catalog.py`,
+  `test_nested_schemas.py`, `test_contracts_api.py`, `test_map.py`). Shared fixtures in
+  `conftest.py` / `helpers.py`.
+- **Two test styles**: most suites are self-contained (in-memory SQLite + mocked
+  Temporal via the `client` fixture — no Docker). The schema/contract suites are
+  **live-HTTP**: they hit a running server (`SCHEMA_API_URL`, default
+  `http://localhost:8000`) and mutate the **real dev DB** — start the app first or they
+  skip. They deliberately **leave their rows** (valid and invalid) in the DB so the
+  frontend has data to show, broken ones flagged red.
+- `make venv-test` runs the whole suite in `.venv` and **resets the app DB first**
+  (`db-reset` in the container) so the live tests start clean — it wipes ALL app data
+  (graphs, schemas, contracts). Use plain `pytest`/`.venv/bin/pytest` to run without the
+  reset.
 - Worker: run `app/workflow_engine/worker/run_worker.py` against a Temporal server.
-- API: `uvicorn app.main:app` (FastAPI).
+- API: `uvicorn app.main:app` (FastAPI), or `make up` for the full Docker stack.
 - Frontend: `cd frontend && npm install && npm run dev` (Vite).
 
 ## Where things are still in flux
@@ -234,16 +331,40 @@ See `text-files/ideas.txt` for the running roadmap/TODO list. The notable in-fli
 
 ---
 
-## Resource-binding demo databases (`make start-test-db`)
+## Resource bindings (credentials) & the demo databases
 
-`make start-test-db` stands up **two throwaway databases in different dialects**,
-seeds each with its own table + data, and registers **both as `db` bindings** via
-`POST /db-connections` — so you can drag a DB node onto the canvas and attach either
-one. It exercises the per-node binding chain (`ResourceRef` → resolver → live pooled
-`Engine`) across more than one dialect. Both containers join the app's docker network,
-so the worker reaches them by hostname (the binding's `host` *is* the container name).
-`make terminate-test-db` tears both containers + bindings down. Config lives in the
-`Makefile` `TEST_DB_*` / `TEST_DB2_*` variables.
+**Binding kinds & endpoints.** A binding is a stored, Fernet-encrypted credential a node
+resolves at run time. Each kind is a sub-router under `/resources` (see `app/api/routers/
+resources/`), all with the same `POST` (register) / `GET` (list — metadata only, never
+the secret) / `DELETE` shape:
+
+| kind | endpoint | used by |
+|------|----------|---------|
+| DB connection | `/resources/db-connections` | `db_query` node |
+| cloud service (S3/bucket) | `/resources/cloud-services` | file / cloud-sink nodes |
+| Langfuse project | `/resources/langfuse-projects` | LLM node observability |
+| graph defaults | `/resources/graph-defaults` | default binding per graph |
+
+At run time a node's `ResourceRef` → resolver registry → a live, per-`conn_id`-cached
+pooled `Engine`/client. Secrets are stored **Fernet-encrypted** and never returned by the
+API — needs a valid `CREDENTIALS_ENCRYPTION_KEY` in `.env`.
+
+### Seeding commands (Makefile)
+
+| command | what it does |
+|---------|--------------|
+| `make start-test-db` | stand up a Postgres + a MySQL demo DB, seed each, register **both as `db` bindings** |
+| `make terminate-test-db` | remove both demo DB containers + their bindings |
+| `make seed-all` | `start-test-db` **plus** register the non-default cloud (MinIO bucket) bindings |
+| `make terminate-all` | inverse of `seed-all` (demo DBs + db bindings, then the cloud bindings) |
+| `make db-reset` | ⚠ drop + recreate the whole app DB (all graphs/schemas/contracts/runs) |
+
+`start-test-db` / `terminate-test-db` are now driven by `scripts/start_test_db.sh` /
+`terminate_test_db.sh` (config via `TEST_DB_*` / `TEST_DB2_*` env vars, defaulted in the
+script); the cloud bindings are seeded by `scripts/seed_cloud_services.py`. The demo DBs
+exercise the binding chain across **two dialects**; both containers join the app's docker
+network, so the worker reaches them by hostname (the binding's `host` *is* the container
+name).
 
 ### DB 1 — Postgres (`sales-db`)
 Binding **"Sales Prod"** · dialect `postgresql` (`postgresql+psycopg2`) · host
@@ -282,14 +403,15 @@ Seed rows: `('north','bolts',1200)`, `('north','nuts',3400)`, `('south','washers
 ### Running it
 ```bash
 make up               # app + worker + temporal + minio must be running first
-make start-test-db    # create + seed both DBs, register both bindings
+make seed-all         # both demo DBs + db bindings + cloud (bucket) bindings
+#   (or `make start-test-db` for just the two DB bindings)
 # ... build a graph with a DB node, attach a binding, run it ...
-make terminate-test-db
+make terminate-all    # (or `make terminate-test-db`)
 ```
 
 ## Binding tests (pytest)
 
-Two test files cover the binding path, both **self-contained** (in-memory SQLite,
+Three test files cover the binding path, all **self-contained** (in-memory SQLite,
 mocked Temporal — no Docker, no real Postgres/MySQL needed):
 
 - **`tests/test_bindings.py`** — the credential store (encrypt/decrypt round-trip,
@@ -300,11 +422,14 @@ mocked Temporal — no Docker, no real Postgres/MySQL needed):
   150-row `sales(name, sales)` SQLite table, runs a query directly for the ground
   truth, then runs the *same* query through the node (its `db` binding pointed at that
   engine) and asserts the node's answer matches byte-for-byte.
+- **`tests/test_cloud_bindings.py`** — the cloud-service (S3/bucket) binding path: same
+  credential-store + resolver checks for the object-store kind used by file/cloud-sink
+  nodes.
 
 Run them:
 ```bash
-make venv-test                          # whole suite in .venv (no Docker)
-.venv/bin/pytest tests/test_db_node.py tests/test_bindings.py -v   # just the binding tests
+make venv-test                          # whole suite in .venv (resets the app DB first)
+.venv/bin/pytest tests/test_db_node.py tests/test_bindings.py tests/test_cloud_bindings.py -v
 make test                               # whole suite inside the app container
 ```
 A valid `CREDENTIALS_ENCRYPTION_KEY` must be set (the Makefile test targets provide

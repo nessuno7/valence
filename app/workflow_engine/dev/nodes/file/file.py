@@ -5,8 +5,9 @@ v1file_trigger takes in a file and emits a fileRef (inherits from both BaseFileN
 from ..base import BaseNode
 from ..core.trigger import BaseTriggerNode
 from ..core.processor import BaseProcessorNode
-from ..catalog.registry import register_node
-from ...dev.file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
+from ....nodes.registry import register_node, register_type
+from ...file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
+
 
 class BaseFileNode(BaseNode):
     color = "#0e7490"
@@ -19,7 +20,7 @@ class BaseFileNode(BaseNode):
         # form, so suppress configFields and advertise the accepted formats.
         return {"fileInput": True, "supportedFormats": cls.supported_formats, "configFields": []}
 
-
+@register_type("File")
 class BaseFileProcessorNode(BaseProcessorNode):
     """A processor that reads/writes files against the graph object store, so it binds
     the graph 'store' (s3). NOT a BaseFileNode — that marker wires in the upload UI and

@@ -368,7 +368,7 @@ def test_api_self_reference_cycle_caught_on_first_update(client):
 
 def test_dynamic_catalog_flags_valid_and_invalid(db, db_engine, monkeypatch):
     from sqlalchemy.orm import sessionmaker
-    from app.workflow_engine.nodes.catalog import catalog
+    from app.workflow_engine.nodes import catalog
 
     # valid → mapping present; invalid → mapping None
     subgraphs_repo.save_graph(db, user_id=USER, name="ok", graph_def=_sg_def(InternalMapping()))

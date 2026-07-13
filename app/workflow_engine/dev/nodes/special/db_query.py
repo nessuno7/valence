@@ -14,24 +14,14 @@ Temporal workflow sandbox (via nodes/__init__), and — like bindings/db.py — 
 engine machinery must stay out of that path. execute() runs in the activity (a
 plain `def`, so node_runner offloads it to a thread), where the import is fine.
 """
-from pydantic import BaseModel
-
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...core.contract import NodeContract
-from ...dev.common_contracts import TriggerOutput, SingleString, IntBox
+from ....nodes.registry import register_node, register_type
+from ...db_schemas import demo_db_query_cntr, processor_db_query_cntr
 from ..core.trigger import BaseTriggerNode
-
-class SqlQueryConfig(BaseModel):
-    query: str 
+from ....core.contract import NodeContract
 
 
-demo_db_query_cntr = NodeContract(
-    input_ports={},                          # no inputs → acts as a trigger
-    output_slots={"default": TriggerOutput},  # {number, name} → feeds v1_sink
-    config_schema=SqlQueryConfig,
-)
-
+@register_type("Database")
 class BaseDbQueryNode(BaseNode):
     """Shared base for DB-query nodes.
 
@@ -51,6 +41,13 @@ class BaseDbQueryNode(BaseNode):
     """
     category = "db"
     color = "#0d9488"
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        # db query: has at least 1 db type binding
+        if any(kind == "db" for kind in binding_kinds.values()):
+            return []
+        return ["Database node must declare at least one 'db' binding to query"]
 
     def execute_query_dict(self, input, cfg):
         from sqlalchemy import text                    # lazy: keep SQLAlchemy out of the sandbox
@@ -92,21 +89,6 @@ class TriggerDbQueryNode(BaseDbQueryNode, BaseTriggerNode):
         preview = str(tuple(rows[0])) if rows else "(no rows)"
         return self.emit("default", {"number": len(rows), "name": f"{len(rows)} row(s); first={preview}"})
     
-
-class SqlQueryConfig2(BaseModel):
-    # Bind param is :sentence because the input port schema is SingleString{sentence}.
-    sales: str = "SELECT SUM(amount) FROM sales WHERE product = :sentence"
-    inventory: str = "SELECT SUM(quantity) FROM inventory WHERE item = :sentence"
-
-processor_db_query_cntr = NodeContract(
-    # Reuse the shared SingleString / IntBox contracts rather than bespoke schemas:
-    # edge validation is identity-based (the from-slot schema must be the SAME OBJECT
-    # as the to-port schema), so a structurally-identical but distinct class would
-    # never connect to a string trigger / int sink.
-    input_ports={"sales": SingleString, "inventory": SingleString},
-    output_slots={"sales": IntBox, "inventory": IntBox},
-    config_schema=SqlQueryConfig2,
-)
 
 @register_node("processor_db_query")
 class ProcessorDbQueryNode(BaseDbQueryNode):

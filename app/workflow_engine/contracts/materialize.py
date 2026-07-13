@@ -2,7 +2,7 @@ from ..core.contract import NodeContract
 from ..schemas.materialize import user_models
 from ..schemas.registry import _schema_registry as dev_schemas
 from app.db.session import SessionLocal
-from app.db.repositories.contracts import get_contract_dict, collection_schema_version as contract_version
+from app.db.repositories.contracts import get_contract_dict, collection_contract_version as contract_version
 from app.db.repositories.schemas import collection_schema_version as schema_version
 
 _user_contract_cache: dict[str, dict[str, NodeContract]] = {}  # {user_id: {name: NodeContract}}

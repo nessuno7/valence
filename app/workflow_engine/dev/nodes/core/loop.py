@@ -3,10 +3,10 @@ v1Loop check whteher the sum of elements in a list is greater than a value that 
 '''
 from typing import TypeVar
 from ..base import BaseNode
-from ..catalog.registry import register_node
+from ....nodes.registry import register_node, register_type
 from pydantic import BaseModel
-from ...dev.common_contracts import v1_loop_cntr
-
+from ...common_contracts import v1_loop_cntr
+from ....core.contract import NodeContract
 
 T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input contract
 # If in the future two differentinput types are needed:
@@ -16,7 +16,7 @@ T = TypeVar("T", bound=BaseModel) # same as cpp template, T must be the input co
 # in execute
 # if isinstanceof(self.parse_inputs(inputs), T):
 
-
+@register_type("Loop")
 class BaseLoopNode(BaseNode):
     category = "loop"
     color = "#0d9488"
@@ -34,6 +34,19 @@ class BaseLoopNode(BaseNode):
         
     def parse_start(self, raw_inputs: dict) -> BaseModel:
         return self.contract.input_ports["start"].model_validate(raw_inputs["start"])
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        errors = []
+        if set(contract.input_ports) != {"start", "loop"}:
+            errors.append(
+                f"Loop node input ports must be exactly 'start' and 'loop', got {sorted(contract.input_ports)}"
+            )
+        if set(contract.output_slots) != {"break", "continue"}:
+            errors.append(
+                f"Loop node output slots must be exactly 'break' and 'continue', got {sorted(contract.output_slots)}"
+            )
+        return errors
 
     async def execute(self, inputs: dict, configs: dict, run_count: int = 0):
         ...

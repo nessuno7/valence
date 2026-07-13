@@ -10,16 +10,14 @@ output schema: return int and string (summ all the list times the number), make 
 
 '''
 
-from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_merger_cntr
 
-class BaseMergerNode(BaseNode):
-    category = "merger"
-    color = "#6b46c1"
+from .processor import BaseProcessorNode
+from ....nodes.registry import register_node
+from ...common_contracts import v1_merger_cntr
+
 
 @register_node("v1_merger")
-class v1Merger(BaseMergerNode):
+class v1Merger(BaseProcessorNode):
     contract = v1_merger_cntr
     label = "Merger"
     description = "Merges str+int and int-list streams."

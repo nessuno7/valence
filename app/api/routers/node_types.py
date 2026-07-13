@@ -2,8 +2,8 @@
 # no longer hardcodes a mirror of the backend registry.
 from fastapi import APIRouter, Request, Response
 
-import app.workflow_engine.nodes  # noqa: F401 — import triggers @register_node decorators
-from app.workflow_engine.nodes.catalog.catalog import (
+import app.workflow_engine.dev.nodes  # noqa: F401 — import triggers @register_node decorators
+from app.workflow_engine.nodes.catalog import (
     build_static_catalog,
     build_dynamic_catalog,
     catalog_etag,

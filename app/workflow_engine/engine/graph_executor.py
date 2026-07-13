@@ -15,9 +15,9 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.graph_def import GraphDef
     from ..core.binding import default_binding_pool
     from ..core.node import NodeDef
-    from ..nodes.map.reference import SubgraphReferenceNode
+    from ..dev.nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
-    from ..nodes.catalog.registry import resolve
+    from ..nodes.registry import resolve
     from . import subgraph_executor
     from ..core.graphs.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
@@ -81,7 +81,7 @@ class GraphExecutor(BaseExecutor):
         )
         return await workflow.execute_activity(
             node_runner,
-            arg=payload,  # upstream input for v1_user_multiplier; {} for the trigger
+            arg=payload,  # upstream input for v1_user_input_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )

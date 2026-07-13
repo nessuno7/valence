@@ -14,10 +14,10 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from .registry import all_nodes
-from ..special.subgraph import BaseSubgraphNode
+from ..dev.nodes.special.subgraph import BaseSubgraphNode
 from app.db.repositories.subgraphs import list_graphs, collection_version
 from app.db.session import SessionLocal
-from ...core.graphs.subgraph_def import SubgraphDef
+from ..core.graphs.subgraph_def import SubgraphDef
 from functools import lru_cache
 import hashlib
 import json

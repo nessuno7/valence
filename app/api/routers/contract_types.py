@@ -3,7 +3,7 @@
 # schema_types.py, but purely static — dev contracts have no per-user rows.
 from fastapi import APIRouter, Request, Response
 
-import app.workflow_engine.nodes  # noqa: F401 — import triggers register_contract() calls
+import app.workflow_engine.dev.nodes  # noqa: F401 — import triggers register_contract() calls
 from app.workflow_engine.contracts.catalog import (
     build_static_contract_catalog,
     contract_catalog_etag,

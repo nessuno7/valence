@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.workflow_engine.bindings import db as db_binding
 from app.workflow_engine.core.binding import ResourceRef
-from app.workflow_engine.nodes.catalog.registry import resolve
+from app.workflow_engine.nodes.registry import resolve
 
 USER = "user_dev_001"
 

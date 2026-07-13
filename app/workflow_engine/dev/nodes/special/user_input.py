@@ -1,5 +1,9 @@
 '''
-user input nodes: no inputs from prev nodes -> only real time user inputs under config -> 1 output which is the config
+user-INPUT nodes: no inputs from prev nodes -> only real time user inputs under config -> 1 output which is the config
+
+NB: "user input" here = a node whose config is supplied by the end user at run time
+(the executor parks it on a `provide_input` signal). This is DISTINCT from the
+upcoming "user-defined" nodes (nodes a user authors from their own schemas/contracts).
 
 for v1 make two user input nodes:
 1- input schema: None
@@ -12,19 +16,27 @@ for v1 make two user input nodes:
 '''
 
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_user_input_trigger, v1_user_input_multiplier, v1_sentence_user_input_cntr
 from ..core.trigger import BaseTriggerNode
+from ....core.contract import NodeContract
 
-class BaseUserNode(BaseNode):
-    category = "user"
+
+@register_type("UserInput")
+class BaseUserInputNode(BaseNode):
+    category = "user_input"
     color = "#4c51bf"
     validate_config_at_build = False   # config is provided at runtime, not at build
 
-@register_node("v1_user_trigger")
-class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger,
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        # user_input: config not None
+        return []
+
+@register_node("v1_user_input_trigger")
+class v1UserInputTrigger(BaseUserInputNode, BaseTriggerNode): # node that is both a user input and a trigger,
     # inherits from trigger so that it is recognised as valid trigger in graph validation
-    # MRO lists BaseUserNode first → category resolves to "user", not "trigger".
+    # MRO lists BaseUserInputNode first → category resolves to "user_input", not "trigger".
     contract = v1_user_input_trigger
     label = "User input: str+int"
     description = "User-supplied { number, name }; acts as a trigger (no inputs)."
@@ -35,12 +47,12 @@ class v1UserTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user i
         number = config.number
         name = config.name
         return self.emit("default", {"number": number, "name": name})
-    
 
-@register_node("v1_user_sentence_trigger")
-class v1UserSentenceTrigger(BaseUserNode, BaseTriggerNode): # node that is both a user input and a trigger,
+
+@register_node("v1_user_input_sentence_trigger")
+class v1UserInputSentenceTrigger(BaseUserInputNode, BaseTriggerNode): # node that is both a user input and a trigger,
     # inherits from trigger so that it is recognised as valid trigger in graph validation
-    # MRO lists BaseUserNode first → category resolves to "user", not "trigger".
+    # MRO lists BaseUserInputNode first → category resolves to "user_input", not "trigger".
     contract = v1_sentence_user_input_cntr
     label = "User input: str"
     description = "User-supplied { sentence }; acts as a trigger (no inputs)."
@@ -52,8 +64,8 @@ class v1UserSentenceTrigger(BaseUserNode, BaseTriggerNode): # node that is both 
         return self.emit("default", {"sentence": sentence})
 
 
-@register_node("v1_user_multiplier")
-class v1UserProc(BaseUserNode):
+@register_node("v1_user_input_multiplier")
+class v1UserInputProc(BaseUserInputNode):
     contract = v1_user_input_multiplier
     label = "User input: int-list ×N"
     description = "Multiplies every item by the configured multiplier."
@@ -65,4 +77,3 @@ class v1UserProc(BaseUserNode):
 
         items = [{"value": box.value * parsed_config.condition} for box in parsed_inputs["default"].items] # multiplying each
         return self.emit("default", {"items": items})
-    

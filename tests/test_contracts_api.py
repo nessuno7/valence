@@ -22,7 +22,7 @@ import uuid
 import httpx
 import pytest
 
-import app.workflow_engine.nodes  # noqa: F401 — registers dev schemas + dev contracts
+import app.workflow_engine.dev.nodes  # noqa: F401 — registers dev schemas + dev contracts
 
 BASE_URL = os.environ.get("SCHEMA_API_URL", "http://localhost:8000")
 

@@ -1,12 +1,12 @@
 from ...core.node import NodeDef
-from ...nodes.catalog.registry import resolve
-from ...nodes.special.subgraph import BaseSubgraphNode
+from ...nodes.registry import resolve
+from ...dev.nodes.special.subgraph import BaseSubgraphNode
 from .subgraph_builder import OkSubgraph
 from functools import partial
 from ...core.graphs.subgraph_def import SubgraphDef, SubgraphNotFoundError, SubgraphCycleError
 from .base_builder import Ok, Err, BaseBuilder
 from dataclasses import dataclass
-from ...nodes.map.reference import SubgraphReferenceNode
+from ...dev.nodes.map.reference import SubgraphReferenceNode
 
 @dataclass
 class OkGraph(Ok):

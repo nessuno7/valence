@@ -10,16 +10,12 @@ _schema_basemodel_cache: dict[str, dict[str, type[BaseModel]]] = {}
 
 def build_models(defs: dict[str, dict], user_id) -> dict[str, type[BaseModel]]:
 
-    if user_id not in _schema_basemodel_cache:
-        _schema_basemodel_cache[user_id] = {}
+    _schema_basemodel_cache[user_id] = {}
 
     # defs is [name, BaseModel], eg Intboc: {"value": "int"}
     b = SchemaBuilder(defs | developer_schema_dict())
     
-    schemas_to_initialize, broken_schemas = b.get_correct_schemas()
-    for schema_name in broken_schemas:
-        if schema_name in _schema_basemodel_cache[user_id]:
-            del _schema_basemodel_cache[user_id][schema_name]
+    schemas_to_initialize, _ = b.get_correct_schemas()
     
     for schema_name in schemas_to_initialize:
         if schema_name not in defs: # schema is in the dev _schema_registry

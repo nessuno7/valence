@@ -16,12 +16,12 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
-    from ..nodes.catalog.registry import resolve
-    from ..nodes.core.loop import BaseLoopNode
-    from ..nodes.special.user import BaseUserNode
-    from ..nodes.core.sink import BaseSinkNode
-    from ..nodes.special.subgraph import BaseSubgraphNode
-    from ..nodes.map.map import MapNode
+    from ..nodes.registry import resolve
+    from ..dev.nodes.core.loop import BaseLoopNode
+    from ..dev.nodes.special.user_input import BaseUserInputNode
+    from ..dev.nodes.core.sink import BaseSinkNode
+    from ..dev.nodes.special.subgraph import BaseSubgraphNode
+    from ..dev.nodes.map.map import MapNode
     from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
     from ..activities.get_subgraph import get_subgraph
@@ -161,7 +161,7 @@ class BaseExecutor(ABC):
 
         self._user_input_ids : set[str] = {
             u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
-            if issubclass(resolve(u_node_def.type), BaseUserNode)
+            if issubclass(resolve(u_node_def.type), BaseUserInputNode)
         }
 
         self._sink_node_ids : set[str] = {

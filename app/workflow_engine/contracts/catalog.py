@@ -16,7 +16,7 @@ from pydantic_core import PydanticUndefined
 from .registry import all_contracts
 # reuse the node catalog's renderers: a NodeContract carries the same
 # input_ports/output_slots/config_schema shape a node's cls.contract does.
-from ..nodes.catalog.catalog import _fields_of, _config_kind, _humanize
+from ..nodes.catalog import _fields_of, _config_kind, _humanize
 
 
 def _config_fields_of(schema) -> list[dict]:

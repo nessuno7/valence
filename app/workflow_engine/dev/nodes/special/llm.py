@@ -1,13 +1,27 @@
 from ..core.processor import BaseProcessorNode 
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_llm_cntr
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_llm_cntr
+from ....core.contract import NodeContract
+from ....core.binding import DEFAULT_LANGFUSE_REF
 
-
-
+@register_type("Llm")
 class BaseLlmNode(BaseProcessorNode):
     category = "processor"
     color = "#f5de10"
     binding_kinds = {"llm": "llm"}
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        # LLM: config schema must expose a 'model' field, and an llm binding must be present.
+        errors = []
+        cs = contract.config_schema
+        if cs is None or "model" not in cs.model_fields:
+            errors.append("LLM node config must define a 'model' field selecting which model to call")
+
+        if not any(kind == DEFAULT_LANGFUSE_REF.kind for kind in binding_kinds.values()):
+            errors.append(f"LLM node must declare a '{DEFAULT_LANGFUSE_REF.kind}' binding to reach a provider")
+
+        return errors
 
 @register_node("v1_llm_proc_1")
 class v1LlmProcessor1(BaseLlmNode):

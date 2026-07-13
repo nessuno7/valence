@@ -11,8 +11,8 @@ import asyncio
 import io
 import zipfile
 
-import app.workflow_engine.nodes  # noqa: F401 — triggers @register_node side effects
-from app.workflow_engine.nodes.core.sink import v1FolderDownloadSink
+import app.workflow_engine.dev.nodes  # noqa: F401 — triggers @register_node side effects
+from app.workflow_engine.dev.nodes.core.sink import v1FolderDownloadSink
 
 
 class _FakeStore:

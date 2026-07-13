@@ -2,15 +2,15 @@ from ...core.graphs.graph_def import GraphDef
 from ...core.node import NodeDef
 from ...core.edge import EdgeDef
 from ...core.binding import ResourceRef, GRAPH_DEFAULT_BINDINGS
-from ...nodes.core.trigger import BaseTriggerNode
-from ...nodes.core.sink import BaseSinkNode
-from ...nodes.map.map import MapNode
+from ...dev.nodes.core.trigger import BaseTriggerNode
+from ...dev.nodes.core.sink import BaseSinkNode
+from ...dev.nodes.map.map import MapNode
 from ...dev.map_schema import Collection, SubgraphReference
-from ...nodes.catalog.registry import resolve
+from ...nodes.registry import resolve
 from pydantic import ValidationError
 from ...core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
-from ...nodes.special.subgraph import BaseSubgraphNode
+from ...dev.nodes.special.subgraph import BaseSubgraphNode
 from ...core.graphs.subgraph_def import SubgraphNotFoundError, SubgraphCycleError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass

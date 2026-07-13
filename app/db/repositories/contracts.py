@@ -43,7 +43,7 @@ def get_contract_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[n
     return {row.name: {"input_ports" : row.input_ports, "output_slots": row.output_slots, "config_schema": row.config_schema} for row in rows}
 
 
-def collection_schema_version(db: Session, *, user_id: str) -> tuple[int, object]:
+def collection_contract_version(db: Session, *, user_id: str) -> tuple[int, object]:
     """Cheap (count, max(updated_at)) for a user's rows — a fingerprint that
     changes on any insert/update/delete, without loading the rows. Used to build
     a catalog ETag so unchanged palettes skip the full rebuild (HTTP 304)."""

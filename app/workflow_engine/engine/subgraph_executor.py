@@ -11,9 +11,9 @@ from temporalio.workflow import RootInfo
 with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from ..core.node import NodeDef
-    from ..nodes.map.reference import SubgraphReferenceNode
+    from ..dev.nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
-    from ..nodes.catalog.registry import resolve
+    from ..nodes.registry import resolve
     from .base_executor import BaseExecutor
     from .input_class.executor_input import SubgraphExecutorInput
     from ..activities.node_runner_input import RunnerInput
@@ -52,7 +52,7 @@ class SubgraphExecutor(BaseExecutor):
         )
         return await workflow.execute_activity(
             node_runner,
-            arg=payload, # upstream input for v1_user_multiplier; {} for the trigger
+            arg=payload, # upstream input for v1_user_input_multiplier; {} for the trigger
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )

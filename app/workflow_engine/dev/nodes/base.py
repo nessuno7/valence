@@ -1,9 +1,9 @@
 from pydantic import BaseModel
 from abc import ABC, abstractmethod
 from uuid import uuid4
-from ..core.contract import NodeContract
-from ..core.binding import ResourceRef
-from ..bindings.registry import resolve_binding
+from ...core.contract import NodeContract
+from ...core.binding import ResourceRef
+from ...bindings.registry import resolve_binding
 
 class BaseNode(ABC):
     contract: NodeContract
@@ -102,6 +102,12 @@ class BaseNode(ABC):
         # All nested workflows share runs/{root_id}/, cleaned once by the root.
         run_id = getattr(self, "_run_id", None) or activity.info().workflow_id
         return f"runs/{run_id}/{uuid4().hex}/{filename}"
+    
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        """Static, type-specific shape rules for a user-created node of this family.
+        Base returns nothing; families override. Mirrors catalog_extra()."""
+        return []
     
     # Override as `async def execute` for I/O-bound nodes that await (LLM, async DB) —
     # node_runner awaits them on the event loop. Override as a plain `def execute` for

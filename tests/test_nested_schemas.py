@@ -8,7 +8,7 @@ Two layers of coverage over the same schema chain:
      models — the only path that actually constructs list[...] / Collection[...],
      which the API's valid flag (references + cycles only) does not exercise.
 """
-import app.workflow_engine.nodes  # noqa: F401 — registers dev schemas + the Collection container
+import app.workflow_engine.dev.nodes  # noqa: F401 — registers dev schemas + the Collection container
 
 from app.workflow_engine.schemas.materialize import build_models
 

@@ -1,0 +1,135 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+from app.db.session import get_db
+from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type
+from app.api.deps import MOCK_USER_ID
+from app.db.repositories import user_nodes as repo
+from app.workflow_engine.contracts.materialize import user_contracts
+from app.workflow_engine.contracts.registry import developer_contracts_dict
+from app.db.repositories.contracts import get_contract_by_name
+
+router = APIRouter(prefix="/nodes", tags=["graphs"])
+
+class NodeDefinitionPayload(BaseModel):
+    name:str
+    type:str
+    contract:str
+    label:str | None = None
+    description: str | None = None
+    config_labels: dict | None = None
+    bindings_kinds: dict | None = None
+
+
+def _check_structure(
+        body: NodeDefinitionPayload,
+        db: Session,
+        user_id: str
+    ) -> tuple[bool, list[str]]:
+    """
+    name:str,
+    type:str,
+    contract:str,
+    label:str, # gets inherited from base class type if None
+    description: str | None,
+    config_labels: dict | None, # get overidden to None if the node does ot accept a config
+    bindings_kinds: dict | None, # throws erros if given to a node that does not need it
+    """
+
+    errors: list[str] = []
+
+    # 1 — the node type must resolve to a registered base class. Never raise: a
+    #     stored-but-broken node still loads, flagged invalid (mirrors contracts).
+    try:
+        node_type = resolve_type(body.type)
+    except KeyError:
+        return (False, [f"type '{body.type}' is not a valid node type"])
+
+    # 2 — the referenced contract must exist and build cleanly. Namespace = the
+    #     user's valid contracts + the developer built-ins; only contracts that
+    #     materialize appear here (a row referencing a broken schema won't).
+    known = user_contracts(user_id) | developer_contracts_dict()
+    if body.contract in known:
+        # 3 — type-specific structural rules (empty input, required slots, bindings…)
+        errors = node_type.check_structure(known[body.contract], body.bindings_kinds or {})
+    elif get_contract_by_name(db, user_id=user_id, name=body.contract) is None:
+        errors.append(f"contract '{body.contract}' does not exist")
+    else:
+        errors.append(f"contract '{body.contract}' is invalid (references a broken schema or contract)")
+
+    return (not errors, errors)
+
+
+@router.post("/", status_code=201)
+def create_node(body: NodeDefinitionPayload, db: Session = Depends(get_db)):
+    nodes_dict = repo.get_node_dict(db, user_id=MOCK_USER_ID)
+    dev_nodes_dict = developer_nodes_dict()
+    if body.name in nodes_dict or body.name in dev_nodes_dict:
+        raise HTTPException(status_code=409, detail=f"name '{body.name}' already exists")
+    else:
+        valid, validation_errors = _check_structure(
+            body=body,
+            db=db,
+            user_id=MOCK_USER_ID
+        )
+        row = repo.save_node(db, user_id=MOCK_USER_ID, data=body.model_dump()) # as long as the name is unique I can save in db even if it is wrong
+
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+
+
+@router.get("/")
+def list_node(db: Session = Depends(get_db)):
+    rows = repo.list_all_nodes(db, user_id=MOCK_USER_ID)
+    return [{"id": r.id, "name": r.name, "updated_at": r.updated_at} for r in rows]
+
+
+
+@router.get("/validate")
+def validate_all_nodes(db: Session = Depends(get_db)):
+    node_list = repo.list_all_nodes(db=db, user_id=MOCK_USER_ID)
+    errors: dict[str, list[str]] = {} # node name, list of errors
+    for node in node_list:
+        body = NodeDefinitionPayload.model_validate(node, from_attributes=True)
+        _, more_errors = _check_structure(body=body, db=db, user_id=MOCK_USER_ID)
+        if more_errors:
+            errors[node.name] = more_errors
+    return {"valid": not errors, "invalid": errors}
+
+
+
+
+@router.get("/{node_id}")
+def get_node(node_id: str, db: Session = Depends(get_db)):
+    row = repo.get_node_by_id(db, user_id=MOCK_USER_ID, id=node_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"node '{node_id}' not found")
+
+    # _check_structure never raises — a stored-but-broken node still loads, flagged invalid.
+    body = NodeDefinitionPayload.model_validate(row, from_attributes=True)
+    valid, validation_errors = _check_structure(body=body, db=db, user_id=MOCK_USER_ID)
+    return {
+        "id": row.id, "name": row.name, "type": row.type, "contract": row.contract,
+        "label": row.label, "description": row.description,
+        "config_labels": row.config_labels, "bindings_kinds": row.bindings_kinds,
+        "valid": valid, "validation_errors": validation_errors,
+    }
+
+
+@router.put("/{node_id}")
+def update_node(node_id: str, body: NodeDefinitionPayload, db: Session = Depends(get_db)):
+    existing = repo.get_node_by_id(db, user_id=MOCK_USER_ID, id=node_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"node '{node_id}' not found")
+    if body.name != existing.name:
+        # Update is keyed by id; the stored name can't change.
+        raise HTTPException(status_code=409, detail=f"cannot rename node '{existing.name}' to '{body.name}': renaming is not supported")
+
+    valid, validation_errors = _check_structure(body=body, db=db, user_id=MOCK_USER_ID)
+    row = repo.update_node(db, user_id=MOCK_USER_ID, id=node_id, data=body.model_dump())
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors}
+
+
+@router.delete("/{node_id}", status_code=204)
+def delete_node(node_id: str, db: Session = Depends(get_db)):
+    if not repo.delete_node(db, user_id=MOCK_USER_ID, id=node_id):
+        raise HTTPException(status_code=404, detail=f"node '{node_id}' not found")

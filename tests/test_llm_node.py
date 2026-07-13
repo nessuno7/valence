@@ -19,7 +19,7 @@ import uuid
 
 import pytest
 
-from app.workflow_engine.nodes.catalog.registry import resolve
+from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.bindings import registry as binding_registry
 from app.workflow_engine.core.binding import default_binding_pool, DEFAULT_LANGFUSE_ID
 import app.workflow_engine.bindings  # noqa: F401  — ensure the "llm" resolver is registered

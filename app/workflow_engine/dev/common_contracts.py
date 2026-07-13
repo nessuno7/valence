@@ -108,11 +108,6 @@ v1_int_sink_cntr = register_contract("v1_int_sink_cntr", NodeContract(
     output_slots={},
 ))
 
-# Single source of truth for the selectable LLM model *names*. Lives here (a
-# sandbox-safe module) rather than in langfuse_client, which pulls in pydantic_ai/
-# langfuse and must not load in the Temporal workflow sandbox. langfuse_client
-# imports this enum and maps each name → its OpenRouter model id.
-
 
 
 @register_schema("LlmTestOutput")

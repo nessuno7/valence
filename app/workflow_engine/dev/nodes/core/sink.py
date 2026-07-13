@@ -8,13 +8,24 @@ output schema: none, no zlots (output_slots = [])
 
 
 from ..base import BaseNode
-from ..catalog.registry import register_node
-from ...dev.common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr, v1_int_sink_cntr
-from ...dev.file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
+from ....nodes.registry import register_node, register_type
+from ...common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr, v1_int_sink_cntr
+from ...file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
+from ....core.contract import NodeContract
 
+
+@register_type("sink")
 class BaseSinkNode(BaseNode):
     category = "sink"
     color = "#c53030"
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
+        # sink: output empty
+
+        if len(contract.output_slots) > 0:
+            return [f"Sink node must have no output slots, got {sorted(contract.output_slots)}"]
+        return []
 
 class BaseCloudSinkNode(BaseSinkNode):
     """Terminal sink that persists its input file to the durable outputs/ prefix.

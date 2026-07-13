@@ -168,4 +168,27 @@ class ContractDefinition(Base):
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_contract_user_name"),)
 
+class NodeUserDefintion(Base):
+    __tablename__ = "node_definition"
+
+
+    id         = Column(String, primary_key=True)
+    user_id    = Column(String, nullable=False, index=True)
+    name       = Column(String, nullable=False)
+    type       = Column(String, nullable=False) # selecetd from the base node classes (will need anotehr registry for that)
+    contract   = Column(String, nullable=False) # contract name from contract db table
+    label      = Column(String, nullable=True) 
+    description = Column(String, nullable=True) # if user doesn't want to describe then don't
+    config_labels = Column(JSON, nullable=True) # nullable when there is no config field
+    bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed 
+    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())                                             
+
+    """
+    category: str = "other"            # inherited by type
+    color: str | None = None           # inherited
+    validate_config_at_build: inherted by type
+    """ 
+    # all crud will check that ype is in the register_type registry that contains al BaseTypes
+
+
 

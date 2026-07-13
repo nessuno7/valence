@@ -3,7 +3,7 @@
 # node_types.py.
 from fastapi import APIRouter, Request, Response
 
-import app.workflow_engine.nodes  # noqa: F401 — import triggers @register_schema decorators
+import app.workflow_engine.dev.nodes  # noqa: F401 — import triggers @register_schema decorators
 from app.workflow_engine.schemas.catalog import (
     build_static_schema_catalog,
     build_dynamic_schema_catalog,

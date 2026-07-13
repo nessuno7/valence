@@ -10,7 +10,7 @@ import json
 from .registry import all_schemas
 from app.db.session import SessionLocal
 from app.db.repositories.schemas import list_all_schemas, collection_schema_version
-from app.workflow_engine.nodes.catalog.catalog import _fields_of  # reuse: BaseModel -> [{name,type}]
+from app.workflow_engine.nodes.catalog import _fields_of  # reuse: BaseModel -> [{name,type}]
 
 
 def _spec_name(spec) -> str:

@@ -33,8 +33,8 @@ in v1 only linear graphs are used (no branches)
 with workflow.unsafe.imports_passed_through():
     from botocore.exceptions import ClientError
     from ..core.node import NodeDef
-    from ..nodes.catalog.registry import resolve
-    from ..nodes.core.loop import BaseLoopNode
+    from ..nodes.registry import resolve
+    from ..dev.nodes.core.loop import BaseLoopNode
     from .node_runner_input import RunnerInput
 
 @activity.defn
