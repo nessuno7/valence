@@ -10,7 +10,7 @@ from ...dev.nodes.map.reference import SubgraphReferenceNode
 
 @dataclass
 class OkGraph(Ok):
-    value:str = ""
+    subgraphs: dict[str, SubgraphDef]
 
 
 class GraphBuilder(BaseBuilder):
@@ -22,13 +22,16 @@ class GraphBuilder(BaseBuilder):
         for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
-                sub_builder = self.build_subgraph(node_def, _seen)
+                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
                 result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
                 self._warnings.extend(sub_builder._warnings)
                 match result:
-                    case OkSubgraph(schema, _):
+                    case OkSubgraph(schema, mapping):
                         self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
                         self._all_output_schemas[node_id] = schema.external_output_slots
+
+                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
+                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
                     case Err(err):
                         return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])    
             elif issubclass(node_type, SubgraphReferenceNode):
@@ -36,11 +39,13 @@ class GraphBuilder(BaseBuilder):
                 # shared validate loop can check the edge into the map's "subgraph" port
                 self._all_input_schemas[node_id] = node_type.contract.input_ports
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
-                sub_builder = self.build_subgraph(node_def, _seen)
+                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
                 result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
                 self._warnings.extend(sub_builder._warnings)
                 match result:
-                    case OkSubgraph(schema, _):
+                    case OkSubgraph(schema, mapping):
+                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
+                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
                         if len(schema.external_output_slots) != 1:
                             return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
                                         f"a map processor must expose exactly one output slot, found {len(schema.external_output_slots)}"])
@@ -106,7 +111,7 @@ class GraphBuilder(BaseBuilder):
         if errors:
             return Err(errors)
         else:
-            return OkGraph()
+            return OkGraph(self._all_subgraph_defs)
     
     def validate(self) -> bool:
         match self.validate_with_errors():

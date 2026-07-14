@@ -1,4 +1,5 @@
 import time
+from pathlib import Path
 import pytest
 import httpx
 from tests.helpers import (
@@ -434,6 +435,205 @@ def test_graph_with_subgraph_node_runs_and_emits_terminal_output():
     result = status.get("result") or {}
     assert "sink" in result, f"expected sink terminal output, got: {result}"
     assert "number" in result["sink"] and "name" in result["sink"], result["sink"]
+
+
+@skip_if_offline
+def test_nested_subgraph_runs_and_emits_terminal_output():
+    # Two levels of nesting (parent → middle → inner). The builder must collect
+    # BOTH subgraph defs into the flat subgraph_dict and seed them into the
+    # executor before startup; if the inner def didn't bubble up through the
+    # middle builder, the middle child would miss it in _subgraphs_dict and the run
+    # would fail (subgraph_node_init). Also checks the boundary re-exposes through
+    # each level (inner "p.default" → middle "s.p.default").
+
+    # inner: lone processor, external in/out "p.default" (TriggerOutput->TriggerOutput)
+    ri = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={"name": "inner_sg", "nodes": {"p": {"id": "p", "type": "v1_proc_1"}}, "edges": []},
+        timeout=10,
+    )
+    assert ri.status_code == 201, ri.text
+    inner = ri.json()
+    assert inner["valid"] is True, inner
+    inner_id = inner["id"]
+
+    # middle: a single subgraph node referencing inner → re-exposes "s.p.default"
+    rm = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={
+            "name": "middle_sg",
+            "nodes": {"s": {"id": "s", "type": f"base_subgraph.{inner_id}",
+                            "config": {"subgraph_id": inner_id}}},
+            "edges": [],
+        },
+        timeout=10,
+    )
+    assert rm.status_code == 201, rm.text
+    middle = rm.json()
+    assert middle["valid"] is True, middle
+    middle_id = middle["id"]
+
+    # parent: trigger → middle-subgraph("s.p.default") → sink
+    parent = {
+        "name": "parent_nested_subgraph",
+        "nodes": {
+            "t1": {"id": "t1", "type": "v1_trigger_1"},
+            "sg": {"id": "sg", "type": f"base_subgraph.{middle_id}",
+                   "config": {"subgraph_id": middle_id}},
+            "sink": {"id": "sink", "type": "v1_sink"},
+        },
+        "edges": [
+            {"from_node_id": "t1", "from_slot": "default",       "to_node_id": "sg",   "to_port": "s.p.default"},
+            {"from_node_id": "sg", "from_slot": "s.p.default",   "to_node_id": "sink", "to_port": "default"},
+        ],
+    }
+    graph_id = _create_graph_payload(parent)
+    workflow_id = _start_run(graph_id)
+
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+    # t1 {10,"nicola"} → inner p1 doubles number + prefixes name → {20, "Stagista: nicola"}
+    result = status.get("result") or {}
+    assert result.get("sink") == {"number": 20, "name": "Stagista: nicola"}, result
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Subgraph file seeding — file/folder nodes INSIDE a subgraph are seeded at run
+# start. start_run walks every collected subgraph def (not just top-level nodes),
+# so a missing upload for a subgraph-internal file node blocks the run up front.
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+@skip_if_offline
+def test_subgraph_file_node_without_upload_blocks_run_at_seeding():
+    # A file node lives INSIDE a subgraph; the parent graph has only the subgraph
+    # node. With no file uploaded, the run must be rejected at start with a seed
+    # error naming the subgraph-internal node — which can only happen if start_run's
+    # eager seeding descends into subgraph defs (the top-level seed never sees it).
+
+    # subgraph: file trigger → file-head sink (self-contained: trigger + sink)
+    rs = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={
+            "name": "file_sg",
+            "nodes": {
+                "ft":    {"id": "ft",    "type": "v1_file_trigger"},
+                "fsink": {"id": "fsink", "type": "v1_file_head_sink",
+                          "config": {"number": 1, "name": "col"}},
+            },
+            "edges": [{"from_node_id": "ft", "from_slot": "default",
+                       "to_node_id": "fsink", "to_port": "default"}],
+        },
+        timeout=10,
+    )
+    assert rs.status_code == 201, rs.text
+    sub = rs.json()
+    assert sub["valid"] is True, sub
+    sub_id = sub["id"]
+
+    # parent: a single subgraph node (has no file nodes of its own)
+    parent = {
+        "name": "parent_file_subgraph",
+        "nodes": {"sgf": {"id": "sgf", "type": f"base_subgraph.{sub_id}",
+                          "config": {"subgraph_id": sub_id}}},
+        "edges": [],
+    }
+    graph_id = _create_graph_payload(parent)
+
+    # No upload → run start rejected at seeding with a 422 naming the inner node.
+    r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", timeout=10)
+    assert r.status_code == 422, r.text
+    errors = r.json()["detail"]["validation_errors"]
+    assert any("ft" in e and "no file has been uploaded" in e for e in errors), errors
+
+
+TEST_FILES_DIR = Path(__file__).parent / "test-files"
+
+
+def _upload_file(graph_id: str, node_id: str, path: Path, content_type: str) -> dict:
+    # Full presign → PUT → complete round-trip against the real store, keyed by
+    # (graph_id, node_id). graph_id may be a subgraph id — the router falls back to
+    # the subgraph repo. Returns the completed FileRef. The presigned PUT URL points
+    # at the PUBLIC S3 endpoint (localhost:9000), so this must run on the host.
+    data = path.read_bytes()
+    pre = httpx.post(
+        f"{BASE_URL}/graphs/{graph_id}/nodes/{node_id}/files:presign",
+        json={"filename": path.name, "content_type": content_type, "size_bytes": len(data)},
+        timeout=10,
+    )
+    assert pre.status_code == 201, pre.text
+    presign = pre.json()
+
+    put = httpx.put(presign["upload_url"], content=data,
+                    headers={"Content-Type": content_type}, timeout=30)
+    assert put.status_code in (200, 204), f"PUT to store failed: {put.status_code} {put.text}"
+
+    done = httpx.post(
+        f"{BASE_URL}/graphs/{graph_id}/nodes/{node_id}/files/{presign['file_id']}:complete",
+        timeout=10,
+    )
+    assert done.status_code == 200, done.text
+    return done.json()
+
+
+@skip_if_offline
+def test_subgraph_file_filter_pipeline_runs_over_uploaded_file():
+    # GREEN path for subgraph file seeding: a real CSV is uploaded to a file node
+    # INSIDE a subgraph, seeded at run start, then flows through the file-filter
+    # processor and out a file-head sink — end to end on the live stack.
+    #
+    #   ft (file trigger, uploaded tfile1.csv)
+    #     ─► filter (v1_file_filter: keep rows where number > 10)
+    #       ─► sink (v1_file_head_sink: print first 5 of the "number" column)
+    #
+    # tfile1.csv has number = 6..15; threshold 10 keeps {11,12,13,14,15}.
+
+    rs = httpx.post(
+        f"{BASE_URL}/subgraphs/",
+        json={
+            "name": "file_filter_sg",
+            "nodes": {
+                "ft":     {"id": "ft",     "type": "v1_file_trigger"},
+                "filter": {"id": "filter", "type": "v1_file_filter",
+                           "config": {"column": "number", "threshold": 10}},
+                "sink":   {"id": "sink",   "type": "v1_file_head_sink",
+                           "config": {"name": "number", "number": 5}},
+            },
+            "edges": [
+                {"from_node_id": "ft",     "from_slot": "default", "to_node_id": "filter", "to_port": "default"},
+                {"from_node_id": "filter", "from_slot": "default", "to_node_id": "sink",   "to_port": "default"},
+            ],
+        },
+        timeout=10,
+    )
+    assert rs.status_code == 201, rs.text
+    sub_id = rs.json()["id"]
+
+    # upload the CSV to the subgraph's file node BEFORE running
+    fref = _upload_file(sub_id, "ft", TEST_FILES_DIR / "tfile1.csv", "text/csv")
+    assert fref["filename"] == "tfile1.csv", fref
+
+    # parent: a single subgraph node (acts as trigger+sink)
+    parent = {
+        "name": "parent_file_filter",
+        "nodes": {"sgf": {"id": "sgf", "type": f"base_subgraph.{sub_id}",
+                          "config": {"subgraph_id": sub_id}}},
+        "edges": [],
+    }
+    graph_id = _create_graph_payload(parent)
+    workflow_id = _start_run(graph_id)
+
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+
+    # internal sink output is surfaced under "<subgraph node>.<sink node>"
+    result = status.get("result") or {}
+    out = result.get("sgf.sink")
+    assert out is not None, f"expected subgraph sink output, got: {result}"
+    assert out["column"] == "number", out
+    kept = {int(line.strip()) for line in out["preview"].splitlines()
+            if line.strip().lstrip("-").isdigit()}
+    assert kept == {11, 12, 13, 14, 15}, out["preview"]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

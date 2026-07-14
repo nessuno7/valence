@@ -147,7 +147,7 @@ def test_llm_pipeline_bad_model_fails_workflow():
         graph = build_v1_llm_pipeline(model_id="totally/does-not-exist-xyz")
         return await client.execute_workflow(
             GraphExecutor.run,
-            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID),
+            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID, subgraph_dict={}),
             id=f"v1-llm-badmodel-{uuid.uuid4()}",
             task_queue="graph-executor",
         )

@@ -216,7 +216,7 @@ def test_run_example_workflow():
         # carrying the graph def + user id.
         result = await client.execute_workflow(
             GraphExecutor.run,
-            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID),
+            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID, subgraph_dict={}),
             id=f"v1-example-{uuid.uuid4()}",
             task_queue="graph-executor",
         )

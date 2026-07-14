@@ -78,9 +78,8 @@ class SubgraphExecutor(BaseExecutor):
         
         for node_id, node_def in graph_def.nodes.items():
             if node_id in self._subgraph_node_ids:
-                self._required_ports[node_id] = await self.subgraph_node_init(graph_def, node_id)
+                self._required_ports[node_id] = set(self._subgraphs_dict[graph_def.nodes[node_id].config["subgraph_id"]].mapping.internal_input_mapping.keys())
             elif issubclass(resolve(node_def.type), SubgraphReferenceNode):
-                await self.subgraph_node_init(graph_def, node_id)  # prefetch the referenced subgraph into _previous_subgraphs
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
                 self._required_ports[node_id] = set(resolve(node_def.type).contract.input_ports.keys())
@@ -95,7 +94,6 @@ class SubgraphExecutor(BaseExecutor):
 
     def _initialize_fields(self, w_input: SubgraphExecutorInput):
         self._subgraph_inputs    = w_input.subgraph_inputs
-        self._previous_subgraphs = w_input.previous_subgraphs
         self._user_id            = w_input.user_id
         self._graph_root_node_id = w_input.graph_root_node_id
         self._graph_global_resources = w_input.all_bindings
@@ -110,7 +108,6 @@ class SubgraphExecutor(BaseExecutor):
         return {
             "output": self._workflow_output,
             "message": self._final_msg_to_user,
-            "updated_subgraph_list": self._previous_subgraphs
         }
 
     @workflow.run

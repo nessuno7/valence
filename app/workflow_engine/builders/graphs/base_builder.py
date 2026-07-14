@@ -16,6 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, get_origin, get_args
+from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 
 def _ann_name(t: "type[Any] | Any") -> str:
     """Display name for an annotation. Models/scalars have __name__; generic
@@ -42,6 +43,7 @@ class BaseBuilder(ABC):
         self._map_type_dict: dict[str, type[BaseModel]] = {} # node_id (of a map node), its Collection template type (output/input become Collection[T])
         self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
         self._warnings: list[str] = []   # non-blocking findings collected during validate_with_errors (read by the API alongside errors)
+        self._all_subgraph_defs: dict[str, SubgraphDef] = {}
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -63,7 +65,7 @@ class BaseBuilder(ABC):
             resources={},  # builder does structural/topo analysis only; resources play no part
         )
     
-    def build_subgraph(self, node_def: NodeDef, _seen):
+    def build_subgraph(self, node_def: NodeDef, subgraphs_dict: dict[str, SubgraphDef], _seen):
         # Lazy import: BaseBuilder is the base class of SubgraphBuilder, so importing
         # it at module top-level creates a base↔subclass import cycle.
         from .subgraph_builder import SubgraphBuilder
@@ -74,13 +76,14 @@ class BaseBuilder(ABC):
             # that aren't part of the cycle).
             raise SubgraphCycleError(list(_seen[_seen.index(sid):]) + [sid])
         nested_sub = self._get_subgraph_def(sid)
+
         if nested_sub is None:
             raise SubgraphNotFoundError(sid)
 
         sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding) # recursing now to find the actual mapping
         sub_builder._edges = nested_sub.edges
         sub_builder._nodes = nested_sub.nodes
-
+        sub_builder._all_subgraph_defs = subgraphs_dict
         subgraph_extra_bindings = nested_sub.resources | node_def.bindings
 
         for alias in subgraph_extra_bindings:

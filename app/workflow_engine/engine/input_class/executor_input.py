@@ -6,10 +6,10 @@ from app.workflow_engine.core.binding import ResourceRef
 class BaseExecutorInput(BaseModel):
     graph_def: GraphDef | SubgraphDef
     user_id: str
+    subgraph_dict: dict[str, SubgraphDef]
 
 class SubgraphExecutorInput(BaseExecutorInput):
     subgraph_inputs: dict
-    previous_subgraphs: dict[str, SubgraphDef]
     user_id: str
     graph_root_node_id:str
     all_bindings: dict[str, ResourceRef]

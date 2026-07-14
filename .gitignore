@@ -35,3 +35,6 @@ CLAUDE.md
 
 # text files with ideas/error fixes
 text-files/
+
+# test files
+tests/test-files/

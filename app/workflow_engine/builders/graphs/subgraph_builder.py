@@ -19,7 +19,6 @@ class SubgraphBuilder(BaseBuilder):
         self._subgraph_schema: SubgraphSchema = SubgraphSchema()
         self._internal_mapping: InternalMapping = InternalMapping()
         self._get_subgraph_def: partial[SubgraphDef] = func # function to fetch the subgraph definition from db
-        
     
     def populate_subgraph_schema(self):
         for port_name, input_key in self._internal_mapping.internal_input_mapping.items(): # portname = "{node_id}.{port}"
@@ -33,13 +32,17 @@ class SubgraphBuilder(BaseBuilder):
         for node_id, node_def in self._nodes.items():
             node_type = resolve(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
-                sub_builder = self.build_subgraph(node_def, _seen)
+                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
                 result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
                 self._warnings.extend(sub_builder._warnings)
                 match result:
-                    case OkSubgraph(schema, _):
+                    case OkSubgraph(schema, mapping):
                         self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
                         self._all_output_schemas[node_id] = schema.external_output_slots
+
+                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
+                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
+
                         input_ports = {port: False for port in schema.external_input_ports.keys()}
                         output_slots = {slot: False for slot in schema.external_output_slots.keys()}
 
@@ -53,11 +56,14 @@ class SubgraphBuilder(BaseBuilder):
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
                 input_ports = {port: False for port in node_type.contract.input_ports}
                 output_slots = {slot: False for slot in node_type.contract.output_slots}
-                sub_builder = self.build_subgraph(node_def, _seen)
+                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
                 result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
                 self._warnings.extend(sub_builder._warnings)
                 match result:
-                    case OkSubgraph(schema, _):
+                    case OkSubgraph(schema, mapping):
+                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
+                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
+
                         if len(schema.external_output_slots) != 1:
                             return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
                                         f"a map processor must expose exactly one output slot, found {len(schema.external_output_slots)}"])

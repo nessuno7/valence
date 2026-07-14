@@ -24,7 +24,6 @@ with workflow.unsafe.imports_passed_through():
     from ..dev.nodes.map.map import MapNode
     from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
-    from ..activities.get_subgraph import get_subgraph
     from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
 
@@ -57,7 +56,8 @@ class BaseExecutor(ABC):
         #SUBGRAPHS
         self._subgraph_node_ids: set[str] = set()
         self._required_ports: dict[str, set[str]] = {}
-        self._previous_subgraphs: dict[str, SubgraphDef] = {}
+        # self._previous_subgraphs: dict[str, SubgraphDef] = {} # now repalce with subgraph_dcit, fully populated before startup
+        self._subgraphs_dict: dict[str, SubgraphDef] = {}
         self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
         self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities
         self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
@@ -215,19 +215,6 @@ class BaseExecutor(ABC):
         # concurrent task and lets cancellation propagate into the child.
         return await handle
     
-    async def subgraph_node_init(self, graph_def: SubgraphDef, node_id:str): # TODO: move to Baseexecutor
-        subgraph_id = graph_def.nodes[node_id].config["subgraph_id"]
-        if subgraph_id in self._previous_subgraphs:
-            mapping = self._previous_subgraphs[subgraph_id].mapping
-        else:
-            raw = await workflow.execute_activity(
-                get_subgraph, args=[subgraph_id, self._user_id],
-                start_to_close_timeout=timedelta(seconds=10),
-            )
-            nested = SubgraphDef.model_validate(raw)
-            self._previous_subgraphs[subgraph_id] = nested # saving newly fetched SubgraphDef with mapping to dict
-            mapping = nested.mapping
-        return set(mapping.internal_input_mapping.keys())
 
     @abstractmethod
     async def _initialize_inputs(self):
@@ -249,12 +236,12 @@ class BaseExecutor(ABC):
         # (subgraph_executor subclasses BaseExecutor).
         from . import subgraph_executor
         child_workflow_input = SubgraphExecutorInput(
-            graph_def = self._previous_subgraphs[node_def.config["subgraph_id"]],
+            graph_def = self._subgraphs_dict[node_def.config["subgraph_id"]],
             user_id=self._user_id,
             subgraph_inputs=inputs[node_def.id],
-            previous_subgraphs=self._previous_subgraphs,
+            subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
-            all_bindings = self._graph_global_resources | self._previous_subgraphs[node_def.config["subgraph_id"]].resources | node_def.bindings # TODO: check this is the correct order of concatenation
+            all_bindings = self._subgraphs_dict[node_def.config["subgraph_id"]].resources  # root | subgraph | sub node — all baked into resources at build time (build_subgraph)
         )
 
         handle = await workflow.start_child_workflow(
@@ -278,15 +265,15 @@ class BaseExecutor(ABC):
         from . import subgraph_executor
         coll        = inputs[node_def.id]["collection"]            # {"items": [...]}
         subgraph_id = inputs[node_def.id]["subgraph"]["subgraph_id"]
-        sub_def     = self._previous_subgraphs[subgraph_id]
+        sub_def     = self._subgraphs_dict[subgraph_id]
         in_key  = next(iter(sub_def.mapping.internal_input_mapping))    # the single boundary in-port
         out_key = next(iter(sub_def.mapping.internal_output_mapping))   # the single boundary out-slot
 
         handles: list[ChildWorkflowHandle] = []
         
         # NOTE: in map node the order of binding dominance is map node bindings -> subgraph ref bindings -> parebnt workflow bindings
-        bindings =  self._graph_global_resources | sub_def.resources | node_def.bindings
-        
+        bindings = sub_def.resources | node_def.bindings  # sub_def.resources = root | subgraph reference; map node bindings layer on top
+
         for i, item in enumerate(coll["items"]):
             handle = await workflow.start_child_workflow( # start all the handles
                 subgraph_executor.SubgraphExecutor.run,
@@ -294,7 +281,7 @@ class BaseExecutor(ABC):
                     graph_def=sub_def,
                     user_id=self._user_id,
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
-                    previous_subgraphs=self._previous_subgraphs,
+                    subgraph_dict=self._subgraphs_dict,
                     graph_root_node_id=node_def.id,
                     all_bindings = bindings
                 ),
@@ -386,7 +373,7 @@ class BaseExecutor(ABC):
         # this allows loop to hot restart from the beginning of the loop
 
     def _handle_subgraph_output(self, output: dict[str, dict], node_id:str, task) -> dict[str, dict]:
-        self._previous_subgraphs = self._previous_subgraphs | output["updated_subgraph_list"] # delete this if the subgraph lists ebcomes too big (all args < 2MB)
+        # self._previous_subgraphs = self._previous_subgraphs | output["updated_subgraph_list"] it is not neede anymore, as now I have all the graphs at the beginning
         # Surface the child's sink outputs, prefixed by this subgraph
         # node id so internal sinks still show (and stay distinct)
         # rather than nesting the child's whole message dict.
@@ -430,6 +417,7 @@ class BaseExecutor(ABC):
         ready: list[NodeDef] = []
         inputs: dict[str, dict] = {}
         _def =  workflow_input.graph_def
+        self._subgraphs_dict = workflow_input.subgraph_dict
         self._initialize_fields(workflow_input)
         await self._initialize_inputs(
             inputs=inputs,

@@ -16,9 +16,10 @@ from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.core.graphs.graph_def import GraphDef
+from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err, OkGraph
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
@@ -177,7 +178,14 @@ async def start_run(
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # inject platform defaults, mirroring the runtime executor + save-time validation
     result = b.validate_with_errors()
-    errors = result.errors if isinstance(result, Err) else []
+    errors = []
+    subgraph_dict: dict[str, SubgraphDef] = {}
+    match result:
+        case Err(err):
+            errors = err
+        case OkGraph(all_subgraphs):
+            subgraph_dict = all_subgraphs
+    
 
     try:
         seed_graph(
@@ -189,7 +197,23 @@ async def start_run(
         )
     except SeedError as e:
         errors.append(str(e))
-        
+
+    # Seed every (transitively-nested) subgraph up front, so file/folder/cloud-sink
+    # nodes inside subgraphs get their config injected before the run starts — the
+    # executor receives these same (mutated) defs via subgraph_dict. Each subgraph is
+    # seeded against its OWN effective store (its baked-in resources).
+    for sub_id, sub_def in subgraph_dict.items():
+        try:
+            seed_graph(
+                db=db,
+                client=get_graph_store(sub_def.resources, MOCK_USER_ID),
+                graph_def=sub_def,
+                graph_id=sub_id,
+                user_id=MOCK_USER_ID
+            )
+        except SeedError as e:
+            errors.append(str(e))
+
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
 
@@ -197,7 +221,7 @@ async def start_run(
 
     handle = await _get_client(request).start_workflow(
         GraphExecutor.run,
-        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID),
+        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict),
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),

@@ -36,7 +36,6 @@ with workflow.unsafe.imports_passed_through():
     from ..engine.subgraph_executor import SubgraphExecutor
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
-    from ..activities.get_subgraph import get_subgraph
 
 async def main():
     # Single source of truth: settings (env-driven). In Docker TEMPORAL_HOST=temporal
@@ -57,7 +56,7 @@ async def main():
         client,
         task_queue="graph-executor",
         workflows=[GraphExecutor, SubgraphExecutor],
-        activities=[node_runner, cleanup_run_files, get_subgraph],
+        activities=[node_runner, cleanup_run_files],
         activity_executor=activity_executor,
         max_concurrent_activities=ACTIVITY_CONCURRENCY,
         workflow_runner=SandboxedWorkflowRunner(
