@@ -1,7 +1,6 @@
 from ...core.graphs.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
 from ...core.node import NodeDef
 from ...dev.nodes.special.subgraph import BaseSubgraphNode
-from ...nodes.registry import resolve
 from dataclasses import dataclass
 from functools import partial
 from .base_builder import Ok, Err, BaseBuilder
@@ -14,12 +13,12 @@ class OkSubgraph(Ok):
     mapping: InternalMapping
 
 class SubgraphBuilder(BaseBuilder):
-    def __init__(self, func, ref_check_func):
-        super().__init__("Subgraph", ref_check_func=ref_check_func)
+    def __init__(self, func, ref_check_func, user_nodes_dict):
+        super().__init__("Subgraph", ref_check_func=ref_check_func, user_nodes_dict=user_nodes_dict)
         self._subgraph_schema: SubgraphSchema = SubgraphSchema()
         self._internal_mapping: InternalMapping = InternalMapping()
         self._get_subgraph_def: partial[SubgraphDef] = func # function to fetch the subgraph definition from db
-    
+
     def populate_subgraph_schema(self):
         for port_name, input_key in self._internal_mapping.internal_input_mapping.items(): # portname = "{node_id}.{port}"
             self._subgraph_schema.external_input_ports[port_name] = self._all_input_schemas[input_key.node_id][input_key.port]
@@ -30,7 +29,7 @@ class SubgraphBuilder(BaseBuilder):
 
     def define_internal_mapping(self, _seen: tuple[str, ...]) -> None | Err: # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time
         for node_id, node_def in self._nodes.items():
-            node_type = resolve(node_def.type)
+            node_type = self.resolve_node(node_def.type)
             if issubclass(node_type, BaseSubgraphNode):
                 sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
                 result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))

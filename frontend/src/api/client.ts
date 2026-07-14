@@ -23,6 +23,7 @@ import type {
   SchemaListItem,
   SchemaPayload,
   SchemaSaveResponse,
+  SchemaValidateResponse,
   ContractCatalog,
   ContractListItem,
   ContractDetail,
@@ -112,11 +113,12 @@ export async function getSchemaTypes(): Promise<SchemaCatalog> {
   return r.data;
 }
 
-// Names of the user's schemas that currently don't build (unknown refs, bad
-// specs, cycles, or anything downstream). Used to red-flag them in the graph.
-export async function getInvalidSchemas(): Promise<string[]> {
-  const r = await http.get<{ invalid: string[] }>("/schemas/invalid");
-  return r.data.invalid;
+// Per-schema validity: invalid maps each broken schema name → its errors (unknown
+// refs, bad specs, cycles, or anything downstream). Dev schemas never appear.
+// Drives the red flags + Validate all count in the schema studio.
+export async function validateSchemas(): Promise<SchemaValidateResponse> {
+  const r = await http.get<SchemaValidateResponse>("/schemas/validate");
+  return r.data;
 }
 
 // ── User node contracts (/contracts) + dev contract catalog (/contract-types) ─

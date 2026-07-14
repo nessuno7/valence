@@ -179,6 +179,9 @@ export type SchemaSaveResponse = {
   validation_errors: string[];
 };
 
+// GET /schemas/validate — invalid maps each broken schema name to its errors.
+export type SchemaValidateResponse = { valid: boolean; invalid: Record<string, string[]> };
+
 // One entry from the schema catalog (GET /schema-types) — fields rendered as
 // display strings ("list[IntBox]"). Drives the type picker and dependency graph.
 export type SchemaCatalogField = { name: string; type: string };

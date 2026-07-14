@@ -4,12 +4,12 @@ import {
   deleteContract,
   getContract,
   getContractTypes,
-  getInvalidSchemas,
   getSchemaTypes,
   listContracts,
   toApiError,
   updateContract,
   validateContracts,
+  validateSchemas,
 } from "../api/client";
 import type {
   ContractCatalogEntry,
@@ -105,12 +105,13 @@ export const useContractStore = create<ContractStore>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [list, catalog, schemaCatalog, invalidSchemas] = await Promise.all([
+      const [list, catalog, schemaCatalog, schemaValidation] = await Promise.all([
         listContracts(),
         getContractTypes(),
         getSchemaTypes(),
-        getInvalidSchemas(),
+        validateSchemas(),
       ]);
+      const invalidSchemas = Object.keys(schemaValidation.invalid);
       set({ list, devContracts: catalog.contracts, schemaCatalog, invalidSchemas, loading: false });
     } catch (e) {
       set({ error: toApiError(e).message, loading: false });

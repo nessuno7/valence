@@ -259,11 +259,7 @@ def test_delete_schema_strands_contract(live, track):
 # ── user_contracts cache invalidation (unit — no HTTP / no dev DB) ────
 
 class _DummyDB:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
+    pass
 
 
 def test_user_contracts_cache_invalidation(monkeypatch):
@@ -275,18 +271,18 @@ def test_user_contracts_cache_invalidation(monkeypatch):
     defs = {"ct": {"input_ports": {"default": "IntBox"}, "output_slots": {}, "config_schema": ""}}
     ver = {"c": (1, "a"), "s": (1, "a")}   # controllable (contract_version, schema_version)
     builds: list[str] = []
+    db = _DummyDB()   # threaded through, never touched (repo fns are stubbed)
 
-    monkeypatch.setattr(mat, "SessionLocal", lambda: _DummyDB())
     monkeypatch.setattr(mat, "get_contract_dict", lambda db, user_id: defs)
-    monkeypatch.setattr(mat, "user_models", lambda user_id: {})       # dev schemas only
+    monkeypatch.setattr(mat, "user_models", lambda db, user_id: {})       # dev schemas only
     monkeypatch.setattr(mat, "contract_version", lambda db, user_id: ver["c"])
     monkeypatch.setattr(mat, "schema_version", lambda db, user_id: ver["s"])
 
     real_build = mat.build_contracts
 
-    def spy_build(d, user_id):
+    def spy_build(db, d, user_id):
         builds.append(user_id)
-        return real_build(d, user_id)
+        return real_build(db, d, user_id)
 
     monkeypatch.setattr(mat, "build_contracts", spy_build)
 
@@ -294,22 +290,22 @@ def test_user_contracts_cache_invalidation(monkeypatch):
     mat._user_contract_cache.pop(uid, None)
     mat._contract_cache_version.pop(uid, None)
 
-    first = mat.user_contracts(uid)
+    first = mat.user_contracts(db, uid)
     assert builds == [uid]            # built once
     assert "ct" in first
 
     # unchanged version -> cache hit, no rebuild, same dict object
-    second = mat.user_contracts(uid)
+    second = mat.user_contracts(db, uid)
     assert builds == [uid]
     assert second is first
 
     # contract collection changed -> rebuild
     ver["c"] = (2, "b")
-    third = mat.user_contracts(uid)
+    third = mat.user_contracts(db, uid)
     assert builds == [uid, uid]
     assert third is not first
 
     # schema collection changed -> rebuild (the dual-version guarantee)
     ver["s"] = (2, "b")
-    mat.user_contracts(uid)
+    mat.user_contracts(db, uid)
     assert builds == [uid, uid, uid]

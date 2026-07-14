@@ -14,15 +14,6 @@ class SchemaPayload(BaseModel):
     fields: dict
 
 
-def _check_structure(schemas_dict: dict[str, dict]) -> tuple[bool, list[str]]:
-    # TODO: add graph builder
-    b = SchemaBuilder(schemas_dict)
-    match b.validate_schemas():
-        case Ok():
-            return True, []
-        case Err(errors):
-            return False, errors
-        
 def _check_single_schema(schemas_dict: dict[str, dict], name: str, raise_http: bool = True) -> tuple[bool, list[str]]:
     b = SchemaBuilder(schemas_dict)
     try:
@@ -61,23 +52,15 @@ def list_schema(db: Session = Depends(get_db)):
 # Declared before /{schema_id} so FastAPI doesn't capture "validate" as a schema id.
 @router.get("/validate")
 def validate_all_schemas(db: Session = Depends(get_db)):
+    """Per-schema validity for the user's schemas. `invalid` maps each broken
+    schema name → its errors (bad type specs, unknown refs, cycles, or anything
+    downstream of those). Dev schemas can't break, so they never appear. Same
+    shape as /contracts/validate and /nodes/validate."""
     db_schema_dict = repo.get_schemas_dict(db=db, user_id=MOCK_USER_ID)
-    dev_schema_dict = developer_schema_dict()
-    valid, validation_errors = _check_structure(schemas_dict=db_schema_dict | dev_schema_dict)
-    return {"valid": valid, "validation_errors": validation_errors}
-
-
-# Declared before /{schema_id} so FastAPI doesn't capture "invalid" as a schema id.
-@router.get("/invalid")
-def list_invalid_schemas(db: Session = Depends(get_db)):
-    """Names of the user's schemas that currently don't build — bad type specs,
-    unknown refs, cycles, or anything downstream of those. Drives the red-border
-    flagging in the schema graph."""
-    db_schema_dict = repo.get_schemas_dict(db=db, user_id=MOCK_USER_ID)
-    dev_schema_dict = developer_schema_dict()
-    _valid, broken = SchemaBuilder(db_schema_dict | dev_schema_dict).get_correct_schemas()
-    # dev schemas can't be broken; return only the user's own names.
-    return {"invalid": [n for n in broken if n in db_schema_dict]}
+    broken = SchemaBuilder(db_schema_dict | developer_schema_dict()).collect_broken()
+    # dev schemas can't break; return only the user's own names.
+    invalid = {n: errs for n, errs in broken.items() if n in db_schema_dict}
+    return {"valid": not invalid, "invalid": invalid}
 
 
 @router.get("/{schema_id}")

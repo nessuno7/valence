@@ -48,7 +48,7 @@ def _check_structure(
     # 2 — the referenced contract must exist and build cleanly. Namespace = the
     #     user's valid contracts + the developer built-ins; only contracts that
     #     materialize appear here (a row referencing a broken schema won't).
-    known = user_contracts(user_id) | developer_contracts_dict()
+    known = user_contracts(db, user_id) | developer_contracts_dict()
     if body.contract in known:
         # 3 — type-specific structural rules (empty input, required slots, bindings…)
         errors = node_type.check_structure(known[body.contract], body.bindings_kinds or {})

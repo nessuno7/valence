@@ -17,7 +17,6 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..dev.nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
-    from ..nodes.registry import resolve
     from . import subgraph_executor
     from ..core.graphs.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
@@ -46,7 +45,7 @@ class GraphExecutor(BaseExecutor):
         # (and tests) can see what was refused — until a fresh, valid submission
         # arrives. Only after MAX_ATTEMPTS *distinct* invalid submissions does the
         # workflow fail with a non-retryable UserInputInvalid error.
-        schema = resolve(node_def.type).contract.config_schema
+        schema = self.resolve(node_def.type).contract.config_schema
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             # Wait for a fresh submission each attempt; pop so the next loop blocks
             # until the user actually resubmits (never re-checks the same value).
@@ -75,6 +74,7 @@ class GraphExecutor(BaseExecutor):
         payload = RunnerInput(
             node_def=node_def,
             input = inputs.get(node_def.id, {}),
+            class_type= self.resolve(node_def.type),
             extra_bindings = self._graph_global_resources,
             run_id=self._run_id,
             user_id=self._user_id,
@@ -107,7 +107,7 @@ class GraphExecutor(BaseExecutor):
         # NOT multiplied per nesting level (the child must never run its own loop,
         # otherwise a subgraph input would allow MAX_ATTEMPTS² tries). Once a valid
         # config is collected we signal it back down to the child.
-        schema = resolve(node_def.type).contract.config_schema
+        schema = self.resolve(node_def.type).contract.config_schema
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             await workflow.wait_condition(lambda: root_node_id in self._provided_inputs)
             config = self._provided_inputs.pop(root_node_id)
@@ -164,11 +164,11 @@ class GraphExecutor(BaseExecutor):
         for node_id, node_def in graph_def.nodes.items():
             if node_id in self._subgraph_node_ids:
                 self._required_ports[node_id] = set(self._subgraphs_dict[graph_def.nodes[node_id].config["subgraph_id"]].mapping.internal_input_mapping.keys())
-            elif issubclass(resolve(node_def.type), SubgraphReferenceNode):
+            elif issubclass(self.resolve(node_def.type), SubgraphReferenceNode):
                 # prefetch the referenced subgraph into _previous_subgraphs
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
-                self._required_ports[node_id] = set(resolve(node_def.type).contract.input_ports.keys())
+                self._required_ports[node_id] = set(self.resolve(node_def.type).contract.input_ports.keys())
 
     def _populate_triggers(self, ready, inputs, graph_def):
         for node_id, data in inputs.items():

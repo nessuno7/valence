@@ -33,7 +33,6 @@ in v1 only linear graphs are used (no branches)
 with workflow.unsafe.imports_passed_through():
     from botocore.exceptions import ClientError
     from ..core.node import NodeDef
-    from ..nodes.registry import resolve
     from ..dev.nodes.core.loop import BaseLoopNode
     from .node_runner_input import RunnerInput
 
@@ -44,7 +43,7 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
     if isinstance(payload.node_def, dict):
         payload.node_def = NodeDef.model_validate(payload.node_def)
 
-    node_class = resolve(payload.node_def.type) # finds the node class that was saved in the registry by calling @register_node()
+    node_class = payload.class_type # finds the node class that was saved in the registry by calling @register_node()
     node = node_class() # instantiating a new object of the node class
     # The ROOT run id (same for every nested subgraph) — file_keygen uses it to
     # scope intermediates under one prefix the root cleans up once.

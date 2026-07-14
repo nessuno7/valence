@@ -68,9 +68,9 @@ def test_get_reports_deepest_schema_valid(client):
 
 def test_invalid_endpoint_lists_none_for_valid_chain(client):
     _create_chain(client)
-    r = client.get("/schemas/invalid")
+    r = client.get("/schemas/validate")
     assert r.status_code == 200
-    assert r.json()["invalid"] == []
+    assert r.json()["invalid"] == {}
 
 
 # ── API error branches ──────────────────────────────────────────────

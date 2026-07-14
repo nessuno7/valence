@@ -6,7 +6,6 @@ from ...dev.nodes.core.trigger import BaseTriggerNode
 from ...dev.nodes.core.sink import BaseSinkNode
 from ...dev.nodes.map.map import MapNode
 from ...dev.map_schema import Collection, SubgraphReference
-from ...nodes.registry import resolve
 from pydantic import ValidationError
 from ...core.graphs.graph_meta import GraphMeta
 from pydantic import BaseModel
@@ -17,6 +16,8 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, get_origin, get_args
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
+from ...dev.nodes.base import BaseNode
+
 
 def _ann_name(t: "type[Any] | Any") -> str:
     """Display name for an annotation. Models/scalars have __name__; generic
@@ -33,7 +34,7 @@ class Err:
     errors: list[str]
 
 class BaseBuilder(ABC):
-    def __init__(self, type_name:str, ref_check_func):
+    def __init__(self, type_name:str, ref_check_func, user_nodes_dict):
         self._nodes: dict[str, NodeDef] = {}
         self._edges: list[EdgeDef] = []
         self._bindings: dict[str, ResourceRef] = {}
@@ -44,6 +45,9 @@ class BaseBuilder(ABC):
         self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
         self._warnings: list[str] = []   # non-blocking findings collected during validate_with_errors (read by the API alongside errors)
         self._all_subgraph_defs: dict[str, SubgraphDef] = {}
+        self._nodes_dict: dict[str, type[BaseNode]] = user_nodes_dict
+    
+    
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
         self._nodes[id] = NodeDef(id=id, type=type, config=config)
@@ -80,7 +84,7 @@ class BaseBuilder(ABC):
         if nested_sub is None:
             raise SubgraphNotFoundError(sid)
 
-        sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding) # recursing now to find the actual mapping
+        sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
         sub_builder._edges = nested_sub.edges
         sub_builder._nodes = nested_sub.nodes
         sub_builder._all_subgraph_defs = subgraphs_dict
@@ -151,7 +155,7 @@ class BaseBuilder(ABC):
         for node_id, schema in self._map_type_dict.items():
             for edge_def in self._edges:
                 if edge_def.from_node_id == node_id: # find edge that exit from the subgraph ref
-                    if issubclass(resolve(self._nodes[edge_def.to_node_id].type), MapNode): # if the edge is a map node
+                    if issubclass(self.resolve_node(self._nodes[edge_def.to_node_id].type), MapNode): # if the edge is a map node
                         self._all_input_schemas[edge_def.to_node_id] = {"collection": Collection[schema], "subgraph": SubgraphReference}
                         self._all_output_schemas[edge_def.to_node_id] = {"collection": Collection[schema]}
                     else:
@@ -209,7 +213,7 @@ class BaseBuilder(ABC):
         ...
 
     def _validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
-        node_type = resolve(node_def.type)
+        node_type = self.resolve_node(node_def.type)
         declared = node_type.binding_kinds # these are the bindings that must be there
         effective_bindings = self._bindings | node_def.bindings
         for alias in declared: # looping through declared ensure that all bindings are there
@@ -247,9 +251,29 @@ class BaseBuilder(ABC):
                 except KeyError as e:
                     errors.append(str(e))
             
+    def resolve_node(self, type_name: str) -> type[BaseNode]:
+        # Exact match, else the "base_subgraph.{id}" convention resolves to its base
+        # class (mirrors registry.resolve). Looks up the frozen per-build catalog.
+        if type_name in self._nodes_dict:
+            return self._nodes_dict[type_name]
+        base = type_name.split(".", 1)[0]
+        if base in self._nodes_dict:
+            return self._nodes_dict[base]
+        raise KeyError(type_name)
 
-            
-
+    def _used_nodes(self) -> dict[str, type[BaseNode]]:
+        """The slice of the frozen node catalog this graph references — its own
+        nodes plus every (transitively nested) subgraph's — keyed as in the
+        catalog, so subgraph node types collapse to their 'base_subgraph' base.
+        Every type is known to resolve here: validate_with_errors checked first."""
+        used: dict[str, type[BaseNode]] = {}
+        node_defs = [*self._nodes.values()]
+        for sub in self._all_subgraph_defs.values():
+            node_defs.extend(sub.nodes.values())
+        for node_def in node_defs:
+            key = node_def.type if node_def.type in self._nodes_dict else node_def.type.split(".", 1)[0]
+            used[key] = self._nodes_dict[key]
+        return used
 
     def validate_with_errors(self, _seen: tuple[str, ...] = ()) -> tuple[str, str]:
         """
@@ -261,6 +285,16 @@ class BaseBuilder(ABC):
         when a nested subgraph is missing or forms a cycle. Those are hard errors, not
         validation findings — let them propagate; do NOT continue validating.
         """
+
+        errors = []
+        for node_id, node_def in self._nodes.items():
+            try:
+                self.resolve_node(node_def.type)
+            except KeyError:
+                errors.append(f"node '{node_id}' has unknown type '{node_def.type}'")
+
+        if errors:
+            return Err(errors=errors)
         
         match self._recursive_schema_population(_seen):
             case Err(err):
@@ -275,7 +309,7 @@ class BaseBuilder(ABC):
         for node_id, node_def in self._nodes.items():
             self._validate_node_bindings(node_def, errors)
 
-            node_class = resolve(node_def.type)            
+            node_class = self.resolve_node(node_def.type)            
             input_port_contracts = self._all_input_schemas[node_id]
             output_slot_contracts = self._all_output_schemas[node_id]
 

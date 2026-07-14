@@ -16,7 +16,6 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..activities.node_runner import node_runner
     from ..activities.file_cleanup import cleanup_run_files
-    from ..nodes.registry import resolve
     from ..dev.nodes.core.loop import BaseLoopNode
     from ..dev.nodes.special.user_input import BaseUserInputNode
     from ..dev.nodes.core.sink import BaseSinkNode
@@ -26,19 +25,23 @@ with workflow.unsafe.imports_passed_through():
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
     from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
+    from ..dev.nodes.base import BaseNode
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
 # workflows. The single @workflow.run lives on run() below and is inherited.
 class BaseExecutor(ABC):
 
     def __init__(self):
+        # NODES
+        self.nodes: dict[str, type[BaseNode]] = {}
+
         # QUERIES
         self._soft_paused = False
         self._force_paused = False
         self._completed_tasks = 0
         self._pending: dict[asyncio.Task, NodeDef] = {} # running tasks → their node
         self._completed_node_ids: set[str] = set() # list of completed node ids
-        
+
         # LOOP
         self._loop_run_count : dict[str, int] = {} # maps loop node id to its run count
         self._loop_node_ids : set[str] = set()
@@ -70,7 +73,16 @@ class BaseExecutor(ABC):
         # resources
         self._graph_global_resources: dict[str, ResourceRef]
 
-       
+
+    def resolve(self, type_name: str) -> type[BaseNode]:
+        # Exact match, else the "base_subgraph.{id}" convention resolves to its base
+        # class (mirrors registry.resolve). Looks up the frozen per-build catalog.
+        if type_name in self.nodes:
+            return self.nodes[type_name]
+        base = type_name.split(".", 1)[0]
+        if base in self.nodes:
+            return self.nodes[base]
+        raise KeyError(type_name)
 
     @workflow.query
     def completed_tasks(self):
@@ -156,27 +168,27 @@ class BaseExecutor(ABC):
     def _initialize_all_dicts(self, graph_def: GraphDef):
         self._loop_node_ids : set[str] = {
             l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
-            if issubclass(resolve(l_node_def.type), BaseLoopNode)
+            if issubclass(self.resolve(l_node_def.type), BaseLoopNode)
         }
 
         self._user_input_ids : set[str] = {
             u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
-            if issubclass(resolve(u_node_def.type), BaseUserInputNode)
+            if issubclass(self.resolve(u_node_def.type), BaseUserInputNode)
         }
 
         self._sink_node_ids : set[str] = {
             s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
-            if issubclass(resolve(s_node_def.type), BaseSinkNode)
+            if issubclass(self.resolve(s_node_def.type), BaseSinkNode)
         }
 
         self._subgraph_node_ids: set[str] = {
             s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
-            if issubclass(resolve(s_node_def.type), BaseSubgraphNode)
+            if issubclass(self.resolve(s_node_def.type), BaseSubgraphNode)
         }
 
         self._map_node_ids: set[str] = {
             m_node_id for m_node_id, m_node_def in graph_def.nodes.items()
-            if issubclass(resolve(m_node_def.type), MapNode)
+            if issubclass(self.resolve(m_node_def.type), MapNode)
         }
 
         for id in self._loop_node_ids:
@@ -238,6 +250,7 @@ class BaseExecutor(ABC):
         child_workflow_input = SubgraphExecutorInput(
             graph_def = self._subgraphs_dict[node_def.config["subgraph_id"]],
             user_id=self._user_id,
+            nodes_dict=self.nodes,
             subgraph_inputs=inputs[node_def.id],
             subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
@@ -280,6 +293,7 @@ class BaseExecutor(ABC):
                 arg=SubgraphExecutorInput(
                     graph_def=sub_def,
                     user_id=self._user_id,
+                    nodes_dict= self.nodes,
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
                     subgraph_dict=self._subgraphs_dict,
                     graph_root_node_id=node_def.id,
@@ -321,6 +335,7 @@ class BaseExecutor(ABC):
                 payload = RunnerInput(
                     node_def=node_def,
                     input = inputs[node_def.id],
+                    class_type= self.resolve(node_def.type),
                     extra_bindings = self._graph_global_resources,
                     run_id=self._run_id,
                     loop_count = self._loop_run_count.get(node_def.id, None),
@@ -416,8 +431,11 @@ class BaseExecutor(ABC):
             ) -> dict:
         ready: list[NodeDef] = []
         inputs: dict[str, dict] = {}
+        
         _def =  workflow_input.graph_def
         self._subgraphs_dict = workflow_input.subgraph_dict
+        self.nodes = workflow_input.nodes_dict
+
         self._initialize_fields(workflow_input)
         await self._initialize_inputs(
             inputs=inputs,

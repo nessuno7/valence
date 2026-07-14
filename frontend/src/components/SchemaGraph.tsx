@@ -146,7 +146,7 @@ function DependencyGraph() {
       setEdges([]);
       return;
     }
-    const built = buildGraph(catalog, list, selectedId, invalid, errorName);
+    const built = buildGraph(catalog, list, selectedId, Object.keys(invalid), errorName);
     setNodes((prev) => {
       const pos = new Map(prev.map((n) => [n.id, n.position]));
       return built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));

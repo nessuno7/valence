@@ -23,6 +23,7 @@ from app.db.repositories.resources import cloud_services as repo
 from app.workflow_engine.bindings import cloud_store          # imported → registers the s3 checks
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder
+from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.core.binding import (
     DEFAULT_S3_ID,
     DEFAULT_S3_REF,
@@ -145,7 +146,7 @@ def _parent_warnings(child, *, parent_bindings, node_bindings=None, sid="child-i
     """Validate a parent graph that contains a single subgraph node pointing at
     `child`, and return the warnings the builder collected."""
     lookup = lambda s: child if s == sid else None                       # noqa: E731
-    b = GraphBuilder(lookup, all_refs_valid).add_node(
+    b = GraphBuilder(lookup, all_refs_valid, _registry).add_node(
         "sg", "base_subgraph", config={"subgraph_id": sid}
     )
     if node_bindings:
@@ -207,7 +208,7 @@ def test_nested_subgraph_store_conflict_propagates_to_top():
     )
     lookup = lambda s: {"child-id": child, "grandchild-id": grandchild}.get(s)   # noqa: E731
 
-    b = GraphBuilder(lookup, all_refs_valid).add_node(
+    b = GraphBuilder(lookup, all_refs_valid, _registry).add_node(
         "sg", "base_subgraph", config={"subgraph_id": "child-id"}
     )
     b._bindings = default_binding_pool({})
@@ -221,7 +222,7 @@ def test_nested_subgraph_store_conflict_propagates_to_top():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _file_graph_warnings(*, graph_bindings, sink_bindings=None) -> list[str]:
-    b = GraphBuilder(no_subgraph_lookup, all_refs_valid)
+    b = GraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
     b._nodes = {
         "t": NodeDef(id="t", type="v1_file_trigger"),
         "sink": NodeDef(id="sink", type="v1_file_head_sink", bindings=sink_bindings or {}),

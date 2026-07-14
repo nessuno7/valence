@@ -12,6 +12,7 @@ from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, E
 from app.db.repositories.subgraphs import get_subgraph_def
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.core.binding import default_binding_pool
+from app.workflow_engine.nodes.materialize import build_nodes_dict
 
 router = APIRouter(prefix="/graphs", tags=["graphs"])
 
@@ -26,7 +27,7 @@ def _validate(b: GraphBuilder) -> tuple[list[str], list[str]]:
 
 
 def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_ID) -> tuple[bool, list[str], list[str]]:
-    b = GraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
+    b = GraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id), user_nodes_dict=build_nodes_dict(db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime graph_executor
@@ -70,14 +71,14 @@ def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db
     # set. Done only here on save, so the pruned edges are persisted and every later
     # read (GET, start_run) sees them. prune_dead_edges is a no-op when validation
     # short-circuited on a cycle / missing subgraph, so a hard error never prunes.
-    b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
+    b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID), user_nodes_dict=build_nodes_dict(db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime graph_executor
     validation_errors, warnings = _validate(b)
     if b.prune_dead_edges():
         graph_def.edges = b._edges
-        b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
+        b = GraphBuilder(func=partial(get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID), user_nodes_dict=build_nodes_dict(db, user_id=MOCK_USER_ID))
         b._nodes = graph_def.nodes
         b._edges = graph_def.edges
         validation_errors, warnings = _validate(b)

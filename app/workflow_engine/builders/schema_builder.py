@@ -122,40 +122,52 @@ class SchemaBuilder():
         else:
             return Ok()
         
+    def collect_broken(self) -> dict[str, list[str]]:
+        """One graph walk that flags every schema in the namespace that doesn't
+        build, mapping each to its errors: a bad spec or unknown ref in its own
+        fields, a (transitive) dependency on such a schema, or membership in a
+        reference cycle. A schema absent from the result builds cleanly. Populates
+        self.G (edges point dependency → dependent). This is the single source of
+        truth for schema validity — get_correct_schemas and GET /schemas/validate
+        both derive from it, so there's one walk instead of one-per-schema."""
+        self.G = nx.DiGraph()
+        broken: dict[str, list[str]] = {}
+
+        # 1 — own spec / unknown-ref errors, building dependency edges as we go.
+        for schema_name, fields in self.schemas_dict.items():
+            self.G.add_node(schema_name)
+            errs: list[str] = []
+            for spec in fields.values():
+                is_model, field_name = self.is_base_model(spec, errs)
+                if is_model and field_name not in self.schemas_dict:
+                    errs.append(f"schema '{schema_name}' references unknown type '{field_name}'")
+                elif is_model:
+                    self.G.add_edge(field_name, schema_name)
+            if errs:
+                broken[schema_name] = errs
+
+        # 2 — cascade: anything (transitively) depending on a self-broken schema
+        #     can't build either. (Cycles are handled next and don't cascade —
+        #     matching validate_single_schema, which flags only cycle members.)
+        for name in set(broken):
+            for dep in nx.descendants(self.G, name):
+                broken.setdefault(dep, []).append(f"depends on invalid schema '{name}'")
+
+        # 3 — cycles: reuse cycle_through (SCC-based) to flag each cycle member.
+        for name in self.schemas_dict:
+            if name not in broken:
+                msg = self.cycle_through(name)
+                if msg is not None:
+                    broken[name] = [msg]
+
+        return broken
+
     def get_correct_schemas(self) -> tuple[list[str], list[str]]:
-        self.G = nx.DiGraph() # creating the digraph object
-
-        broken_schemas: set[str] = set()
-
-        # find all the brokne nodes
-        for schema_name, fields in self.schemas_dict.items():    # each value is a schema and schema name
-            self.G.add_node(schema_name)                         # add the name which shoudl be unique (the name is what it used as other fields)
-            for field in fields:    # all the other fields, some can be scalars
-                errors = []
-                is_model, field_name = self.is_base_model(fields[field], errors) # this ensures is its is a lsit of basemodel, it return the inner model
-                if errors:
-                    broken_schemas.add(schema_name)
-                if is_model:            # dict contanis direct ref to othe models only — no recursion
-                    if field_name not in self.schemas_dict:
-                        broken_schemas.add(schema_name)                        
-                    else:
-                        self.G.add_edge(field_name, schema_name)
-        
-        # remove all the children of broken nodes
-        
-        for schema_name in list(broken_schemas):
-            broken_schemas |= nx.descendants(self.G, schema_name)
-
-
-        # find all the nodes in cycles
-        for schema_name in self.schemas_dict:
-            if schema_name not in broken_schemas:
-                if self.cycle_through(schema_name) is not None:
-                    broken_schemas.add(schema_name)
-
-        # return all schemas that are not broken
-        valid = {k: v for k, v in self.schemas_dict.items() if k not in broken_schemas}
-        return list(nx.topological_sort(self.G.subgraph(valid))), list(broken_schemas)
+        # Valid schemas in dependency order (for materialization), plus the broken
+        # names. Derived from the single collect_broken walk (populates self.G).
+        broken = self.collect_broken()
+        valid = {k for k in self.schemas_dict if k not in broken}
+        return list(nx.topological_sort(self.G.subgraph(valid))), list(broken)
 
 
     def get_declaration_order(self) -> list[str]: # Raises NetworkXUnfeasible if the graph has cycles.

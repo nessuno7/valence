@@ -24,6 +24,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.workflow_engine.bindings import db as db_binding
 from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.core.binding import ResourceRef
 from app.workflow_engine.nodes.registry import resolve
 from tests.helpers import no_subgraph_lookup, all_refs_valid
@@ -46,7 +47,7 @@ def _db_bindings() -> dict[str, ResourceRef]:
 def test_double_db_bind_graph_validates():
     """Reconstruct the saved graph (exact node ids / config / edges / bindings) and
     assert the builder accepts it."""
-    b = GraphBuilder(no_subgraph_lookup, all_refs_valid)
+    b = GraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
     (
         b.add_node("trigger_2_l19u", "v1_string_trigger", config={"sentence": "sprocket"})
         .add_node("trigger_3_c0ck", "v1_string_trigger", config={"sentence": "nuts"})

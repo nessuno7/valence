@@ -121,7 +121,9 @@ caso reale:
 
     TODO: in matyerialzie.py if needed will have to chnage the model uplaod from my current version
 
-   
+   FIX EXTRA UNSUSED BINGIN INPUT BETWEEN nodes -> self._graph_global_resources
+   sme with all_bindigns inside SubgraqphexecutroInput
+
 22- v2 make bindings either greedy or lazy:
     greedy: 
 

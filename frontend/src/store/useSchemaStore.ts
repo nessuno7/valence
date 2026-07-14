@@ -2,12 +2,12 @@ import { create } from "zustand";
 import {
   createSchema,
   deleteSchema,
-  getInvalidSchemas,
   getSchema,
   getSchemaTypes,
   listSchemas,
   toApiError,
   updateSchema,
+  validateSchemas,
 } from "../api/client";
 import type {
   SchemaCatalog,
@@ -24,10 +24,10 @@ import { useContractStore } from "./useContractStore";
 type SchemaStore = {
   list: SchemaListItem[];
   catalog: SchemaCatalog | null;
-  // Names of schemas flagged red. Rebuilt wholesale by "Validate all"
-  // (validateAll) and after a delete (remove) — but never on plain save/load,
-  // which only reconcile the single saved schema's own flag (see save).
-  invalid: string[];
+  // Broken schema name → its errors, flagged red. Rebuilt wholesale by "Validate
+  // all" (validateAll) and after a delete (remove) — but never on plain
+  // save/load, which only reconcile the single saved schema's own flag (see save).
+  invalid: Record<string, string[]>;
   // Name of the schema whose last save/update threw (422 unknown ref / 409 clash),
   // flagged red alongside `invalid`. Cleared on the next successful save.
   errorName: string | null;
@@ -41,7 +41,7 @@ type SchemaStore = {
   // Deliberately does NOT re-run the global validity scan.
   refresh: () => Promise<void>;
   // Explicit whole-graph check (the "Validate all" button) — the only thing that
-  // rebuilds `invalid` from scratch via GET /schemas/invalid.
+  // rebuilds `invalid` from scratch via GET /schemas/validate.
   validateAll: () => Promise<void>;
   // Select a schema to edit (loads its detail), or null for a new draft.
   select: (id: string | null) => Promise<void>;
@@ -54,7 +54,7 @@ type SchemaStore = {
 export const useSchemaStore = create<SchemaStore>((set, get) => ({
   list: [],
   catalog: null,
-  invalid: [],
+  invalid: {},
   errorName: null,
   validating: false,
   selectedId: null,
@@ -75,7 +75,7 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
   validateAll: async () => {
     set({ validating: true });
     try {
-      set({ invalid: await getInvalidSchemas() });
+      set({ invalid: (await validateSchemas()).invalid });
     } catch (e) {
       set({ error: toApiError(e).message });
     } finally {
@@ -109,8 +109,9 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
       // still flags red; a now-valid one clears. Editing a base type can silently
       // break dependents; those surface on the next Validate all.
       set((s) => {
-        const invalid = s.invalid.filter((n) => n !== res.name);
-        if (!res.valid) invalid.push(res.name);
+        const invalid = { ...s.invalid };
+        if (res.valid) delete invalid[res.name];
+        else invalid[res.name] = res.validation_errors;
         return { invalid, errorName: null };
       });
       await get().refresh();

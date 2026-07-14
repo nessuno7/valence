@@ -214,7 +214,7 @@ def test_delete_schema_strands_dependent(live, track):
 
     assert live.delete(f"/schemas/{base_id}").status_code == 204
 
-    assert dep in set(live.get("/schemas/invalid").json()["invalid"])
+    assert dep in live.get("/schemas/validate").json()["invalid"]
     got = live.get(f"/schemas/{dep_id}").json()
     assert got["valid"] is False
     assert got["validation_errors"]
@@ -236,4 +236,4 @@ def test_validate_all_reports_cross_schema_cycle(live, track):
     assert r.status_code == 200
     body = r.json()
     assert body["valid"] is False
-    assert any("circular" in e for e in body["validation_errors"])
+    assert any("circular" in e for errs in body["invalid"].values() for e in errs)

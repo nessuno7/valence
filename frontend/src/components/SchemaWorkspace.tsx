@@ -30,9 +30,9 @@ export default function SchemaWorkspace() {
         >
           {validating ? "Validating…" : "Validate all"}
         </button>
-        {invalid.length > 0 && (
+        {Object.keys(invalid).length > 0 && (
           <div className="schema-invalid-count">
-            {invalid.length} invalid schema{invalid.length === 1 ? "" : "s"}
+            {Object.keys(invalid).length} invalid schema{Object.keys(invalid).length === 1 ? "" : "s"}
           </div>
         )}
         {error && <div className="error-banner">{error}</div>}
@@ -41,7 +41,7 @@ export default function SchemaWorkspace() {
           {list.map((s) => (
             <li key={s.id}>
               <button
-                className={`schema-list-item${selectedId === s.id ? " active" : ""}${invalid.includes(s.name) ? " invalid" : ""}`}
+                className={`schema-list-item${selectedId === s.id ? " active" : ""}${s.name in invalid ? " invalid" : ""}`}
                 onClick={() => select(s.id)}
               >
                 {s.name}

@@ -19,6 +19,7 @@ Node contracts used (see schemas/common_contracts.py):
 import pytest
 
 from app.workflow_engine.builders.graphs.subgraph_builder import SubgraphBuilder, Ok, Err
+from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder
 from app.workflow_engine.core.graphs.subgraph_def import (
     SubgraphDef,
@@ -53,7 +54,7 @@ def test_unconnected_ports_become_external_boundary():
     # A lone processor is a VALID subgraph: its unconnected port/slot are exposed
     # as the subgraph's external boundary (this is the key difference from a graph,
     # which would reject the same shape as "unconnected").
-    res = SubgraphBuilder(no_subgraph_lookup, all_refs_valid).add_node("p1", "v1_proc_1").validate_with_errors()
+    res = SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry).add_node("p1", "v1_proc_1").validate_with_errors()
     assert isinstance(res, Ok), _errs(res)
     assert "p1.default" in res.schema.external_input_ports
     assert "p1.default" in res.schema.external_output_slots
@@ -62,7 +63,7 @@ def test_unconnected_ports_become_external_boundary():
 def test_internal_trigger_to_sink_has_no_boundary():
     # Fully self-contained: trigger drives a sink, nothing crosses the boundary.
     res = (
-        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
         .add_node("t1", "v1_trigger_1")
         .add_node("sink", "v1_sink")
         .add_edge("t1", "default", "sink", "default")
@@ -75,7 +76,7 @@ def test_internal_trigger_to_sink_has_no_boundary():
 
 def test_schema_mismatch_on_internal_edge():
     res = (
-        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
         .add_node("t1", "v1_trigger_1")     # outputs TriggerOutput
         .add_node("p2", "v1_proc_2")        # expects Collection[IntBox]
         .add_edge("t1", "default", "p2", "default")
@@ -88,7 +89,7 @@ def test_schema_mismatch_on_internal_edge():
 
 def test_invalid_input_port():
     res = (
-        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
         .add_node("t1", "v1_trigger_1")
         .add_node("p1", "v1_proc_1")
         .add_edge("t1", "default", "p1", "wrong_port")
@@ -100,7 +101,7 @@ def test_invalid_input_port():
 
 def test_invalid_output_slot():
     res = (
-        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
         .add_node("t1", "v1_trigger_1")
         .add_node("sink", "v1_sink")
         .add_edge("t1", "bad_slot", "sink", "default")
@@ -113,7 +114,7 @@ def test_invalid_output_slot():
 def test_config_invalid_inside_subgraph():
     # gate requires { condition }; empty config fails model_validate
     res = (
-        SubgraphBuilder(no_subgraph_lookup, all_refs_valid)
+        SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
         .add_node("g1", "v1_gate", config={})
         .validate_with_errors()
     )
@@ -124,7 +125,7 @@ def test_config_invalid_inside_subgraph():
 
 def test_empty_subgraph_has_no_start_or_output():
     # Nothing can start it and nothing leaves it → both boundary guards fire.
-    res = SubgraphBuilder(no_subgraph_lookup, all_refs_valid).validate_with_errors()
+    res = SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry).validate_with_errors()
     assert isinstance(res, Err)
     assert _has(res, "no trigger or external start")
     assert _has(res, "no sink or external output")
@@ -136,14 +137,14 @@ def test_empty_subgraph_has_no_start_or_output():
 
 def _child_with_boundary() -> SubgraphDef:
     # proc_1 with nothing wired → external in/out "c.default"
-    return SubgraphBuilder(no_subgraph_lookup, all_refs_valid).add_node("c", "v1_proc_1").build()
+    return SubgraphBuilder(no_subgraph_lookup, all_refs_valid, _registry).add_node("c", "v1_proc_1").build()
 
 
 def test_nested_subgraph_exposes_child_ports():
     child = _child_with_boundary()
     lookup = lambda sid: child if sid == "child-id" else None
     res = (
-        SubgraphBuilder(lookup, all_refs_valid)
+        SubgraphBuilder(lookup, all_refs_valid, _registry)
         .add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
         .validate_with_errors()
     )
@@ -155,7 +156,7 @@ def test_nested_subgraph_exposes_child_ports():
 
 def test_direct_self_reference_raises_cycle():
     # subgraph_id already on the ancestor path → cycle, raised before any lookup
-    b = SubgraphBuilder(lambda sid: None, all_refs_valid).add_node(
+    b = SubgraphBuilder(lambda sid: None, all_refs_valid, _registry).add_node(
         "sg1", "base_subgraph", config={"subgraph_id": "X"}
     )
     with pytest.raises(SubgraphCycleError):
@@ -163,7 +164,7 @@ def test_direct_self_reference_raises_cycle():
 
 
 def test_missing_subgraph_raises_not_found():
-    b = SubgraphBuilder(lambda sid: None, all_refs_valid).add_node(
+    b = SubgraphBuilder(lambda sid: None, all_refs_valid, _registry).add_node(
         "sg1", "base_subgraph", config={"subgraph_id": "missing"}
     )
     with pytest.raises(SubgraphNotFoundError):
@@ -178,7 +179,7 @@ def test_graph_with_subgraph_node_is_valid():
     child = _child_with_boundary()
     lookup = lambda sid: child if sid == "child-id" else None
     g = (
-        GraphBuilder(lookup, all_refs_valid)
+        GraphBuilder(lookup, all_refs_valid, _registry)
         .add_node("t1", "v1_trigger_1")
         .add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
         .add_node("sink", "v1_sink")
@@ -197,13 +198,13 @@ def test_graph_surfaces_subgraph_cycle_as_error():
         resources={},
     )
     lookup = lambda sid: self_ref if sid == "child-id" else None
-    g = GraphBuilder(lookup, all_refs_valid).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
+    g = GraphBuilder(lookup, all_refs_valid, _registry).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
     errors = _errs(g.validate_with_errors())
     assert any("Subgraph cycle" in e for e in errors), errors
 
 
 def test_graph_surfaces_missing_subgraph_as_error():
-    g = GraphBuilder(lambda sid: None, all_refs_valid).add_node(
+    g = GraphBuilder(lambda sid: None, all_refs_valid, _registry).add_node(
         "sg", "base_subgraph", config={"subgraph_id": "gone"}
     )
     errors = _errs(g.validate_with_errors())

@@ -14,13 +14,13 @@ from app.workflow_engine.builders.file_seeding import seed_graph
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
-
+from app.workflow_engine.nodes.materialize import build_nodes_dict
 
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
 
 def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> tuple[OkSubgraph | Err, list[str]]:
-    b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id))
+    b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id), user_nodes_dict=build_nodes_dict(db, user_id=user_id))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime

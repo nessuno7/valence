@@ -24,6 +24,7 @@ from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
+from app.workflow_engine.nodes.materialize import build_nodes_dict
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -120,8 +121,6 @@ async def _terminal_outcome(handle, status_enum) -> dict:
     return _terminal_payload("failed", f"Unexpected workflow status: {status_enum}")
 
 
-
-
 async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str) -> dict:
     # 1. Cached terminal outcome → serve from DB, never touch Temporal again.
     run = workflow_runs.get_run(db, user_id=user_id, workflow_id=workflow_id)
@@ -173,7 +172,7 @@ async def start_run(
     # land in the same store the nodes will read/write.
     store = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
-    b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID))
+    b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID), user_nodes_dict=build_nodes_dict(db, user_id=MOCK_USER_ID))
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # inject platform defaults, mirroring the runtime executor + save-time validation
@@ -183,8 +182,9 @@ async def start_run(
     match result:
         case Err(err):
             errors = err
-        case OkGraph(all_subgraphs):
+        case OkGraph(all_subgraphs, all_nodes):
             subgraph_dict = all_subgraphs
+            nodes_dict = all_nodes
     
 
     try:
@@ -221,7 +221,7 @@ async def start_run(
 
     handle = await _get_client(request).start_workflow(
         GraphExecutor.run,
-        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict),
+        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict, nodes_dict=nodes_dict), # TODO: add this to executor 
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),

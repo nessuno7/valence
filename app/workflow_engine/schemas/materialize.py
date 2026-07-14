@@ -1,4 +1,4 @@
-from app.db.session import SessionLocal
+from sqlalchemy.orm import Session
 from pydantic import BaseModel, create_model
 from app.db.repositories.schemas import get_schemas_dict, collection_schema_version
 from ..builders.schema_builder import SchemaBuilder
@@ -32,12 +32,11 @@ def build_models(defs: dict[str, dict], user_id) -> dict[str, type[BaseModel]]:
 
 _schema_cache_version: dict[str, tuple] = {}
 
-def user_models(user_id: str) -> dict[str, type[BaseModel]]:
-    with SessionLocal() as db:
-        version = collection_schema_version(db, user_id=user_id)
-        if _schema_cache_version.get(user_id) == version and user_id in _schema_basemodel_cache:
-            return _schema_basemodel_cache[user_id]
-        defs = get_schemas_dict(db, user_id=user_id)
+def user_models(db: Session, user_id: str) -> dict[str, type[BaseModel]]:
+    version = collection_schema_version(db, user_id=user_id)
+    if _schema_cache_version.get(user_id) == version and user_id in _schema_basemodel_cache:
+        return _schema_basemodel_cache[user_id]
+    defs = get_schemas_dict(db, user_id=user_id)
     models = build_models(defs, user_id)
     _schema_cache_version[user_id] = version
     return models
