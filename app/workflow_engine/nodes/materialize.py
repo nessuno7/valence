@@ -7,6 +7,8 @@ from app.db.repositories.contracts import collection_contract_version as contrac
 from app.db.repositories.schemas import collection_schema_version as schema_version
 from .registry import resolve_type
 from .registry import _registry
+from ..contracts.materialize import build_contract
+
 
 _user_node_cache: dict[str, dict[str, type[BaseNode]]] = {}  # {user_id: {name: node class}}
 
@@ -57,3 +59,21 @@ def build_nodes_dict(db: Session, user_id) -> dict[str, type[BaseNode]]:
     # Frozen per-build node catalog: dev registry + the user's materialized nodes.
     # Names are unique across dev/user (enforced at create), so neither shadows.
     return _registry | user_nodes(db, user_id)
+
+
+def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) -> type[BaseNode]:
+
+    type_ = node_dict["type"]
+    contract_name = node_dict["contract"]
+
+    # A user node may reference a dev contract by name: reuse the canonical one,
+    # don't rebuild it (contract_def is None in that case).
+    if contract_name in dev_contracts:
+        contract_obj = dev_contracts[contract_name]
+    else:
+        contract_obj = build_contract(contract_name, contract_def, schemas)
+
+    # Only the contract is user-supplied; the rest (binding_kinds, config_labels,
+    # execute, check_structure…) inherits from the base type.
+    return type(f"{name}", (resolve_type(type_),), {"contract": contract_obj})
+   

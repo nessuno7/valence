@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.db.session import get_db
-from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type
+from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type, _type_registry
 from app.api.deps import MOCK_USER_ID
 from app.db.repositories import user_nodes as repo
 from app.workflow_engine.contracts.materialize import user_contracts
@@ -82,6 +82,14 @@ def list_node(db: Session = Depends(get_db)):
     rows = repo.list_all_nodes(db, user_id=MOCK_USER_ID)
     return [{"id": r.id, "name": r.name, "updated_at": r.updated_at} for r in rows]
 
+
+
+@router.get("/base-types")
+def list_base_types():
+    # Base node classes a user may pick when creating a node (the @register_type
+    # families). Read-only, static — the form's `type` dropdown reads this. Defined
+    # before /{node_id} so the literal path isn't captured as a node id.
+    return sorted(_type_registry.keys())
 
 
 @router.get("/validate")

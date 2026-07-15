@@ -17,6 +17,7 @@ export default function ContractWorkspace() {
   const selectUser = useContractStore((s) => s.selectUser);
   const selectDev = useContractStore((s) => s.selectDev);
   const validateAll = useContractStore((s) => s.validateAll);
+  const refresh = useContractStore((s) => s.refresh);
 
   const invalidCount = Object.keys(invalid).length;
 
@@ -25,9 +26,14 @@ export default function ContractWorkspace() {
       <aside className="schema-list-pane">
         <div className="schema-list-head">
           <h2 className="palette-title">Contracts</h2>
-          <button className="secondary" onClick={selectNew}>
-            + New
-          </button>
+          <div className="schema-list-actions">
+            <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
+              ↻
+            </button>
+            <button className="secondary" onClick={selectNew}>
+              + New
+            </button>
+          </div>
         </div>
         <button className="schema-validate-btn" onClick={() => validateAll()} disabled={validating}>
           {validating ? "Validating…" : "Validate all"}

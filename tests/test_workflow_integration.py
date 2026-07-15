@@ -1,6 +1,5 @@
 import time
 from pathlib import Path
-import pytest
 import httpx
 from tests.helpers import (
     build_v1_example,
@@ -10,151 +9,26 @@ from tests.helpers import (
     build_v1_two_user_inputs,
     build_v1_loop_with_user_input,
 )
-
-BASE_URL = "http://localhost:8000"
-POLL_INTERVAL = 1
-POLL_TIMEOUT  = 60
-LOOP_POLL_TIMEOUT = 180  # nested loops do more iterations, give them more headroom
-
-
-def _app_reachable() -> bool:
-    try:
-        httpx.get(f"{BASE_URL}/health", timeout=2).raise_for_status()
-        return True
-    except Exception:
-        return False
-
-
-skip_if_offline = pytest.mark.skipif(
-    not _app_reachable(),
-    reason="FastAPI app not reachable — start the stack before running integration tests",
+from tests.live import (
+    BASE_URL,
+    POLL_INTERVAL,
+    POLL_TIMEOUT,
+    LOOP_POLL_TIMEOUT,
+    skip_if_offline,
+    create_graph_from as _create_graph_from,
+    create_graph_payload as _create_graph_payload,
+    start_run as _start_run,
+    get_status as _get_status,
+    provide_input as _provide_input,
+    poll_for_status as _poll_for_status,
+    poll_for_phase as _poll_for_phase,
+    poll_for_awaiting as _poll_for_awaiting,
+    poll_for_awaiting_value as _poll_for_awaiting_value,
 )
-
-
-# Workflows started during the current test. _start_run appends here; the
-# autouse fixture below terminates them all in teardown so no run is left
-# RUNNING on Temporal (loop/user-input tests in particular park indefinitely).
-_started_workflows: list[str] = []
-
-
-@pytest.fixture(autouse=True)
-def _terminate_started_workflows():
-    _started_workflows.clear()
-    yield
-    for workflow_id in _started_workflows:
-        try:
-            # Forceful terminate (no-ops server-side if the run already closed).
-            httpx.post(f"{BASE_URL}/runs/{workflow_id}/terminate", timeout=10)
-        except Exception:
-            pass  # best-effort cleanup — never fail a test on teardown
-    _started_workflows.clear()
 
 
 def _create_graph() -> str:
     return _create_graph_from(build_v1_example(), "v1_example")
-
-
-def _create_graph_from(graph_def, name: str) -> str:
-    dumped = graph_def.model_dump()
-    payload = {"name": name, "nodes": dumped["nodes"], "edges": dumped["edges"]}
-    r = httpx.post(f"{BASE_URL}/graphs/", json=payload, timeout=10)
-    assert r.status_code == 201, r.text
-    return r.json()["id"]
-
-
-def _create_graph_payload(payload: dict) -> str:
-    # Create a graph straight from a raw API payload (used for graphs that embed a
-    # subgraph node, which the GraphBuilder helpers don't construct).
-    r = httpx.post(f"{BASE_URL}/graphs/", json=payload, timeout=10)
-    assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["valid"] is True, f"graph not valid: {body['validation_errors']}"
-    return body["id"]
-
-
-def _start_run(graph_id: str) -> str:
-    r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", timeout=10)
-    assert r.status_code == 201, r.text
-    workflow_id = r.json()["workflow_id"]
-    _started_workflows.append(workflow_id)  # tracked for teardown termination
-    return workflow_id
-
-
-def _get_status(workflow_id: str) -> dict:
-    # Endpoint now returns {phase, pending, completed, message}
-    r = httpx.get(f"{BASE_URL}/runs/{workflow_id}/status", timeout=10)
-    assert r.status_code == 200, r.text
-    return r.json()
-
-
-def _poll_for_status(workflow_id: str, expected: str, timeout: int = POLL_TIMEOUT) -> dict:
-    # `expected` is matched against the human-readable `message` field — keeps
-    # existing call sites ("RUNNING", "SOFT PAUS", "FORCE PAUSED", "COMPLETED")
-    # working without changes.
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        status = _get_status(workflow_id)
-        if expected in status["message"]:
-            return status
-        time.sleep(POLL_INTERVAL)
-    pytest.fail(
-        f"Timed out waiting for '{expected}', last status: {_get_status(workflow_id)['message']}"
-    )
-
-
-def _poll_for_awaiting(workflow_id: str, node_id: str, timeout: int = POLL_TIMEOUT) -> dict:
-    # Wait until `node_id` shows up in the status' awaiting_input map.
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        status = _get_status(workflow_id)
-        if node_id in (status.get("awaiting_input") or {}):
-            return status
-        time.sleep(POLL_INTERVAL)
-    pytest.fail(
-        f"Timed out waiting for node '{node_id}' to await input, "
-        f"last awaiting_input: {_get_status(workflow_id).get('awaiting_input')}"
-    )
-
-
-def _provide_input(workflow_id: str, node_id: str, value: dict):
-    r = httpx.post(
-        f"{BASE_URL}/runs/{workflow_id}/input",
-        json={"node_id": node_id, "value": value},
-        timeout=10,
-    )
-    return r
-
-
-def _poll_for_awaiting_value(workflow_id: str, node_id: str, expected: dict,
-                             timeout: int = POLL_TIMEOUT) -> dict:
-    # Wait until `node_id`'s awaiting payload equals `expected`. After an invalid
-    # submission the workflow echoes the rejected value back into awaiting_input,
-    # so this lets the test confirm a submission was consumed before sending the
-    # next one — without it, rapid signals could collapse into a single attempt.
-    # awaiting_input[node_id] is an envelope {"incoming", "node_type"}; the rejected
-    # value lands in `incoming`, so compare against that (not the whole envelope).
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        status = _get_status(workflow_id)
-        if (status.get("awaiting_input") or {}).get(node_id, {}).get("incoming") == expected:
-            return status
-        time.sleep(POLL_INTERVAL)
-    pytest.fail(
-        f"Timed out waiting for awaiting_input['{node_id}'] == {expected}, "
-        f"last: {(_get_status(workflow_id).get('awaiting_input') or {}).get(node_id)}"
-    )
-
-
-def _poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) -> dict:
-    # Wait until the run reaches a given terminal/live `phase` (e.g. "failed").
-    deadline = time.time() + timeout
-    last = None
-    while time.time() < deadline:
-        last = _get_status(workflow_id)
-        if last.get("phase") == phase:
-            return last
-        time.sleep(POLL_INTERVAL)
-    pytest.fail(f"Timed out waiting for phase '{phase}', last status: {last}")
 
 
 @skip_if_offline

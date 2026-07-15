@@ -12,6 +12,19 @@ from app.db.models import Base
 from app.db.session import get_db
 from app.main import app
 from app.workflow_engine.engine.graph_executor import GraphExecutor
+from tests import live
+
+
+@pytest.fixture(autouse=True)
+def _terminate_started_workflows():
+    # Live integration tests append every run they start to live.started_workflows;
+    # terminate them all in teardown so none is left RUNNING on Temporal (loop /
+    # user-input runs park indefinitely). A no-op for unit tests (list stays empty).
+    live.started_workflows.clear()
+    yield
+    for workflow_id in live.started_workflows:
+        live.terminate_run(workflow_id)
+    live.started_workflows.clear()
 
 
 @pytest.fixture

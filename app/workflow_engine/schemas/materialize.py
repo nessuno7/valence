@@ -57,3 +57,32 @@ def resolve_schema(spec, user_id = None) -> type[Any]:
     # container: {"container": "Collection", "arg": <spec>}
     container = CONTAINERS[spec["container"]]
     return container[resolve_schema(spec["arg"], user_id=user_id)]
+
+
+# recursive single schema build. `built` memoizes name -> model across the whole
+# frozen build so every reference to a schema shares one object (edge validation
+# is identity-based). Dev schemas come from _schema_registry and are already canonical.
+def single_build_helper(spec, schemas_defs, built) -> type[Any]:
+    if isinstance(spec, str):
+        if spec in SCALARS:
+            return SCALARS[spec]
+        if spec in _schema_registry:            # dev models: canonical, never rebuild
+            return _schema_registry[spec]
+        if spec in schemas_defs:                # user model: build (memoized) on demand
+            return build_schema(spec, schemas_defs, built)
+
+        raise ValueError(f"unknown type '{spec}'")
+    # container: {"container": "Collection", "arg": <spec>}
+    container = CONTAINERS[spec["container"]]
+    return container[single_build_helper(spec["arg"], schemas_defs, built)]
+
+def build_schema(schema_name, schemas, built) -> type[BaseModel]:
+    if schema_name in built:                    # memo: one object per name across the build
+        return built[schema_name]
+    base_model_dict = {}
+    for field, type_str in schemas[schema_name].items():
+        base_model_dict[field] = (single_build_helper(type_str, schemas, built), ...)
+
+    model = create_model(schema_name, **base_model_dict)
+    built[schema_name] = model
+    return model

@@ -136,12 +136,50 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 }
 .schema-graph-pane { min-width: 0; min-height: 0; background: #fafbfc; }
 
+/* Node authoring: list + form + a live contract/schema preview graph. */
+.node-workspace {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 190px 360px 1fr;
+  min-height: 0;
+}
+
+/* Preview-graph nodes: contract root, role headers, and per-port nodes. Schema
+   nodes reuse .sg-node (dev/invalid styling + field tooltip) from the schema graph. */
+.cp-node {
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.cp-root {
+  border: 2px solid #111827;
+  color: #111827;
+  font-size: 13px;
+}
+.cp-role {
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-size: 11px;
+  font-weight: 700;
+  border-width: 2px;
+}
+.cp-role-in { border-color: #3b82f6; color: #3b82f6; }
+.cp-role-out { border-color: #22c55e; color: #22c55e; }
+.cp-role-cfg { border-color: #f59e0b; color: #f59e0b; }
+.cp-port { background: #f3f4f6; }
+
 .schema-list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
 }
+.schema-list-actions { display: flex; gap: 6px; }
 .schema-list { list-style: none; margin: 0; padding: 0; }
 .schema-list > li { margin-bottom: 4px; }
 .schema-list-item {
@@ -304,6 +342,8 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   padding: 12px;
 }
 .palette-title { font-size: 12px; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+.palette-head { display: flex; align-items: center; justify-content: space-between; }
+.palette-head .palette-title { margin-bottom: 8px; }
 .palette-section { margin-bottom: 12px; }
 .palette-header {
   font-size: 11px;

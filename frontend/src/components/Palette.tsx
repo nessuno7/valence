@@ -1,7 +1,9 @@
+import { useState } from "react";
 import {
   specColor,
   CATEGORY_ORDER,
   NODE_CATALOG,
+  loadCatalog,
   type Port,
 } from "../nodes/catalog";
 import { useGraphStore } from "../store/useGraphStore";
@@ -41,10 +43,29 @@ export default function Palette() {
   // catalogVersion re-renders the palette when the catalog is refetched (e.g. a
   // subgraph was created or deleted).
   const catalogVersion = useGraphStore((s) => s.catalogVersion);
+  const bumpCatalogVersion = useGraphStore((s) => s.bumpCatalogVersion);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Refetch the node catalog (conditional GET; a 304 leaves it unchanged) and
+  // re-render off the new module state. Same pattern as GraphActions after a save.
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await loadCatalog();
+      bumpCatalogVersion();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
     <aside className="palette" data-catalog-version={catalogVersion}>
-      <h2 className="palette-title">Nodes</h2>
+      <div className="palette-head">
+        <h2 className="palette-title">Nodes</h2>
+        <button className="secondary" onClick={onRefresh} disabled={refreshing} title="Refresh catalog">
+          ↻
+        </button>
+      </div>
       {CATEGORY_ORDER.map((cat) => (
         <section key={cat} className="palette-section">
           <header className="palette-header">{cat}</header>

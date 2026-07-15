@@ -30,6 +30,11 @@ import type {
   ContractPayload,
   ContractSaveResponse,
   ContractValidateResponse,
+  NodeListItem,
+  NodeDetail,
+  NodeDefinitionPayload,
+  NodeSaveResponse,
+  NodeValidateResponse,
 } from "./types";
 
 const baseURL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -159,6 +164,46 @@ export async function deleteContract(id: string): Promise<void> {
 // appear. Drives the red flags + Validate all count in the contract studio.
 export async function validateContracts(): Promise<ContractValidateResponse> {
   const r = await http.get<ContractValidateResponse>("/contracts/validate");
+  return r.data;
+}
+
+// ── User nodes (/nodes) ────────────────────────────────────────────
+// CRUD over NodeUserDefinition rows. A node binds a base type to a contract name;
+// create/update carry valid + validation_errors even when the node is stored-but-
+// broken (2xx). A name clash 409s; renaming on update 409s (both thrown).
+export async function getNodeBaseTypes(): Promise<string[]> {
+  const r = await http.get<string[]>("/nodes/base-types");
+  return r.data;
+}
+
+export async function listNodes(): Promise<NodeListItem[]> {
+  const r = await http.get<NodeListItem[]>("/nodes/");
+  return r.data;
+}
+
+export async function getNode(id: string): Promise<NodeDetail> {
+  const r = await http.get<NodeDetail>(`/nodes/${id}`);
+  return r.data;
+}
+
+export async function createNode(body: NodeDefinitionPayload): Promise<NodeSaveResponse> {
+  const r = await http.post<NodeSaveResponse>("/nodes/", body);
+  return r.data;
+}
+
+export async function updateNode(id: string, body: NodeDefinitionPayload): Promise<NodeSaveResponse> {
+  const r = await http.put<NodeSaveResponse>(`/nodes/${id}`, body);
+  return r.data;
+}
+
+export async function deleteNode(id: string): Promise<void> {
+  await http.delete(`/nodes/${id}`);
+}
+
+// Per-node validity: invalid maps each broken node name → its errors (missing/
+// broken contract, bad structure). Drives the red flags + Validate all count.
+export async function validateNodes(): Promise<NodeValidateResponse> {
+  const r = await http.get<NodeValidateResponse>("/nodes/validate");
   return r.data;
 }
 

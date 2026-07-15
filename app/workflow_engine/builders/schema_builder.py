@@ -17,7 +17,8 @@ class SchemaBuilder():
         self.schemas_dict = schemas_dict
         self.G: nx.DiGraph
 
-    def is_base_model(self, spec, errors) -> tuple[bool, str]:
+    @staticmethod
+    def is_base_model(spec, errors) -> tuple[bool, str]:
         if isinstance(spec, str):
             if spec in SCALARS:
                 return False, ""
@@ -32,7 +33,7 @@ class SchemaBuilder():
         if container not in CONTAINERS:
             errors.append(f"unknown container '{container}': expected one of {', '.join(sorted(CONTAINERS))}")
             return False, ""
-        return self.is_base_model(contained_arg, errors)
+        return SchemaBuilder.is_base_model(contained_arg, errors)
 
 
     def populate_digraph(self, name=None):
@@ -45,7 +46,7 @@ class SchemaBuilder():
             for field in fields:    # all the other fields, some can be scalars
                 local: list[str] = []
 
-                is_model, field_name = self.is_base_model(fields[field], local) # this ensures is its is a lsit of basemodel, it return the inner model
+                is_model, field_name = SchemaBuilder.is_base_model(fields[field], local) # this ensures is its is a lsit of basemodel, it return the inner model
                 if is_model:            # dict contanis direct ref to othe models only — no recursion
                     if field_name not in self.schemas_dict:
                         if name is not None:
@@ -101,7 +102,7 @@ class SchemaBuilder():
         errors = []
         fields_not_present = []
         for field in self.schemas_dict[name].values():
-            is_model, field_name = self.is_base_model(field, errors)
+            is_model, field_name = SchemaBuilder.is_base_model(field, errors)
             if is_model:
                 if field_name not in self.schemas_dict:
                     fields_not_present.append(field_name)
@@ -138,7 +139,7 @@ class SchemaBuilder():
             self.G.add_node(schema_name)
             errs: list[str] = []
             for spec in fields.values():
-                is_model, field_name = self.is_base_model(spec, errs)
+                is_model, field_name = SchemaBuilder.is_base_model(spec, errs)
                 if is_model and field_name not in self.schemas_dict:
                     errs.append(f"schema '{schema_name}' references unknown type '{field_name}'")
                 elif is_model:
@@ -172,6 +173,5 @@ class SchemaBuilder():
 
     def get_declaration_order(self) -> list[str]: # Raises NetworkXUnfeasible if the graph has cycles.
         return list(nx.topological_sort(self.G))
-
         
 

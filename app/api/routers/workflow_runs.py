@@ -19,12 +19,20 @@ from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err, OkGraph
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err, OkGraph
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
-from app.workflow_engine.nodes.materialize import build_nodes_dict
+from app.workflow_engine.nodes.materialize import build_nodes_dict, get_node_dict
+from app.db.repositories.contracts import get_contract_by_name
+from app.db.repositories.schemas import get_schema_by_name
+from app.workflow_engine.builders.schema_builder import SchemaBuilder as Sb
+from app.workflow_engine.schemas.registry import _schema_registry
+from app.workflow_engine.contracts.registry import _contract_registry
+from app.workflow_engine.nodes.registry import _registry
+
+
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -155,6 +163,18 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
     return outcome
 
         
+def recursive_schema(db, user_id, schema_name, def_schemas):
+    if schema_name in _schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
+        return
+    def_schema =  get_schema_by_name(db, user_id=user_id, name=schema_name)
+
+    def_schemas[schema_name] = def_schema.fields
+    for field in def_schema.fields.values():
+        res, name =  Sb.is_base_model(spec=field, errors=[])
+        if res: # if it is a schema
+            recursive_schema(db, user_id, name, def_schemas)
+
+
 # --- trigger a run ---
 @router.post("/", status_code=201)
 async def start_run(
@@ -185,7 +205,6 @@ async def start_run(
         case OkGraph(all_subgraphs, all_nodes):
             subgraph_dict = all_subgraphs
             nodes_dict = all_nodes
-    
 
     try:
         seed_graph(
@@ -217,11 +236,35 @@ async def start_run(
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
 
+    node_dict = get_node_dict(db, user_id=MOCK_USER_ID)
+
+    def_nodes: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str}]
+    def_contracts: dict[str, dict[str, ]] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
+    def_schemas: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
+    
+    for node_name in nodes_dict:
+        if node_name in _registry:
+            continue
+        contract_name = node_dict[node_name]["contract"]
+        def_nodes[node_name] = {"type": node_dict[node_name]["type"], "contract": contract_name}
+
+        if contract_name in _contract_registry:
+            continue
+        def_contract = get_contract_by_name(db=db, user_id=MOCK_USER_ID, name=contract_name)
+        def_contracts[contract_name] = {"input_ports": def_contract.input_ports, "output_slots": def_contract.output_slots, "config_schema": def_contract.config_schema}
+        for schema_name in def_contract.input_ports.values():
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas)
+        for schema_name in def_contract.output_slots.values():
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas)
+        if def_contract.config_schema:
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=def_contract.config_schema, def_schemas=def_schemas)
+    
     workflow_id = f"run-{graph_id}-{uuid.uuid4()}"
 
+    # TODO: must set up own serializer to store the classes
     handle = await _get_client(request).start_workflow(
         GraphExecutor.run,
-        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict, nodes_dict=nodes_dict), # TODO: add this to executor 
+        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict, nodes_dict=def_nodes, contracts_dict=def_contracts, schemas_dict=def_schemas), # TODO: add this to executor 
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),

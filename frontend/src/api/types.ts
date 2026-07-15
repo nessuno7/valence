@@ -240,6 +240,48 @@ export type ContractSaveResponse = {
 // GET /contracts/validate — invalid maps each broken contract name to its errors.
 export type ContractValidateResponse = { valid: boolean; invalid: Record<string, string[]> };
 
+// ── User nodes (/nodes) ────────────────────────────────────────────
+// A user node binds a base node type (a @register_type family, e.g. "Llm") to a
+// contract name, plus optional display + config-label + binding-slot metadata.
+// Mirrors app/api/routers/user_nodes.py NodeDefinitionPayload.
+export type NodeListItem = { id: string; name: string; updated_at: string | null };
+
+export type NodeDefinitionPayload = {
+  name: string;
+  type: string;
+  contract: string;
+  label?: string | null;
+  description?: string | null;
+  config_labels?: Record<string, string> | null; // config field name → nicer label
+  bindings_kinds?: Record<string, string> | null; // binding alias → kind (db/s3/llm)
+};
+
+// Raw stored node (GET /nodes/{id}) — for editing, plus its validity.
+export type NodeDetail = {
+  id: string;
+  name: string;
+  type: string;
+  contract: string;
+  label: string | null;
+  description: string | null;
+  config_labels: Record<string, string> | null;
+  bindings_kinds: Record<string, string> | null;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+// create/update carry valid + validation_errors even when the node references a
+// broken/missing contract (2xx, flagged invalid); a name clash 409s (thrown).
+export type NodeSaveResponse = {
+  id: string;
+  name: string;
+  valid: boolean;
+  validation_errors: string[];
+};
+
+// GET /nodes/validate — invalid maps each broken node name to its errors.
+export type NodeValidateResponse = { valid: boolean; invalid: Record<string, string[]> };
+
 // ── File uploads (file-input nodes) ────────────────────────────────
 // Mirrors app/workflow_engine/schemas/file_schema.py FileRef and the
 // cloud_files router's request/response shapes.

@@ -13,15 +13,21 @@ export default function SchemaWorkspace() {
   const invalid = useSchemaStore((s) => s.invalid);
   const validating = useSchemaStore((s) => s.validating);
   const validateAll = useSchemaStore((s) => s.validateAll);
+  const refresh = useSchemaStore((s) => s.refresh);
 
   return (
     <div className="schema-workspace">
       <aside className="schema-list-pane">
         <div className="schema-list-head">
           <h2 className="palette-title">Your schemas</h2>
-          <button className="secondary" onClick={() => select(null)}>
-            + New
-          </button>
+          <div className="schema-list-actions">
+            <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
+              ↻
+            </button>
+            <button className="secondary" onClick={() => select(null)}>
+              + New
+            </button>
+          </div>
         </div>
         <button
           className="schema-validate-btn"

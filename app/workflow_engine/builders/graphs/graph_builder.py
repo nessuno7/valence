@@ -11,8 +11,9 @@ from app.workflow_engine.dev.nodes.base import BaseNode
 @dataclass
 class OkGraph(Ok):
     subgraphs: dict[str, SubgraphDef]
-    nodes: dict[str, type[BaseNode]]
-
+    all_nodes: dict[str, type[BaseNode]]
+    # contracts_def: dict[str, dict[str, ]] # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
+    # schema_def: dict[str, dict] 
 
 class GraphBuilder(BaseBuilder):
     def __init__(self, func, ref_check_func, user_nodes_dict):
@@ -33,6 +34,7 @@ class GraphBuilder(BaseBuilder):
 
                         subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
                         self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
+
                     case Err(err):
                         return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])    
             elif issubclass(node_type, SubgraphReferenceNode):

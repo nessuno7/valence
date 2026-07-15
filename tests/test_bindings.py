@@ -25,7 +25,7 @@ from app.workflow_engine.core.edge import EdgeDef
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.bindings.registry import ref_exists, resolve_binding
 from app.workflow_engine.bindings import db as db_binding
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err
 from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.nodes.registry import resolve
 from tests.helpers import no_subgraph_lookup, all_refs_valid

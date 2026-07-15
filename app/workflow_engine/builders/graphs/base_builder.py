@@ -44,9 +44,13 @@ class BaseBuilder(ABC):
         self._map_type_dict: dict[str, type[BaseModel]] = {} # node_id (of a map node), its Collection template type (output/input become Collection[T])
         self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
         self._warnings: list[str] = []   # non-blocking findings collected during validate_with_errors (read by the API alongside errors)
-        self._all_subgraph_defs: dict[str, SubgraphDef] = {}
         self._nodes_dict: dict[str, type[BaseNode]] = user_nodes_dict
-    
+
+        # STATIC resources dicts for executor
+        self._all_subgraph_defs: dict[str, SubgraphDef] = {} # 
+        # self._nodes_def_dict: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str}]
+        # self._contracts_def_dict: dict[str, dict[str, ]] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
+        # self._schema_def_dict: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
     
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":

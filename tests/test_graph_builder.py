@@ -1,30 +1,8 @@
-import asyncio
-import uuid
-import os
-import pytest
-import httpx
-from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err
 from app.workflow_engine.nodes.registry import _registry
 from tests.helpers import build_v1_example, no_subgraph_lookup, all_refs_valid
-from app.workflow_engine.engine.graph_executor import GraphExecutor
-from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
-from app.api.deps import MOCK_USER_ID
-
-
-def _temporal_reachable() -> bool:
-    try:
-        httpx.get("http://localhost:8000/health", timeout=2).raise_for_status()
-        return True
-    except Exception:
-        return False
-
-
-skip_if_offline = pytest.mark.skipif(
-    not _temporal_reachable(),
-    reason="Stack not reachable — start Temporal + worker before running this test",
-)
+from tests import live
+from tests.live import skip_if_offline
 
 
 def _errs(result) -> list[str]:
@@ -205,29 +183,15 @@ def test_folder_to_file_port_schema_mismatch():
 
 @skip_if_offline
 def test_run_example_workflow():
-    async def _run():
-        host = os.getenv("TEMPORAL_HOST", "localhost")
-        port = os.getenv("TEMPORAL_PORT", "7233")
-        client = await Client.connect(
-            f"{host}:{port}",
-            data_converter=pydantic_data_converter,
-        )
-        graph = build_v1_example()
-        # GraphExecutor.run(self, workflow_input) now takes a single BaseExecutorInput
-        # carrying the graph def + user id.
-        result = await client.execute_workflow(
-            GraphExecutor.run,
-            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID, subgraph_dict={}),
-            id=f"v1-example-{uuid.uuid4()}",
-            task_queue="graph-executor",
-        )
-        return result
-
-    result = asyncio.run(_run())
-    # run() returns the per-sink outputs keyed by sink node id
-    # (self._final_msg_to_user). Each sink emits a dict of named fields.
-    assert isinstance(result, dict)
+    # Drive the real path: create the graph via /graphs/, start it via /runs/, and
+    # poll /runs/{id}/status — no BaseExecutorInput / GraphExecutor coupling, so
+    # engine-internal refactors don't touch this test.
+    graph_id = live.create_graph_from(build_v1_example(), "v1_example")
+    workflow_id = live.start_run(graph_id)
+    status = live.poll_for_status(workflow_id, "COMPLETED", timeout=live.LOOP_POLL_TIMEOUT)
+    # the status surfaces per-sink outputs under `result`, keyed by sink node id;
+    # each sink emits a dict of named fields.
+    result = status.get("result") or {}
     assert "sink" in result, f"expected sink output in result: {result}"
     fields = result["sink"]
-    assert isinstance(fields, dict), fields
     assert "number" in fields and "name" in fields, fields

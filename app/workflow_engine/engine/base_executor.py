@@ -26,14 +26,20 @@ with workflow.unsafe.imports_passed_through():
     from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
     from ..dev.nodes.base import BaseNode
+    from ..nodes.registry import _registry, resolve as dev_resolve
+    from ..contracts.registry import _contract_registry
+    from ..schemas.registry import _schema_registry
+    from ..builders.schema_builder import SchemaBuilder
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
 # workflows. The single @workflow.run lives on run() below and is inherited.
 class BaseExecutor(ABC):
 
     def __init__(self):
-        # NODES
-        self.nodes: dict[str, type[BaseNode]] = {}
+        # static data
+        self.nodes: dict = {}
+        self.schemas: dict= {}
+        self.contracts:dict = {}
 
         # QUERIES
         self._soft_paused = False
@@ -75,14 +81,44 @@ class BaseExecutor(ABC):
 
 
     def resolve(self, type_name: str) -> type[BaseNode]:
-        # Exact match, else the "base_subgraph.{id}" convention resolves to its base
-        # class (mirrors registry.resolve). Looks up the frozen per-build catalog.
+        # User nodes (exactly the keys of the frozen self.nodes) resolve to their dev
+        # base type; everything else goes through dev_resolve, which handles both an
+        # exact dev type and the "base_subgraph.{id}" prefix convention (via a "."
+        # split). Names are unique across dev/user, so membership cleanly separates.
         if type_name in self.nodes:
-            return self.nodes[type_name]
-        base = type_name.split(".", 1)[0]
-        if base in self.nodes:
-            return self.nodes[base]
-        raise KeyError(type_name)
+            return dev_resolve(type_name=self.nodes[type_name]["type"])
+        return dev_resolve(type_name=type_name)
+
+    def _schema_closure(self, contract_def: dict) -> dict:
+        # This contract's transitive schema deps, pulled from the frozen self.schemas
+        # (never the DB) so it stays deterministic/replay-safe. Dev schemas are
+        # canonical — rebuilt from the registry in node_runner — so they're skipped.
+        out: dict = {}
+        def walk(name):
+            if name in _schema_registry or name in out:
+                return
+            out[name] = self.schemas[name]
+            for spec in self.schemas[name].values():
+                is_model, ref = SchemaBuilder.is_base_model(spec, [])
+                if is_model:
+                    walk(ref)
+        refs = (*contract_def["input_ports"].values(),
+                *contract_def["output_slots"].values(),
+                *([contract_def["config_schema"]] if contract_def["config_schema"] else []))
+        for s in refs:
+            walk(s)
+        return out
+
+    def _node_slice(self, node_def: NodeDef) -> tuple[dict, dict | None, dict]:
+        # (node spec, contract def, schema closure) for RunnerInput. Dev nodes and dev
+        # contracts ship nothing — node_runner rebuilds them from the static registries.
+        if node_def.type in _registry:
+            return {}, None, {}
+        node = self.nodes[node_def.type]
+        if node["contract"] in _contract_registry:
+            return node, None, {}
+        contract_def = self.contracts[node["contract"]]
+        return node, contract_def, self._schema_closure(contract_def)
 
     @workflow.query
     def completed_tasks(self):
@@ -251,6 +287,8 @@ class BaseExecutor(ABC):
             graph_def = self._subgraphs_dict[node_def.config["subgraph_id"]],
             user_id=self._user_id,
             nodes_dict=self.nodes,
+            contracts_dict=self.contracts,
+            schemas_dict=self.schemas,
             subgraph_inputs=inputs[node_def.id],
             subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
@@ -294,6 +332,8 @@ class BaseExecutor(ABC):
                     graph_def=sub_def,
                     user_id=self._user_id,
                     nodes_dict= self.nodes,
+                    contracts_dict=self.contracts,
+                    schemas_dict=self.schemas,
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
                     subgraph_dict=self._subgraphs_dict,
                     graph_root_node_id=node_def.id,
@@ -332,10 +372,13 @@ class BaseExecutor(ABC):
             elif self.is_map_node(node_def.id):
                 task = await self._start_map_node(inputs, node_def)
             else:
+                node_spec, contract_slice, schema_slice = self._node_slice(node_def)
                 payload = RunnerInput(
                     node_def=node_def,
                     input = inputs[node_def.id],
-                    class_type= self.resolve(node_def.type),
+                    node=node_spec,
+                    contract=contract_slice,
+                    schemas=schema_slice,
                     extra_bindings = self._graph_global_resources,
                     run_id=self._run_id,
                     loop_count = self._loop_run_count.get(node_def.id, None),
@@ -435,6 +478,8 @@ class BaseExecutor(ABC):
         _def =  workflow_input.graph_def
         self._subgraphs_dict = workflow_input.subgraph_dict
         self.nodes = workflow_input.nodes_dict
+        self.contracts = workflow_input.contracts_dict
+        self.schemas = workflow_input.schemas_dict
 
         self._initialize_fields(workflow_input)
         await self._initialize_inputs(

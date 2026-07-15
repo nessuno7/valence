@@ -12,6 +12,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from ..core.node import NodeDef
     from ..dev.nodes.map.reference import SubgraphReferenceNode
+    from ..nodes.registry import _registry
     from ..activities.node_runner import node_runner
     from .base_executor import BaseExecutor
     from .input_class.executor_input import SubgraphExecutorInput
@@ -42,10 +43,13 @@ class SubgraphExecutor(BaseExecutor):
         config = self._provided_inputs.pop(node_def.id)
         node_def.update_config(config) 
 
+        node_spec, contract_slice, schema_slice = self._node_slice(node_def)
         payload = RunnerInput(
             node_def=node_def,
             input = inputs.get(node_def.id, {}),
-            class_type= self.resolve(node_def.type),
+            node=node_spec,
+            contract=contract_slice,
+            schemas=schema_slice,
             extra_bindings = self._graph_global_resources,
             run_id=self._run_id,
             user_id=self._user_id,
@@ -82,7 +86,10 @@ class SubgraphExecutor(BaseExecutor):
             elif issubclass(self.resolve(node_def.type), SubgraphReferenceNode):
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
-                self._required_ports[node_id] = set(self.resolve(node_def.type).contract.input_ports.keys())
+                if node_def.type in _registry:
+                    self._required_ports[node_id] = set(self.resolve(node_def.type).contract.input_ports.keys())
+                else:
+                    self._required_ports[node_id] = set(self.contracts[self.nodes[node_def.type]["contract"]]["input_ports"].keys())
 
     def _populate_triggers(self, ready, inputs, graph_def):
         for node_id, data in inputs.items():

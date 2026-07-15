@@ -10,7 +10,7 @@ Map node coverage — deterministic builder-level validation (no live Temporal):
 The per-element processor (v1_int_double: IntBox -> IntBox) is wrapped in a
 subgraph and applied by the map over a Collection[IntBox].
 """
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.builders.graphs.subgraph_builder import SubgraphBuilder, Ok, Err
 from app.workflow_engine.dev.map_schema import Collection

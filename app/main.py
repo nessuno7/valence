@@ -23,6 +23,7 @@ from app.api.routers.contracts import router as contracts_router
 from app.api.routers.cloud_files import router as cloud_files_router
 from app.api.routers.subgraphs import router as subgraphs_router
 from app.api.routers.resources import router as resources_router
+from app.api.routers.user_nodes import router as user_nodes_router
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -67,6 +68,7 @@ app.include_router(contracts_router)
 app.include_router(cloud_files_router)
 app.include_router(subgraphs_router)
 app.include_router(resources_router)
+app.include_router(user_nodes_router)
 
 
 @app.get("/health")

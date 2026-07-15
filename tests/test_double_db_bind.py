@@ -23,7 +23,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from app.workflow_engine.bindings import db as db_binding
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder, Err
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err
 from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.core.binding import ResourceRef
 from app.workflow_engine.nodes.registry import resolve

@@ -13,9 +13,13 @@ import typing
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
-from .registry import all_nodes
+from .registry import all_nodes, resolve_type
+from .materialize import user_nodes
 from ..dev.nodes.special.subgraph import BaseSubgraphNode
 from app.db.repositories.subgraphs import list_graphs, collection_version
+from app.db.repositories.user_nodes import get_node_dict, collection_node_version
+from app.db.repositories.contracts import collection_contract_version
+from app.db.repositories.schemas import collection_schema_version
 from app.db.session import SessionLocal
 from ..core.graphs.subgraph_def import SubgraphDef
 from functools import lru_cache
@@ -182,18 +186,60 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
     }
 
 
+def _build_spec_user_node_invalid(name: str, node_def: dict) -> dict:
+    # A user node that didn't materialize (unknown base type or a broken/unknown
+    # contract): show it port-less and flagged so it's still visible in the palette
+    # to fix — mirrors an invalid subgraph (mapping=None). Category/color come from
+    # the base type when it resolves, else a neutral default.
+    try:
+        base = resolve_type(node_def["type"])
+        category, color = base.category, base.color
+    except KeyError:
+        category, color = "other", None
+    return {
+        "type": name,
+        "category": category,
+        "color": color,
+        "label": node_def.get("label") or name,
+        "description": node_def.get("description") or "",
+        "inputs": [],
+        "outputs": [],
+        "configFields": [],
+        "bindings": {},
+        "valid": False,
+    }
+
+
 def build_dynamic_catalog(user_id: str) -> dict:
-    """Subgraph palette — rebuilt every call so it reflects the current rows
-    (additions, edits, deletes). Lists ALL of the user's subgraphs regardless of
-    validity; invalid ones still show (port-less when mapping is None) and only get
-    flagged when a graph that uses them is validated/saved."""
+    """User-defined palette — the user's subgraphs and created nodes, rebuilt every
+    call so it reflects the current rows (additions, edits, deletes). Lists ALL of
+    them regardless of validity: a subgraph saved invalid shows port-less
+    (mapping=None), and a node whose base type or contract doesn't build shows
+    port-less + valid=false. Broken entries are flagged so the frontend can render
+    them red; they only hard-fail when a graph that uses them is validated/saved."""
     nodes = []
     with SessionLocal() as db:
         for row in list_graphs(db, user_id=user_id):
             subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)
             nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
 
-    categories = ["subgraph"] if nodes else []
+        # A user node's catalog type IS its (unique) name — the same string a graph
+        # references it by. Valid nodes materialize with a built contract, so
+        # _build_spec introspects full ports/config; the rest show port-less, flagged.
+        built = user_nodes(db, user_id)                    # name -> class (valid only)
+        for name, node_def in get_node_dict(db, user_id=user_id).items():
+            if name in built:
+                spec = _build_spec(name, built[name])
+                spec["valid"] = True
+            else:
+                spec = _build_spec_user_node_invalid(name, node_def)
+            nodes.append(spec)
+
+    # Distinct categories in first-appearance order (subgraphs + user-node families).
+    categories: list[str] = []
+    for spec in nodes:
+        if spec["category"] not in categories:
+            categories.append(spec["category"])
     return {"categories": categories, "nodes": nodes}
 
 
@@ -208,10 +254,16 @@ def _static_catalog_version() -> str:
 
 def catalog_etag(user_id: str) -> str:
     """Fingerprint of what GET /node-types would return for this user, computed
-    WITHOUT rebuilding the dynamic palette: static-code hash + the user's
-    subgraph (count, last-modified). Changes on any node-code change or any
-    subgraph insert/update/delete; unchanged otherwise → the router can 304."""
+    WITHOUT rebuilding the dynamic palette: static-code hash + the user's subgraph,
+    node, contract and schema collection versions. A user node's palette entry
+    depends on its node def AND the contract/schema it builds from, so a schema or
+    contract edit that reshapes a node's ports (or flips its validity) must bust the
+    ETag too — mirroring the triple the user_nodes materialization cache gates on.
+    Unchanged otherwise → the router can 304."""
     with SessionLocal() as db:
-        count, last = collection_version(db, user_id=user_id)
-    return f'"{_static_catalog_version()}-{count}-{last.isoformat() if last else 0}"'
+        sg = collection_version(db, user_id=user_id)
+        node_v = collection_node_version(db, user_id=user_id)
+        contract_v = collection_contract_version(db, user_id=user_id)
+        schema_v = collection_schema_version(db, user_id=user_id)
+    return f'"{_static_catalog_version()}-{sg}-{node_v}-{contract_v}-{schema_v}"'
 

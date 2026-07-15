@@ -1,4 +1,4 @@
-from app.workflow_engine.builders.graphs.workflow_builder import GraphBuilder
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import _registry
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 

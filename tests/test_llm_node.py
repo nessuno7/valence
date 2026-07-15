@@ -14,8 +14,6 @@ Two levels of coverage:
   workflow FAILS with that same message — the real end-to-end path.
 """
 import asyncio
-import os
-import uuid
 
 import pytest
 
@@ -23,6 +21,7 @@ from app.workflow_engine.nodes.registry import resolve
 from app.workflow_engine.bindings import registry as binding_registry
 from app.workflow_engine.core.binding import default_binding_pool, DEFAULT_LANGFUSE_ID
 import app.workflow_engine.bindings  # noqa: F401  — ensure the "llm" resolver is registered
+from tests import live
 
 USER = "user_dev_001"
 
@@ -107,51 +106,18 @@ def test_llm_bad_model_raises_application_error(monkeypatch):
     assert excinfo.value.non_retryable is True
 
 
-# ── Full-graph run through Temporal (skipped when the stack is offline) ──────────
+# ── Full-graph run through the live stack (skipped when offline) ─────────────────
 
-def _temporal_reachable() -> bool:
-    import httpx
-    try:
-        httpx.get("http://localhost:8000/health", timeout=2).raise_for_status()
-        return True
-    except Exception:
-        return False
-
-
-def _cause_chain_text(exc) -> str:
-    """Flatten a Temporal failure's cause chain to one string. The node's
-    ApplicationError message lives a few `.cause` hops down (WorkflowFailureError →
-    ActivityError → ApplicationError)."""
-    parts, seen = [], set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        parts.append(str(exc))
-        exc = getattr(exc, "cause", None) or exc.__cause__
-    return " | ".join(parts)
-
-
-@pytest.mark.skipif(not _temporal_reachable(), reason="Stack not reachable — start Temporal + worker")
+@live.skip_if_offline
 def test_llm_pipeline_bad_model_fails_workflow():
-    from temporalio.client import Client, WorkflowFailureError
-    from temporalio.contrib.pydantic import pydantic_data_converter
-    from app.workflow_engine.engine.graph_executor import GraphExecutor
-    from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
-    from app.api.deps import MOCK_USER_ID
+    # Bogus model id → the llm activity raises a non-retryable ApplicationError, so
+    # the run reaches the "failed" phase with that message surfaced on /status.
+    # Endpoint-driven (create graph → start run → poll), not GraphExecutor directly.
     from tests.helpers import build_v1_llm_pipeline
 
-    async def _run():
-        client = await Client.connect(
-            f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}",
-            data_converter=pydantic_data_converter,
-        )
-        graph = build_v1_llm_pipeline(model_id="totally/does-not-exist-xyz")
-        return await client.execute_workflow(
-            GraphExecutor.run,
-            BaseExecutorInput(graph_def=graph, user_id=MOCK_USER_ID, subgraph_dict={}),
-            id=f"v1-llm-badmodel-{uuid.uuid4()}",
-            task_queue="graph-executor",
-        )
-
-    with pytest.raises(WorkflowFailureError) as excinfo:
-        asyncio.run(_run())
-    assert "llm agent not recognized or not supported" in _cause_chain_text(excinfo.value)
+    graph_id = live.create_graph_from(
+        build_v1_llm_pipeline(model_id="totally/does-not-exist-xyz"), "v1_llm_badmodel"
+    )
+    workflow_id = live.start_run(graph_id)
+    status = live.poll_for_phase(workflow_id, "failed", timeout=live.LOOP_POLL_TIMEOUT)
+    assert "not recognized or not supported" in status["message"], status

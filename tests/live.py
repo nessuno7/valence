@@ -1,0 +1,154 @@
+"""Shared client for the live-stack integration tests.
+
+Thin wrappers over the real HTTP API — create graphs/subgraphs, start runs, poll
+status, provide input — plus the offline-skip marker. Tests drive the app exactly as
+a real client would (create a graph, POST /runs, poll /runs/{id}/status) and NEVER by
+constructing executor inputs or calling GraphExecutor directly, so they stay decoupled
+from the engine's internals: a refactor of BaseExecutorInput / the executor no longer
+forces a test rewrite.
+
+Runs inside the app container (`make test`) or on the host with the stack up
+(`make up`); either way localhost:8000 reaches the API. The single place any endpoint
+interaction lives — add new helpers here, not in individual test modules.
+"""
+import time
+
+import httpx
+import pytest
+
+BASE_URL = "http://localhost:8000"
+POLL_INTERVAL = 1
+POLL_TIMEOUT = 60
+LOOP_POLL_TIMEOUT = 180  # loops / maps / nested subgraphs do more work — more headroom
+
+
+def app_reachable() -> bool:
+    try:
+        httpx.get(f"{BASE_URL}/health", timeout=2).raise_for_status()
+        return True
+    except Exception:
+        return False
+
+
+skip_if_offline = pytest.mark.skipif(
+    not app_reachable(),
+    reason="FastAPI app not reachable — start the stack (`make up`) before integration tests",
+)
+
+
+# Workflows started during the current test. `start_run` appends here; the autouse
+# fixture in conftest terminates them all in teardown so no run is left RUNNING on
+# Temporal (loop / user-input runs in particular park indefinitely).
+started_workflows: list[str] = []
+
+
+# ── graph / subgraph creation ────────────────────────────────────────────────
+def create_graph_from(graph_def, name: str) -> str:
+    """Create a graph from a GraphDef built by tests.helpers (dev-node graphs)."""
+    dumped = graph_def.model_dump()
+    payload = {"name": name, "nodes": dumped["nodes"], "edges": dumped["edges"]}
+    r = httpx.post(f"{BASE_URL}/graphs/", json=payload, timeout=10)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def create_graph_payload(payload: dict) -> str:
+    """Create a graph straight from a raw API payload (e.g. graphs embedding a
+    subgraph node, which the GraphBuilder helpers don't construct)."""
+    r = httpx.post(f"{BASE_URL}/graphs/", json=payload, timeout=10)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["valid"] is True, f"graph not valid: {body['validation_errors']}"
+    return body["id"]
+
+
+def create_subgraph(payload: dict) -> str:
+    r = httpx.post(f"{BASE_URL}/subgraphs/", json=payload, timeout=10)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["valid"] is True, body
+    return body["id"]
+
+
+# ── runs ─────────────────────────────────────────────────────────────────────
+def start_run(graph_id: str) -> str:
+    r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", timeout=10)
+    assert r.status_code == 201, r.text
+    workflow_id = r.json()["workflow_id"]
+    started_workflows.append(workflow_id)  # tracked for teardown termination
+    return workflow_id
+
+
+def get_status(workflow_id: str) -> dict:
+    r = httpx.get(f"{BASE_URL}/runs/{workflow_id}/status", timeout=10)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def provide_input(workflow_id: str, node_id: str, value: dict):
+    return httpx.post(
+        f"{BASE_URL}/runs/{workflow_id}/input",
+        json={"node_id": node_id, "value": value},
+        timeout=10,
+    )
+
+
+def terminate_run(workflow_id: str):
+    try:
+        httpx.post(f"{BASE_URL}/runs/{workflow_id}/terminate", timeout=10)
+    except Exception:
+        pass  # best-effort cleanup — never fail on teardown
+
+
+# ── polling ──────────────────────────────────────────────────────────────────
+def poll_for_status(workflow_id: str, expected: str, timeout: int = POLL_TIMEOUT) -> dict:
+    # `expected` is matched against the human-readable `message` field
+    # ("RUNNING", "SOFT PAUS", "FORCE PAUSED", "COMPLETED", …).
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = get_status(workflow_id)
+        if expected in status["message"]:
+            return status
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(f"Timed out waiting for '{expected}', last status: {get_status(workflow_id)['message']}")
+
+
+def poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) -> dict:
+    # Wait until the run reaches a given terminal/live `phase` (e.g. "failed").
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = get_status(workflow_id)
+        if last.get("phase") == phase:
+            return last
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(f"Timed out waiting for phase '{phase}', last status: {last}")
+
+
+def poll_for_awaiting(workflow_id: str, node_id: str, timeout: int = POLL_TIMEOUT) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = get_status(workflow_id)
+        if node_id in (status.get("awaiting_input") or {}):
+            return status
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(
+        f"Timed out waiting for node '{node_id}' to await input, "
+        f"last awaiting_input: {get_status(workflow_id).get('awaiting_input')}"
+    )
+
+
+def poll_for_awaiting_value(workflow_id: str, node_id: str, expected: dict,
+                            timeout: int = POLL_TIMEOUT) -> dict:
+    # awaiting_input[node_id] is an envelope {"incoming", "node_type"}; the rejected
+    # value lands in `incoming`, so compare against that (not the whole envelope).
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = get_status(workflow_id)
+        if (status.get("awaiting_input") or {}).get(node_id, {}).get("incoming") == expected:
+            return status
+        time.sleep(POLL_INTERVAL)
+    pytest.fail(
+        f"Timed out waiting for awaiting_input['{node_id}'] == {expected}, "
+        f"last: {(get_status(workflow_id).get('awaiting_input') or {}).get(node_id)}"
+    )
