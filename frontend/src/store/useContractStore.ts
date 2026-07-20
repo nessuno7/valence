@@ -18,11 +18,13 @@ import type {
   ContractPayload,
   ContractSaveResponse,
   SchemaCatalog,
+  SchemaTypeSpec,
 } from "../api/types";
 
-// One row of the port/slot "add field" editor: a port/slot name + the schema it
-// carries. `key` is a stable React key (name is user-editable so can't be one).
-export type PortRow = { key: string; name: string; schema: string };
+// One row of the port/slot "add field" editor: a port/slot name, the base schema
+// it carries, and an optional one-level container wrapper ("" = none). `key` is a
+// stable React key (name is user-editable so can't be one).
+export type PortRow = { key: string; name: string; schema: string; container: string };
 // The live, editable contract the form mutates and the dependency graph reads.
 export type ContractDraft = {
   name: string;
@@ -32,14 +34,31 @@ export type ContractDraft = {
 };
 
 let rowSeq = 0;
-const row = (name = "", schema = ""): PortRow => ({ key: `p${rowSeq++}`, name, schema });
+const row = (name = "", schema = "", container = ""): PortRow => ({ key: `p${rowSeq++}`, name, schema, container });
 const blankDraft = (): ContractDraft => ({ name: "", inputs: [], outputs: [], config: null });
+
+// spec → row: record the OUTERMOST container (the form supports one level) and
+// unwrap to the innermost base name; deeper nesting collapses to a single wrapper.
+// Mirrors SchemaForm.specToRow.
+function specToRow(name: string, spec: SchemaTypeSpec): PortRow {
+  let s: SchemaTypeSpec = spec;
+  let container = "";
+  if (typeof s === "object" && s !== null) {
+    container = s.container;
+    while (typeof s === "object" && s !== null) s = s.arg;
+  }
+  return row(name, s, container);
+}
+
+function rowToSpec(r: PortRow): SchemaTypeSpec {
+  return r.container ? { container: r.container, arg: r.schema } : r.schema;
+}
 
 function detailToDraft(d: ContractDetail): ContractDraft {
   return {
     name: d.name,
-    inputs: Object.entries(d.input_ports).map(([name, schema]) => row(name, schema)),
-    outputs: Object.entries(d.output_slots).map(([name, schema]) => row(name, schema)),
+    inputs: Object.entries(d.input_ports).map(([name, spec]) => specToRow(name, spec)),
+    outputs: Object.entries(d.output_slots).map(([name, spec]) => specToRow(name, spec)),
     config: d.config_schema,
   };
 }
@@ -162,7 +181,7 @@ export const useContractStore = create<ContractStore>((set, get) => ({
   save: async () => {
     const { selectedId, draft } = get();
     const toPorts = (rows: PortRow[]) =>
-      Object.fromEntries(rows.filter((r) => r.name.trim()).map((r) => [r.name.trim(), r.schema]));
+      Object.fromEntries(rows.filter((r) => r.name.trim()).map((r) => [r.name.trim(), rowToSpec(r)]));
     const payload: ContractPayload = {
       name: draft.name.trim(),
       input_ports: toPorts(draft.inputs),

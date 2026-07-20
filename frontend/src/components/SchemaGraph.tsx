@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -18,35 +18,42 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useSchemaStore } from "../store/useSchemaStore";
 import { layoutWithDagre } from "../lib/layout";
+import { baseType, schemasWithCollection } from "../lib/schemaTypes";
 import type { SchemaCatalog, SchemaCatalogField, SchemaListItem } from "../api/types";
 
-// Strip container wrappers ("list[IntBox]" → "IntBox") down to the base type name
-// so we can tell whether a field references another schema.
-function baseType(display: string): string {
-  let t = display.trim();
-  let m: RegExpMatchArray | null;
-  while ((m = t.match(/^\w+\[(.*)\]$/))) t = m[1].trim();
-  return t;
-}
+// Fallback node size (mirrors layout.ts) for packing math before React Flow has
+// measured a node's DOM.
+const FALLBACK = { width: 180, height: 60 };
+const nodeSize = (n: Node) => ({
+  w: n.measured?.width ?? n.width ?? FALLBACK.width,
+  h: n.measured?.height ?? n.height ?? FALLBACK.height,
+});
+
+const CHIP_ID = "__standalone_chip__";
+const MISSING_PREFIX = "missing:";
+
+type GraphMode = "focus" | "global";
 
 type SchemaNodeData = {
   name: string;
   category: string;
   selected: boolean;
   invalid: boolean;
+  missing: boolean;
   fields: SchemaCatalogField[];
 };
 
-// Custom node: the schema name, plus a hover tooltip listing its fields and their
-// rendered type strings (same dark-pill style as the graph builder's node tooltip).
+// Custom node: the schema name, plus a hover tooltip listing its fields. A
+// `missing` node is a phantom for a referenced type that doesn't exist — it
+// mirrors the "references unknown type" error from the edit panel (red, dashed).
 function SchemaGraphNode({ data }: NodeProps) {
   const d = data as unknown as SchemaNodeData;
   const dev = d.category === "developer";
   return (
     <div
       className={`sg-node${dev ? " dev" : ""}${d.invalid ? " invalid" : ""}${
-        d.selected ? " selected" : ""
-      }`}
+        d.missing ? " missing" : ""
+      }${d.selected ? " selected" : ""}`}
     >
       <Handle type="target" position={Position.Left} />
       <span className="sg-node-name">
@@ -54,17 +61,23 @@ function SchemaGraphNode({ data }: NodeProps) {
         {dev ? " ⚙" : ""}
       </span>
       <div className="node-tooltip">
-        <div className="node-tooltip-heading">Fields</div>
-        {d.fields.length === 0 ? (
-          <span className="port-tooltip-empty">(no fields)</span>
+        {d.missing ? (
+          <span className="port-tooltip-empty">references unknown type</span>
         ) : (
-          <ul className="port-tooltip-list">
-            {d.fields.map((f) => (
-              <li key={f.name}>
-                {f.name}: <code>{f.type}</code>
-              </li>
-            ))}
-          </ul>
+          <>
+            <div className="node-tooltip-heading">Fields</div>
+            {d.fields.length === 0 ? (
+              <span className="port-tooltip-empty">(no fields)</span>
+            ) : (
+              <ul className="port-tooltip-list">
+                {d.fields.map((f) => (
+                  <li key={f.name}>
+                    {f.name}: <code>{f.type}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
       </div>
       <Handle type="source" position={Position.Right} />
@@ -72,57 +85,290 @@ function SchemaGraphNode({ data }: NodeProps) {
   );
 }
 
-// Module-level so React Flow doesn't warn about a new nodeTypes object per render.
-const nodeTypes = { schema: SchemaGraphNode };
+// Collapsed representation of every schema that has no dependency at all.
+function StandaloneChipNode({ data }: NodeProps) {
+  const count = (data as { count: number }).count;
+  return (
+    <div className="sg-chip">
+      {count} standalone schema{count === 1 ? "" : "s"}
+    </div>
+  );
+}
 
-// Build the graph (nodes + dependency edges) from the catalog, laid out LR with
-// dagre for the initial positions. Edge points dependency → dependent, so base
-// types sit on the left and composites on the right.
+// Module-level so React Flow doesn't warn about a new nodeTypes object per render.
+const nodeTypes = { schema: SchemaGraphNode, standaloneChip: StandaloneChipNode };
+
+function edgeMarker(missing: boolean) {
+  const marker = {
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 18,
+      height: 18,
+      ...(missing ? { color: "#dc2626" } : {}),
+    },
+  };
+  return missing
+    ? { ...marker, style: { stroke: "#dc2626", strokeDasharray: "6 4" } }
+    : marker;
+}
+
+// Full topology from the catalog: every schema node + a phantom node per missing
+// referenced type, the dependency/missing edges, and an undirected adjacency map
+// used to find connected components. Real edges point dependency → dependent
+// (base types on the left); missing edges point schema → the unknown type it
+// references (matching the edit-panel error's direction).
+function buildTopology(
+  catalog: SchemaCatalog,
+  list: SchemaListItem[],
+  selectedId: string | null,
+  invalidSet: Set<string>,
+  measured: Map<string, Node["measured"]>,
+): {
+  nodes: Node[];
+  edges: Edge[];
+  adjacency: Map<string, Set<string>>;
+  deps: Map<string, Set<string>>;
+} {
+  // Collection is a container but also a real schema, so it graphs as a node.
+  const schemas = schemasWithCollection(catalog);
+  const names = new Set(schemas.map((s) => s.name));
+  // Primitive types (scalars) reported by the backend catalog — never references.
+  const scalars = new Set(catalog.scalars);
+  const selectedName = list.find((l) => l.id === selectedId)?.name ?? null;
+
+  const edges: Edge[] = [];
+  const adjacency = new Map<string, Set<string>>();
+  // Directed "X depends on Y" (schema → the schema/missing type it references),
+  // used to focus a node's ancestors (dependencies) only.
+  const deps = new Map<string, Set<string>>();
+  const missingTypes = new Set<string>();
+  const seen = new Set<string>();
+  const link = (a: string, b: string) => {
+    (adjacency.get(a) ?? adjacency.set(a, new Set()).get(a)!).add(b);
+    (adjacency.get(b) ?? adjacency.set(b, new Set()).get(b)!).add(a);
+  };
+  const dependsOn = (a: string, b: string) =>
+    (deps.get(a) ?? deps.set(a, new Set()).get(a)!).add(b);
+
+  for (const s of schemas) {
+    for (const f of s.fields) {
+      const dep = baseType(f.type);
+      if (dep === s.name || scalars.has(dep)) continue; // scalars aren't references
+      if (names.has(dep)) {
+        dependsOn(s.name, dep);
+        const key = `${dep}->${s.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push({ id: key, source: dep, target: s.name, ...edgeMarker(false) });
+        link(dep, s.name);
+      } else {
+        const missId = `${MISSING_PREFIX}${dep}`;
+        dependsOn(s.name, missId);
+        const key = `miss:${s.name}->${dep}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push({ id: key, source: s.name, target: missId, ...edgeMarker(true) });
+        missingTypes.add(dep);
+        link(s.name, missId);
+      }
+    }
+  }
+
+  const mk = (id: string, data: SchemaNodeData): Node => ({
+    id,
+    type: "schema",
+    position: { x: 0, y: 0 },
+    data: data as unknown as Record<string, unknown>,
+    measured: measured.get(id),
+  });
+
+  const nodes: Node[] = schemas.map((s) =>
+    mk(s.name, {
+      name: s.name,
+      category: s.category,
+      selected: s.name === selectedName,
+      invalid: invalidSet.has(s.name),
+      missing: false,
+      fields: s.fields,
+    }),
+  );
+  for (const dep of missingTypes) {
+    nodes.push(
+      mk(`${MISSING_PREFIX}${dep}`, {
+        name: dep,
+        category: "",
+        selected: false,
+        invalid: false,
+        missing: true,
+        fields: [],
+      }),
+    );
+  }
+
+  return { nodes, edges, adjacency, deps };
+}
+
+// Weakly-connected components over the undirected adjacency (iterative DFS).
+function connectedComponents(
+  nodeIds: string[],
+  adjacency: Map<string, Set<string>>,
+): string[][] {
+  const seen = new Set<string>();
+  const comps: string[][] = [];
+  for (const start of nodeIds) {
+    if (seen.has(start)) continue;
+    const comp: string[] = [];
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const id = stack.pop()!;
+      comp.push(id);
+      for (const nb of adjacency.get(id) ?? []) {
+        if (!seen.has(nb)) {
+          seen.add(nb);
+          stack.push(nb);
+        }
+      }
+    }
+    comps.push(comp);
+  }
+  return comps;
+}
+
+// Lay out one component with dagre, then shift it to the origin and report its
+// bounding box so the caller can pack it into the grid.
+function layoutCluster(
+  ids: Set<string>,
+  nodes: Node[],
+  edges: Edge[],
+): { nodes: Node[]; width: number; height: number } {
+  const laid = layoutWithDagre(
+    nodes.filter((n) => ids.has(n.id)),
+    edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+    "LR",
+  );
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const n of laid) {
+    const { w, h } = nodeSize(n);
+    minX = Math.min(minX, n.position.x);
+    minY = Math.min(minY, n.position.y);
+    maxX = Math.max(maxX, n.position.x + w);
+    maxY = Math.max(maxY, n.position.y + h);
+  }
+  return {
+    nodes: laid.map((n) => ({ ...n, position: { x: n.position.x - minX, y: n.position.y - minY } })),
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
+// Focus view: the selected schema plus its ancestors only — every schema it
+// depends on, transitively, and any missing types it references. Dependents
+// (schemas that consume it) are intentionally left out. Empty when nothing is
+// selected — the list already covers everything else.
+function buildFocus(
+  topo: ReturnType<typeof buildTopology>,
+  selectedName: string | null,
+): { nodes: Node[]; edges: Edge[] } {
+  if (!selectedName) return { nodes: [], edges: [] };
+  const ids = new Set<string>([selectedName]);
+  const stack = [selectedName];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    for (const dep of topo.deps.get(cur) ?? []) {
+      if (!ids.has(dep)) {
+        ids.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+  const edges = topo.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+  return { nodes: layoutWithDagre(topo.nodes.filter((n) => ids.has(n.id)), edges, "LR"), edges };
+}
+
+// Global map: dagre each weakly-connected component on its own, shelf-pack the
+// clusters into a rough grid, and collapse every edgeless schema into one chip
+// (so orphans don't stack into a sparse column the way a single dagre pass does).
+function buildGlobal(topo: ReturnType<typeof buildTopology>): { nodes: Node[]; edges: Edge[] } {
+  const comps = connectedComponents(
+    topo.nodes.map((n) => n.id),
+    topo.adjacency,
+  );
+
+  const cells: { nodes: Node[]; width: number; height: number }[] = [];
+  let standaloneCount = 0;
+  for (const comp of comps) {
+    if (comp.length === 1) {
+      standaloneCount += 1; // phantoms always have an edge, so this is a real orphan schema
+      continue;
+    }
+    cells.push(layoutCluster(new Set(comp), topo.nodes, topo.edges));
+  }
+  if (standaloneCount > 0) {
+    cells.push({
+      nodes: [
+        {
+          id: CHIP_ID,
+          type: "standaloneChip",
+          position: { x: 0, y: 0 },
+          width: 220,
+          height: 48,
+          data: { count: standaloneCount },
+        },
+      ],
+      width: 220,
+      height: 48,
+    });
+  }
+
+  // Shelf-pack: rows wrap once they pass a roughly-square target width. Tallest
+  // clusters first keeps the shelves tight.
+  cells.sort((a, b) => b.height - a.height);
+  const gap = 60;
+  const area = cells.reduce((s, c) => s + c.width * c.height, 0);
+  const maxW = cells.reduce((m, c) => Math.max(m, c.width), 0);
+  const rowLimit = Math.max(maxW, Math.sqrt(area) * 1.4);
+
+  const placed: Node[] = [];
+  let x = 0,
+    y = 0,
+    rowH = 0;
+  for (const cell of cells) {
+    if (x > 0 && x + cell.width > rowLimit) {
+      x = 0;
+      y += rowH + gap;
+      rowH = 0;
+    }
+    for (const n of cell.nodes) {
+      placed.push({ ...n, position: { x: n.position.x + x, y: n.position.y + y } });
+    }
+    x += cell.width + gap;
+    rowH = Math.max(rowH, cell.height);
+  }
+
+  // Every edge connects two clustered (non-standalone) nodes, so all survive.
+  return { nodes: placed, edges: topo.edges };
+}
+
 function buildGraph(
   catalog: SchemaCatalog,
   list: SchemaListItem[],
   selectedId: string | null,
   invalid: string[],
   errorName: string | null,
+  mode: GraphMode,
+  measured: Map<string, Node["measured"]>,
 ): { nodes: Node[]; edges: Edge[] } {
-  const names = new Set(catalog.schemas.map((s) => s.name));
   const invalidSet = new Set(invalid);
   if (errorName) invalidSet.add(errorName);
-  const selectedName = list.find((l) => l.id === selectedId)?.name ?? null;
-
-  const edges: Edge[] = [];
-  const seen = new Set<string>();
-  for (const s of catalog.schemas) {
-    for (const f of s.fields) {
-      const dep = baseType(f.type);
-      if (!names.has(dep) || dep === s.name) continue;
-      const key = `${dep}->${s.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      edges.push({
-        id: key,
-        source: dep,
-        target: s.name,
-        // Arrowhead points at the dependent, so a cycle (A→B→A) reads clearly.
-        markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
-      });
-    }
+  const topo = buildTopology(catalog, list, selectedId, invalidSet, measured);
+  if (mode === "focus") {
+    return buildFocus(topo, list.find((l) => l.id === selectedId)?.name ?? null);
   }
-
-  const nodes: Node[] = catalog.schemas.map((s) => ({
-    id: s.name,
-    type: "schema",
-    position: { x: 0, y: 0 },
-    data: {
-      name: s.name,
-      category: s.category,
-      selected: s.name === selectedName,
-      invalid: invalidSet.has(s.name),
-      fields: s.fields,
-    } satisfies SchemaNodeData,
-  }));
-
-  return { nodes: layoutWithDagre(nodes, edges, "LR"), edges };
+  return buildGlobal(topo);
 }
 
 function DependencyGraph() {
@@ -133,36 +379,90 @@ function DependencyGraph() {
   const errorName = useSchemaStore((s) => s.errorName);
   const select = useSchemaStore((s) => s.select);
 
+  const [mode, setMode] = useState<GraphMode>("focus");
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const { fitView } = useReactFlow();
+  const { fitView, setCenter, getZoom } = useReactFlow();
 
-  // Rebuild when the data changes, but PRESERVE existing node positions — so
-  // selecting/flagging a schema restyles without moving anything, and manual
-  // drags or a prior Auto-layout survive. New nodes get dagre's initial position.
+  // Live nodes, read synchronously so a rebuild can reuse measured sizes and
+  // preserve positions without listing `nodes` as an effect dependency.
+  const nodesRef = useRef<Node[]>(nodes);
+  nodesRef.current = nodes;
+  const prevSigRef = useRef("");
+  const prevSelRef = useRef<string | null>(null);
+
+  // Pan so the selected schema sits in the middle of the view (focus mode). In
+  // global mode, or with nothing selected, fall back to framing the whole graph.
+  // Keeps the current zoom so repeated selections just glide, they don't rescale.
+  const frame = useCallback(
+    (rendered: Node[], selectedName: string | null) => {
+      const target = mode === "focus" && selectedName
+        ? rendered.find((n) => n.id === selectedName)
+        : null;
+      window.requestAnimationFrame(() => {
+        if (target) {
+          const { w, h } = nodeSize(target);
+          void setCenter(target.position.x + w / 2, target.position.y + h / 2, {
+            zoom: getZoom(),
+            duration: 300,
+          });
+        } else if (rendered.length) {
+          void fitView({ duration: 300 });
+        }
+      });
+    },
+    [mode, setCenter, getZoom, fitView],
+  );
+
+  // Rebuild on any data/mode change. Re-frame when the rendered node set changes
+  // (new connected component) OR the selection moves — the latter re-centers on a
+  // sibling in the same component. A pure restyle (invalid flag toggling) keeps
+  // positions, manual drags, and the current viewport in place.
   useEffect(() => {
     if (!catalog) {
       setNodes([]);
       setEdges([]);
+      prevSigRef.current = "";
+      prevSelRef.current = null;
       return;
     }
-    const built = buildGraph(catalog, list, selectedId, Object.keys(invalid), errorName);
-    setNodes((prev) => {
-      const pos = new Map(prev.map((n) => [n.id, n.position]));
-      return built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
-    });
-    setEdges(built.edges);
-  }, [catalog, list, selectedId, invalid, errorName, setNodes, setEdges]);
+    const measured = new Map(nodesRef.current.map((n) => [n.id, n.measured]));
+    const built = buildGraph(catalog, list, selectedId, Object.keys(invalid), errorName, mode, measured);
+    const sig = `${mode}::${built.nodes.map((n) => n.id).sort().join(",")}`;
+    const structural = sig !== prevSigRef.current;
+    const selectionChanged = selectedId !== prevSelRef.current;
+    prevSigRef.current = sig;
+    prevSelRef.current = selectedId;
 
-  // Re-run dagre using the nodes' measured sizes, then frame the result.
+    let rendered = built.nodes;
+    if (!structural) {
+      const pos = new Map(nodesRef.current.map((n) => [n.id, n.position]));
+      rendered = built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+    }
+    setNodes(rendered);
+    setEdges(built.edges);
+
+    if (structural || selectionChanged) {
+      frame(rendered, list.find((l) => l.id === selectedId)?.name ?? null);
+    }
+  }, [catalog, list, selectedId, invalid, errorName, mode, setNodes, setEdges, frame]);
+
+  // Re-run the layout for the current mode using the nodes' measured sizes, then
+  // frame the result.
   const onLayout = useCallback(() => {
-    setNodes((nds) => layoutWithDagre(nds, edges, "LR"));
+    if (!catalog) return;
+    const measured = new Map(nodesRef.current.map((n) => [n.id, n.measured]));
+    const built = buildGraph(catalog, list, selectedId, Object.keys(invalid), errorName, mode, measured);
+    setNodes(built.nodes);
+    setEdges(built.edges);
     window.requestAnimationFrame(() => void fitView({ duration: 300 }));
-  }, [edges, setNodes, fitView]);
+  }, [catalog, list, selectedId, invalid, errorName, mode, setNodes, setEdges, fitView]);
 
   if (!catalog) return <div className="muted small schema-graph-empty">Loading graph…</div>;
   if (catalog.schemas.length === 0)
     return <div className="muted small schema-graph-empty">No schemas to graph yet.</div>;
+
+  const focusEmpty = mode === "focus" && nodes.length === 0;
 
   return (
     <ReactFlow
@@ -174,16 +474,37 @@ function DependencyGraph() {
       fitView
       nodesConnectable={false}
       onNodeClick={(_e, n) => {
-        // Clicking a user schema selects it for editing; dev schemas aren't editable.
+        if (n.type !== "schema") return; // ignore the standalone chip
+        // Only user schemas are editable/selectable (phantom + dev nodes aren't).
         const row = list.find((l) => l.name === n.id);
-        if (row) select(row.id);
+        if (!row) return;
+        select(row.id);
+        if (mode === "global") setMode("focus");
       }}
     >
       <Panel position="top-right">
-        <button className="sg-layout-btn" onClick={onLayout} title="Arrange left-to-right (dagre)">
-          Auto-layout ↦
-        </button>
+        <div className="sg-toolbar">
+          <button
+            className="sg-layout-btn"
+            onClick={() => setMode((m) => (m === "focus" ? "global" : "focus"))}
+            title={
+              mode === "focus"
+                ? "Show every schema, clustered"
+                : "Focus the selected schema's dependencies"
+            }
+          >
+            {mode === "focus" ? "Global map ⊞" : "Focus ◎"}
+          </button>
+          <button className="sg-layout-btn" onClick={onLayout} title="Arrange (dagre)">
+            Auto-layout ↦
+          </button>
+        </div>
       </Panel>
+      {focusEmpty && (
+        <div className="sg-graph-hint">
+          Select a schema to focus its dependencies, or switch to Global map.
+        </div>
+      )}
       <Background />
       <Controls showInteractive={false} />
     </ReactFlow>

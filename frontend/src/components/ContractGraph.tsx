@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   Background,
   Controls,
@@ -18,6 +18,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useContractStore } from "../store/useContractStore";
 import { layoutWithDagre } from "../lib/layout";
+import { baseType, schemasWithCollection } from "../lib/schemaTypes";
 import type { SchemaCatalog, SchemaCatalogField } from "../api/types";
 
 // Role → colour. A schema used in several roles gets one ring per role (no
@@ -27,19 +28,11 @@ type Role = keyof typeof ROLE_COLORS;
 const ROLE_ORDER: Role[] = ["in", "out", "cfg"];
 const ROLE_LABEL: Record<Role, string> = { in: "input", out: "output", cfg: "config" };
 
-// Strip container wrappers ("Collection[FileRef]" → "FileRef") to the base schema
-// name — graph nodes are keyed by base schema name.
-function baseType(display: string): string {
-  let t = display.trim();
-  let m: RegExpMatchArray | null;
-  while ((m = t.match(/^\w+\[(.*)\]$/))) t = m[1].trim();
-  return t;
-}
-
 type ContractNodeData = {
   name: string;
   dev: boolean;
   invalid: boolean;
+  missing: boolean;
   roles: Role[];
   fields: SchemaCatalogField[];
 };
@@ -56,9 +49,11 @@ function ContractGraphNode({ data }: NodeProps) {
   const roleText = d.roles.map((r) => ROLE_LABEL[r]).join(" + ");
   return (
     <div
-      className={`sg-node${d.dev ? " dev" : ""}${d.invalid ? " invalid" : ""}`}
+      className={`sg-node${d.dev ? " dev" : ""}${d.missing ? " missing" : ""}${d.invalid ? " invalid" : ""}`}
       style={ring ? { boxShadow: ring } : undefined}
-      title={roleText ? `used as ${roleText}` : undefined}
+      title={
+        d.missing ? "schema not found" : roleText ? `used as ${roleText}` : undefined
+      }
     >
       <Handle type="target" position={Position.Left} />
       <span className="sg-node-name">
@@ -66,6 +61,10 @@ function ContractGraphNode({ data }: NodeProps) {
         {d.dev ? " ⚙" : ""}
       </span>
       <div className="node-tooltip">
+        {d.missing ? (
+          <span className="port-tooltip-empty">references unknown type</span>
+        ) : (
+        <>
         <div className="node-tooltip-heading">Fields</div>
         {d.fields.length === 0 ? (
           <span className="port-tooltip-empty">(no fields)</span>
@@ -78,6 +77,8 @@ function ContractGraphNode({ data }: NodeProps) {
             ))}
           </ul>
         )}
+        </>
+        )}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -86,39 +87,90 @@ function ContractGraphNode({ data }: NodeProps) {
 
 const nodeTypes = { schema: ContractGraphNode };
 
-// Full schema dependency graph (all dev+user schemas + field-dependency edges),
-// with role rings from the current contract and broken schemas flagged red.
+// The map of just the schemas THIS contract uses: every schema referenced by a
+// port/slot/config, plus each of those schemas' transitive dependency ancestors,
+// wired by field-dependency edges. Role rings mark the directly-used schemas;
+// broken schemas flag red; a used schema that doesn't exist shows as a red-dashed
+// "missing" node.
 function buildGraph(
   catalog: SchemaCatalog,
   roleMap: Map<string, Role[]>,
   invalid: string[],
 ): { nodes: Node[]; edges: Edge[] } {
-  const names = new Set(catalog.schemas.map((s) => s.name));
+  const schemas = schemasWithCollection(catalog);
+  const byName = new Map(schemas.map((s) => [s.name, s]));
+  const scalars = new Set(catalog.scalars);
   const invalidSet = new Set(invalid);
-  const edges: Edge[] = [];
+
+  // All dependency edges + directed deps map, for the ancestor closure.
+  const allEdges: Edge[] = [];
+  const deps = new Map<string, Set<string>>();
   const seen = new Set<string>();
-  for (const s of catalog.schemas) {
+  for (const s of schemas) {
     for (const f of s.fields) {
       const dep = baseType(f.type);
-      if (!names.has(dep) || dep === s.name) continue;
+      if (dep === s.name || scalars.has(dep) || !byName.has(dep)) continue;
+      (deps.get(s.name) ?? deps.set(s.name, new Set()).get(s.name)!).add(dep);
       const key = `${dep}->${s.name}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push({ id: key, source: dep, target: s.name, markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 } });
+      allEdges.push({ id: key, source: dep, target: s.name, markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 } });
     }
   }
-  const nodes: Node[] = catalog.schemas.map((s) => ({
-    id: s.name,
+
+  // Closure: the directly-used schemas + everything they depend on, transitively.
+  // A used name that isn't a real schema (and isn't a scalar) becomes a phantom.
+  const ids = new Set<string>();
+  const missing = new Set<string>();
+  const stack: string[] = [];
+  for (const used of roleMap.keys()) {
+    if (scalars.has(used)) continue;
+    if (byName.has(used)) {
+      if (!ids.has(used)) {
+        ids.add(used);
+        stack.push(used);
+      }
+    } else {
+      missing.add(used);
+    }
+  }
+  while (stack.length) {
+    const cur = stack.pop()!;
+    for (const dep of deps.get(cur) ?? []) {
+      if (!ids.has(dep)) {
+        ids.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+
+  const roles = (name: string) =>
+    (roleMap.get(name) ?? []).slice().sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b));
+  const mk = (id: string, data: ContractNodeData): Node => ({
+    id,
     type: "schema",
     position: { x: 0, y: 0 },
-    data: {
-      name: s.name,
-      dev: s.category === "developer",
-      invalid: invalidSet.has(s.name),
-      roles: (roleMap.get(s.name) ?? []).slice().sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)),
-      fields: s.fields,
-    } satisfies ContractNodeData,
-  }));
+    data: data as unknown as Record<string, unknown>,
+  });
+
+  const nodes: Node[] = [];
+  for (const id of ids) {
+    const s = byName.get(id)!;
+    nodes.push(
+      mk(id, {
+        name: s.name,
+        dev: s.category === "developer",
+        invalid: invalidSet.has(s.name),
+        missing: false,
+        roles: roles(id),
+        fields: s.fields,
+      }),
+    );
+  }
+  for (const name of missing) {
+    nodes.push(mk(name, { name, dev: false, invalid: false, missing: true, roles: roles(name), fields: [] }));
+  }
+  const edges = allEdges.filter((e) => ids.has(e.source) && ids.has(e.target));
   return { nodes: layoutWithDagre(nodes, edges, "LR"), edges };
 }
 
@@ -146,21 +198,34 @@ function DependencyGraph() {
     return new Map([...m].map(([k, v]) => [k, [...v]] as [string, Role[]]));
   }, [draft]);
 
-  // Rebuild on catalog/role/validity change, preserving node positions so
-  // re-tinting never shifts the layout (same approach as the schema graph).
+  const prevSigRef = useRef("");
+
+  // Rebuild on catalog/role/validity change. Re-frame (fitView) when the set of
+  // used schemas actually changes — a pure re-tint (validity toggle) preserves
+  // positions so the layout never jumps.
   useEffect(() => {
     if (!catalog) {
       setNodes([]);
       setEdges([]);
+      prevSigRef.current = "";
       return;
     }
     const built = buildGraph(catalog, roleMap, invalidSchemas);
-    setNodes((prev) => {
-      const pos = new Map(prev.map((n) => [n.id, n.position]));
-      return built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
-    });
+    const sig = built.nodes.map((n) => n.id).sort().join(",");
+    const structural = sig !== prevSigRef.current;
+    prevSigRef.current = sig;
+
+    if (structural) {
+      setNodes(built.nodes);
+      if (built.nodes.length) window.requestAnimationFrame(() => void fitView({ duration: 300 }));
+    } else {
+      setNodes((prev) => {
+        const pos = new Map(prev.map((n) => [n.id, n.position]));
+        return built.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+      });
+    }
     setEdges(built.edges);
-  }, [catalog, roleMap, invalidSchemas, setNodes, setEdges]);
+  }, [catalog, roleMap, invalidSchemas, setNodes, setEdges, fitView]);
 
   const onLayout = () => {
     setNodes((nds) => layoutWithDagre(nds, edges, "LR"));
@@ -196,6 +261,11 @@ function DependencyGraph() {
           Auto-layout ↦
         </button>
       </Panel>
+      {nodes.length === 0 && (
+        <div className="sg-graph-hint">
+          Add a port, slot or config schema to see the schemas this contract uses.
+        </div>
+      )}
       <Background />
       <Controls showInteractive={false} />
     </ReactFlow>

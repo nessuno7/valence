@@ -180,8 +180,9 @@ class NodeUserDefintion(Base):
     label      = Column(String, nullable=True) 
     description = Column(String, nullable=True) # if user doesn't want to describe then don't
     config_labels = Column(JSON, nullable=True) # nullable when there is no config field
-    bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed 
-    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())                                             
+    bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed
+    code_submission = Column(String, nullable=True) # user snippet; null for LLM nodes (requires_code=False)
+    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     """
     category: str = "other"            # inherited by type

@@ -28,7 +28,7 @@ def developer_schema_dict() -> dict[str, dict]:
 
 
 SCALARS = {"int": int, "str": str, "float": float, "bool": bool}
-CONTAINERS = {"list": list}
+CONTAINERS = {"list": list}   # "Collection" is added by dev/map_schema.py after the class is defined (avoids a circular import)
 
 
 

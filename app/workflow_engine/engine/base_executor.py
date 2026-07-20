@@ -26,7 +26,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
     from ..dev.nodes.base import BaseNode
-    from ..nodes.registry import _registry, resolve as dev_resolve
+    from ..nodes.registry import _registry, resolve_type, resolve as dev_resolve
     from ..contracts.registry import _contract_registry
     from ..schemas.registry import _schema_registry
     from ..builders.schema_builder import SchemaBuilder
@@ -86,7 +86,7 @@ class BaseExecutor(ABC):
         # exact dev type and the "base_subgraph.{id}" prefix convention (via a "."
         # split). Names are unique across dev/user, so membership cleanly separates.
         if type_name in self.nodes:
-            return dev_resolve(type_name=self.nodes[type_name]["type"])
+            return resolve_type(type_name=self.nodes[type_name]["type"])
         return dev_resolve(type_name=type_name)
 
     def _schema_closure(self, contract_def: dict) -> dict:

@@ -12,7 +12,7 @@ from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.bindings.cloud_store import ObjectStore, get_graph_store
 from app.workflow_engine.dev.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.materialize import resolve_user_node, build_nodes_dict
 from app.workflow_engine.dev.nodes.file.file import BaseFileNode
 from app.workflow_engine.dev.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.builders.file_seeding import seed_folder_ref, seed_file_ref, SeedError, try_delete
@@ -33,7 +33,8 @@ def _get_graph_node(db:Session, user_id:str, graph_id:str, node_id:str):
     if node_id not in graph_row.nodes:
         raise HTTPException(status_code=404, detail="Node not found in graph")
     
-    if not issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFileNode):
+    nodes_dict = build_nodes_dict(db, user_id)
+    if not issubclass(resolve_user_node(graph_row.nodes[node_id]["type"], nodes_dict), BaseFileNode):
         raise HTTPException(status_code=422, detail="Node does not accept file input")
 
     return graph_row
@@ -115,7 +116,7 @@ def presign_upload(
     # bytes land where the run's nodes will read them.
     client = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
-    node_cls = resolve(graph_row.nodes[node_id]["type"])
+    node_cls = resolve_user_node(graph_row.nodes[node_id]["type"], build_nodes_dict(db, MOCK_USER_ID))
     if issubclass(node_cls, BaseFolderNode):
         batch_id = uuid.uuid4().hex
         folder_size_bytes = 0 
@@ -154,7 +155,7 @@ def presign_upload(
             raise HTTPException(status_code=413, detail=f"File exceeds max size of {MAX_UPLOAD_BYTES} bytes")
         
         ext = posixpath.splitext(body.filename)[1].lower()
-        if ext not in resolve(graph_row.nodes[node_id]["type"]).supported_formats:
+        if ext not in node_cls.supported_formats:
             raise HTTPException(status_code=415, detail=f"File extension {ext} is not supported")
 
         file_id = uuid.uuid4().hex
@@ -217,7 +218,7 @@ def complete_upload(
 
     client = get_graph_store(graph_row.resources, MOCK_USER_ID)
     
-    if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
+    if issubclass(resolve_user_node(graph_row.nodes[node_id]["type"], build_nodes_dict(db, MOCK_USER_ID)), BaseFolderNode):
         batch_id = file_id
         rows: list = files_repo.get_file_reqs(db, user_id=MOCK_USER_ID, batch_id=batch_id, status="pending")
 
@@ -315,12 +316,13 @@ def get_current_file(
 
     client = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
-    if issubclass(resolve(graph_row.nodes[node_id]["type"]), BaseFolderNode):
+    node_cls = resolve_user_node(graph_row.nodes[node_id]["type"], build_nodes_dict(db, MOCK_USER_ID))
+    if issubclass(node_cls, BaseFolderNode):
         try:
             folder = seed_folder_ref(
                 db=db,
                 client=client,
-                supported=resolve(graph_row.nodes[node_id]["type"]).supported_formats,
+                supported=node_cls.supported_formats,
                 graph_id=graph_id,
                 node_id=node_id,
                 user_id=MOCK_USER_ID
@@ -333,7 +335,7 @@ def get_current_file(
             file = seed_file_ref(
                 db=db,
                 client=client,
-                supported=resolve(graph_row.nodes[node_id]["type"]).supported_formats,
+                supported=node_cls.supported_formats,
                 graph_id=graph_id,
                 node_id=node_id,
                 user_id=MOCK_USER_ID

@@ -1,6 +1,5 @@
 from ..core.contract import NodeContract
-from ..schemas.materialize import user_models
-from ..schemas.registry import _schema_registry as dev_schemas
+from ..schemas.materialize import user_models, resolve_schema
 from sqlalchemy.orm import Session
 from app.db.repositories.contracts import get_contract_dict, collection_contract_version as contract_version
 from app.db.repositories.schemas import collection_schema_version as schema_version
@@ -12,17 +11,18 @@ _user_contract_cache: dict[str, dict[str, NodeContract]] = {}  # {user_id: {name
 
 
 def build_contracts(db: Session, defs: dict[str, dict], user_id) -> dict[str, NodeContract]:
-    user_schema = user_models(db, user_id)            # user's built schema models (also populates their cache)
-    known = {**dev_schemas, **user_schema}        # name -> model; names are unique across dev/user
+    user_models(db, user_id)                          # populates the user's schema-model cache resolve_schema reads
     cache: dict[str, NodeContract] = {}
     for name, c in defs.items():
         try:
+            # s is a type spec: a bare schema name or a container spec {container, arg}.
+            # resolve_schema handles both (scalars/dev/user models + list/Collection).
             cache[name] = NodeContract(
-                input_ports={port: known[s] for port, s in c["input_ports"].items()},
-                output_slots={slot: known[s] for slot, s in c["output_slots"].items()},
-                config_schema=known[c["config_schema"]] if c["config_schema"] else None,
+                input_ports={port: resolve_schema(s, user_id) for port, s in c["input_ports"].items()},
+                output_slots={slot: resolve_schema(s, user_id) for slot, s in c["output_slots"].items()},
+                config_schema=resolve_schema(c["config_schema"], user_id) if c["config_schema"] else None,
             )
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
             continue                              # references an unknown/broken schema -> omit (invalid)
     _user_contract_cache[user_id] = cache          # fresh dict: drops deleted/now-broken contracts
     return cache

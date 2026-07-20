@@ -74,7 +74,7 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
 
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
-    validate_node_types(body.nodes)
+    validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     validation, build_warnings = _check_structure(graph_def, db=db)
     validation_errors = _apply_validation(graph_def, validation)
@@ -107,7 +107,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
-    validate_node_types(body.nodes)
+    validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id)
     validation_errors = _apply_validation(graph_def, validation)

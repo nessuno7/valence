@@ -54,6 +54,17 @@ that can be dropped into another graph as a single node and run as a Temporal
   developer node contracts in `contracts/registry.py`. (The old
   `schemas/common_contracts.py` / `schemas/file_schema.py` are gone — see
   "User-defined schemas & node contracts".)
+- **LLM node** (`special/llm.py` — `BaseLlmNode`, kind `Llm`) is deliberately
+  **generic and code-free**: it must contain **no user/business logic**. All data
+  processing (loading, transforming, filtering, joining) is done by **upstream nodes**
+  *before* it runs. The LLM node only flattens its already-resolved inputs into the
+  prompt — input dicts inline as JSON, each `FileRef` downloaded and attached as
+  `BinaryContent` labeled by filename — runs the agent with the **prompt taken from
+  `config`** (not an input port), and emits **exactly** the model's structured output,
+  one field per output slot. Because its output is nothing but the LLM's output, a
+  single `execute` serves every LLM contract; concrete `v1_*` LLM nodes just set a
+  contract. The `output_slots` dict is collapsed into one pydantic-ai `output_type` in
+  the llm resolver (`bindings/llm.py`) and read back per slot.
 - **Loop nodes** use fixed port names `start` (iter 1) and `loop` (iter ≥2), and
   slots `break`/`continue`. The executor special-cases them (see below).
 - **`app/special_function/`** — a vendored business-name grouping (entity

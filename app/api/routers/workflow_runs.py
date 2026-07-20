@@ -238,7 +238,7 @@ async def start_run(
 
     node_dict = get_node_dict(db, user_id=MOCK_USER_ID)
 
-    def_nodes: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str}]
+    def_nodes: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str, "code_submission":str}]
     def_contracts: dict[str, dict[str, ]] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
     def_schemas: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
     
@@ -246,7 +246,12 @@ async def start_run(
         if node_name in _registry:
             continue
         contract_name = node_dict[node_name]["contract"]
-        def_nodes[node_name] = {"type": node_dict[node_name]["type"], "contract": contract_name}
+        def_nodes[node_name] = {
+            "type": node_dict[node_name]["type"],
+            "contract": contract_name,
+            "code_submission": node_dict[node_name]["code_submission"],
+            "binding_kinds": node_dict[node_name]["binding_kinds"]
+        }
 
         if contract_name in _contract_registry:
             continue

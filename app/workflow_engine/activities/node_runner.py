@@ -48,7 +48,8 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
     # Dev nodes resolve to their canonical registered class; user nodes are rebuilt
     # from the frozen per-node spec (type + contract + schema closure) shipped in the
     # payload — never the DB, so the run stays pinned to its start-time snapshot.
-    if payload.node_def.type in _registry:
+    is_dev = payload.node_def.type in _registry
+    if is_dev:
         node_class = dev_resolve(payload.node_def.type)
     else:
         node_class = build_node(payload.node_def.type, payload.node, payload.contract, payload.schemas)
@@ -64,6 +65,11 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
     execute_kwargs = {"inputs": payload.input, "configs": payload.node_def.config}
     if issubclass(node_class, BaseLoopNode):
         execute_kwargs["run_count"] = payload.loop_count
+    # Only user nodes run the base type's code-driven execute (which takes code_submission);
+    # dev nodes override execute without that param, so pass the snippet only for user nodes
+    # whose base type needs code (the LLM family sets requires_code=False → skipped).
+    if not is_dev and node_class.requires_code:
+        execute_kwargs["code_submission"] = payload.node.get("code_submission")
 
     try:
         # Threading is centralised here so no node has to remember asyncio.to_thread:

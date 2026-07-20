@@ -17,17 +17,9 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useNodeStore } from "../store/useNodeStore";
 import { layoutWithDagre } from "../lib/layout";
+import { baseType, schemasWithCollection } from "../lib/schemaTypes";
 import type { ContractStructure } from "../store/useNodeStore";
 import type { SchemaCatalog, SchemaCatalogField } from "../api/types";
-
-// Strip container wrappers ("Collection[FileRef]" → "FileRef") to the base schema
-// name — schema nodes are keyed by base name so shared schemas collapse to one.
-function baseType(display: string): string {
-  let t = display.trim();
-  let m: RegExpMatchArray | null;
-  while ((m = t.match(/^\w+\[(.*)\]$/))) t = m[1].trim();
-  return t;
-}
 
 // ── Node components ──────────────────────────────────────────────────
 function RootNode({ data }: NodeProps) {
@@ -106,7 +98,7 @@ function buildRootedGraph(
   catalog: SchemaCatalog,
   invalidSchemas: string[],
 ): { nodes: Node[]; edges: Edge[] } {
-  const schemaByName = new Map(catalog.schemas.map((s) => [s.name, s]));
+  const schemaByName = new Map(schemasWithCollection(catalog).map((s) => [s.name, s]));
   const invalidSet = new Set(invalidSchemas);
   const nodes: Node[] = [];
   const edges: Edge[] = [];

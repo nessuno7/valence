@@ -28,6 +28,6 @@ def get_node_types(request: Request, response: Response):
     static_list = build_static_catalog()
     dynamic_list = build_dynamic_catalog(MOCK_USER_ID)
     return {
-            "categories": static_list["categories"] + dynamic_list["categories"],
+            "categories": list(dict.fromkeys(static_list["categories"] + dynamic_list["categories"])),
             "nodes": static_list["nodes"] + dynamic_list["nodes"]
             }

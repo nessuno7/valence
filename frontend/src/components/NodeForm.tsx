@@ -160,12 +160,12 @@ export default function NodeForm() {
         <span>Base type</span>
         <select value={draft.type} onChange={(e) => setField({ type: e.target.value })}>
           <option value="">— select base type —</option>
-          {draft.type && !baseTypes.includes(draft.type) && (
+          {draft.type && !baseTypes.some((b) => b.type === draft.type) && (
             <option value={draft.type}>{draft.type} (unknown)</option>
           )}
-          {baseTypes.map((t) => (
-            <option key={t} value={t}>
-              {t}
+          {baseTypes.map((b) => (
+            <option key={b.type} value={b.type}>
+              {b.type}
             </option>
           ))}
         </select>

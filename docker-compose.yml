@@ -38,7 +38,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: runtime
+      target: worker            # runtime + docker CLI, so code nodes can spawn the sandbox
     container_name: ai-pipeline-worker
     restart: unless-stopped
     depends_on:
@@ -61,6 +61,14 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
       LANGFUSE_HOST:       ${LANGFUSE_HOST}
       OPENROUTER_API_KEY:  ${OPENROUTER_API_KEY}
+      # Code nodes run user code in a throwaway `sandbox-runner` container spawned
+      # against the HOST daemon (see the docker.sock mount below). The image must
+      # already exist on the host: `make sandbox-build` before `make up`.
+      SANDBOX_IMAGE:    ${SANDBOX_IMAGE:-sandbox-runner:latest}
+      # Job scratch dir. It is bind-mounted at the SAME absolute path on host and in
+      # this container (see volumes), so the `-v <job>:/sandbox/input` mounts the
+      # sandbox uses resolve correctly on the host daemon. Keep the two in sync.
+      SANDBOX_JOBS_DIR: ${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}
     # Auto-reload on source edits via watchfiles (same lib uvicorn --reload uses):
     # restarts the worker whenever a .py file under /app/app changes.
     command: ["watchfiles", "--filter", "python",
@@ -68,6 +76,11 @@ services:
     volumes:
       - .:/app                  # mount source for hot-reload
       - app_sqlite:/app/data    # SHARE the application SQLite DB with the app
+      - /var/run/docker.sock:/var/run/docker.sock   # spawn sandbox containers on the host daemon
+      # Same path both sides → job dirs the worker writes are visible to the daemon
+      # at the identical path the `docker run -v` mounts reference. Docker creates the
+      # host dir on first use. Works on a bare host and inside compose alike.
+      - ${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}:${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}
 
   # ── FastAPI application + Temporal workers ─────────────────────
   app:

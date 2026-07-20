@@ -6,8 +6,11 @@ import SchemaGraph from "./SchemaGraph";
 // the selected schema, and a live dependency graph of all schemas (dev + user).
 export default function SchemaWorkspace() {
   const list = useSchemaStore((s) => s.list);
+  const catalog = useSchemaStore((s) => s.catalog);
   const selectedId = useSchemaStore((s) => s.selectedId);
+  const selectedDev = useSchemaStore((s) => s.selectedDev);
   const select = useSchemaStore((s) => s.select);
+  const selectDev = useSchemaStore((s) => s.selectDev);
   const loading = useSchemaStore((s) => s.loading);
   const error = useSchemaStore((s) => s.error);
   const invalid = useSchemaStore((s) => s.invalid);
@@ -15,11 +18,15 @@ export default function SchemaWorkspace() {
   const validateAll = useSchemaStore((s) => s.validateAll);
   const refresh = useSchemaStore((s) => s.refresh);
 
+  // Built-in schemas come from the catalog (category "developer"); they're
+  // read-only and have no DB row, so they live in a separate group.
+  const devSchemas = (catalog?.schemas ?? []).filter((s) => s.category === "developer");
+
   return (
     <div className="schema-workspace">
       <aside className="schema-list-pane">
         <div className="schema-list-head">
-          <h2 className="palette-title">Your schemas</h2>
+          <h2 className="palette-title">Schemas</h2>
           <div className="schema-list-actions">
             <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
               ↻
@@ -43,6 +50,8 @@ export default function SchemaWorkspace() {
         )}
         {error && <div className="error-banner">{error}</div>}
         {loading && <div className="muted small">Loading…</div>}
+
+        <div className="schema-list-group">Your schemas</div>
         <ul className="schema-list">
           {list.map((s) => (
             <li key={s.id}>
@@ -57,6 +66,21 @@ export default function SchemaWorkspace() {
           {list.length === 0 && !loading && (
             <li className="muted small">No schemas yet.</li>
           )}
+        </ul>
+
+        <div className="schema-list-group">Built-in ⚙</div>
+        <ul className="schema-list">
+          {devSchemas.map((s) => (
+            <li key={s.name}>
+              <button
+                className={`schema-list-item${selectedDev === s.name ? " active" : ""}`}
+                onClick={() => selectDev(s.name)}
+              >
+                {s.name}
+              </button>
+            </li>
+          ))}
+          {devSchemas.length === 0 && !loading && <li className="muted small">None.</li>}
         </ul>
       </aside>
 

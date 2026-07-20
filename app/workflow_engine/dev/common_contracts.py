@@ -115,10 +115,15 @@ class LlmTestOutput(BaseModel):
     sentence: str
     name: str
 
+@register_schema("LlmModelConfig")
+class LllmModelConfig(BaseModel):
+    model: str
+    prompt: str   # the instructions (system prompt), set in config — not an input port
+
 v1_llm_cntr = register_contract("v1_llm_cntr", NodeContract(
-    input_ports={"prompt": SingleString, "input":SingleString},
+    input_ports={"input": SingleString},
     output_slots={"default":LlmTestOutput},
-    config_schema=SingleString # the model the user picks
+    config_schema=LllmModelConfig # the model the user picks + the prompt
 ))
 
 v1_sentence_user_input_cntr = register_contract("v1_sentence_user_input_cntr", NodeContract(

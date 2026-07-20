@@ -33,6 +33,7 @@ type SchemaStore = {
   errorName: string | null;
   validating: boolean; // a "Validate all" scan is in flight
   selectedId: string | null; // null ⇒ new-draft
+  selectedDev: string | null; // dev schema name being viewed read-only (null otherwise)
   editing: SchemaDetail | null; // loaded detail for selectedId (raw field specs)
   loading: boolean;
   error: string | null;
@@ -45,6 +46,10 @@ type SchemaStore = {
   validateAll: () => Promise<void>;
   // Select a schema to edit (loads its detail), or null for a new draft.
   select: (id: string | null) => Promise<void>;
+  // View a built-in (developer) schema read-only, by name. Its fields come from
+  // the already-loaded catalog — dev schemas aren't in the DB, so there's nothing
+  // to fetch and nothing to edit.
+  selectDev: (name: string) => void;
   // Create (selectedId null) or update the selected schema, then refresh and
   // re-select the saved row. Throws on 422/409 for the caller to surface.
   save: (payload: SchemaPayload) => Promise<SchemaSaveResponse>;
@@ -58,6 +63,7 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
   errorName: null,
   validating: false,
   selectedId: null,
+  selectedDev: null,
   editing: null,
   loading: false,
   error: null,
@@ -84,7 +90,7 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
   },
 
   select: async (id) => {
-    set({ selectedId: id, error: null });
+    set({ selectedId: id, selectedDev: null, error: null });
     if (id === null) {
       set({ editing: null });
       return;
@@ -97,6 +103,8 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
       set({ error: toApiError(e).message });
     }
   },
+
+  selectDev: (name) => set({ selectedDev: name, selectedId: null, editing: null, error: null }),
 
   save: async (payload) => {
     const { selectedId } = get();

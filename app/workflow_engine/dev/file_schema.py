@@ -73,14 +73,24 @@ v1_group_apply_cntr = register_contract("v1_group_apply_cntr", NodeContract(
 class OutputSinkConfig(BaseModel):
     dest_prefix: str  # server-seeded at run start: "outputs/{graph_id}/{node_id}/"
 
+
+@register_schema("FileDownloadSinkConfig")
+class FileDownloadSinkConfig(OutputSinkConfig):
+    # User-chosen download format, file sink only (the folder sink always zips, so it
+    # keeps the format-less OutputSinkConfig). Re-encode the tabular input to
+    # "csv"/"xlsx" so the artifact isn't a raw .feather intermediate. None -> keep the
+    # incoming file verbatim (cheap server-side copy; the only option for non-tabular).
+    format: str | None = None
+
 # file output/download sink (terminal): copies the incoming file to its durable
 # outputs/{graph_id}/{node_id}/ prefix, overwriting any previous output for this
 # node — so it survives run cleanup and stays downloadable. `dest_prefix` is seeded
-# by start_run (server-controlled, not user input); the catalog hides it.
+# by start_run (server-controlled, not user input); the catalog hides it. `format`
+# is the only user-facing field (re-encode on save; see FileDownloadSinkConfig).
 v1_file_download_sink_cntr = register_contract("v1_file_download_sink_cntr", NodeContract(
     input_ports={"default": FileRef},
     output_slots={},  # terminal sink: no graph edges out, payload travels via the envelope
-    config_schema=OutputSinkConfig,
+    config_schema=FileDownloadSinkConfig,
 ))
 
 FolderRef = register_schema("FolderRef")(Collection[FileRef]) # allows for easy mapping of files in a folder

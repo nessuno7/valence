@@ -31,6 +31,7 @@ import type {
   ContractSaveResponse,
   ContractValidateResponse,
   NodeListItem,
+  NodeBaseType,
   NodeDetail,
   NodeDefinitionPayload,
   NodeSaveResponse,
@@ -171,8 +172,8 @@ export async function validateContracts(): Promise<ContractValidateResponse> {
 // CRUD over NodeUserDefinition rows. A node binds a base type to a contract name;
 // create/update carry valid + validation_errors even when the node is stored-but-
 // broken (2xx). A name clash 409s; renaming on update 409s (both thrown).
-export async function getNodeBaseTypes(): Promise<string[]> {
-  const r = await http.get<string[]>("/nodes/base-types");
+export async function getNodeBaseTypes(): Promise<NodeBaseType[]> {
+  const r = await http.get<NodeBaseType[]>("/nodes/base-types");
   return r.data;
 }
 

@@ -1,7 +1,11 @@
-import { useEffect } from "react";
-import { useNodeStore } from "../store/useNodeStore";
+import { Suspense, lazy, useEffect } from "react";
+import { useNodeStore, requiresCode } from "../store/useNodeStore";
 import NodeForm from "./NodeForm";
 import ContractPreviewGraph from "./ContractPreviewGraph";
+
+// Monaco is ~3.8 MB — keep it out of the main bundle and load it only when a
+// code-driven node is actually selected.
+const NodeCodeEditor = lazy(() => import("./NodeCodeEditor"));
 
 // Two-pane node authoring: the user's nodes on the left, the create/edit form on
 // the right. Mirrors ContractWorkspace, minus the dependency graph (nodes have none).
@@ -17,13 +21,18 @@ export default function NodeWorkspace() {
   const validateAll = useNodeStore((s) => s.validateAll);
   const refresh = useNodeStore((s) => s.refresh);
   const contract = useNodeStore((s) => s.draft.contract);
+  const type = useNodeStore((s) => s.draft.type);
+  const baseTypes = useNodeStore((s) => s.baseTypes);
   const loadContractStructure = useNodeStore((s) => s.loadContractStructure);
+  const codeNode = requiresCode(baseTypes, type);
 
   // Resolve the picked contract's structure once here; both the form (config-field
   // dropdown) and the preview graph read it from the store.
   useEffect(() => {
     loadContractStructure(contract);
-  }, [contract, loadContractStructure]);
+    // `type` is a dep too: picking the base type after the contract must still
+    // trigger the code seed (which is gated on requiresCode(type)).
+  }, [contract, type, loadContractStructure]);
 
   const invalidCount = Object.keys(invalid).length;
 
@@ -75,7 +84,13 @@ export default function NodeWorkspace() {
       </section>
 
       <section className="schema-graph-pane">
-        <ContractPreviewGraph />
+        {codeNode ? (
+          <Suspense fallback={<div className="muted small schema-graph-empty">Loading editor…</div>}>
+            <NodeCodeEditor />
+          </Suspense>
+        ) : (
+          <ContractPreviewGraph />
+        )}
       </section>
     </div>
   );

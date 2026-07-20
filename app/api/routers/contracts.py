@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from app.db.session import get_db
 from app.workflow_engine.builders.schema_builder import SchemaBuilder
 from app.workflow_engine.schemas.registry import developer_schema_dict
 from app.workflow_engine.contracts.registry import developer_contracts_dict
 from app.api.deps import MOCK_USER_ID
+from app.api.routers._common import reject_dot
 from app.db.repositories import contracts as repo
 from app.db.repositories import schemas as schema_repo
 
@@ -16,6 +17,13 @@ class ContractPayload(BaseModel):
     input_ports: dict
     output_slots: dict
     config_schema: str | None = None   # None when the contract takes no config
+
+    # Only the contract name is dot-checked; port/slot names (input_ports/output_slots
+    # keys) may contain '.' — that's the intended nested-key delimiter for query nodes.
+    @field_validator("name")
+    @classmethod
+    def _name_dot_free(cls, v: str) -> str:
+        return reject_dot(v, "contract name")
 
 
 def _valid_schema_names(db: Session) -> set[str]:
@@ -28,14 +36,21 @@ def _valid_schema_names(db: Session) -> set[str]:
     return set(valid)
 
 
-def _check_dict(dict_: dict[str, str], known: set[str], errors: list[str], label: str):
-    # port/slot values are bare schema names — must resolve to a known valid schema.
-    for port, schema_name in dict_.items():
-        if schema_name not in known:
-            errors.append(f"{label} '{port}' references unknown schema '{schema_name}'")
+def _check_dict(dict_: dict[str, object], known: set[str], errors: list[str], label: str):
+    # port/slot values are type specs: a bare schema name, or a container spec
+    # {"container", "arg"} (e.g. Collection[IntBox]). is_base_model validates the
+    # spec's shape/container (and rejects Collection[scalar]); the leaf model name
+    # it returns must then resolve to a known valid schema.
+    for port, spec in dict_.items():
+        local: list[str] = []
+        is_model, ref = SchemaBuilder.is_base_model(spec, local)
+        if local:
+            errors.extend(f"{label} '{port}': {m}" for m in local)
+        elif is_model and ref not in known:
+            errors.append(f"{label} '{port}' references unknown schema '{ref}'")
 
 
-def _check_structure(input_ports: dict[str, str], output_slots: dict[str, str], config_schema: str | None, db: Session) -> tuple[bool, list[str]]:
+def _check_structure(input_ports: dict[str, object], output_slots: dict[str, object], config_schema: str | None, db: Session) -> tuple[bool, list[str]]:
     known = _valid_schema_names(db)
     errors: list[str] = []
 

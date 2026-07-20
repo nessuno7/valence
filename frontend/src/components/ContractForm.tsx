@@ -3,6 +3,10 @@ import { toApiError } from "../api/client";
 import { useContractStore } from "../store/useContractStore";
 import type { PortRow } from "../store/useContractStore";
 
+// Wrapper types the backend accepts (registry.CONTAINERS). "" = no wrapper. Keep
+// in sync with the backend; Collection[scalar] is rejected on save.
+const CONTAINERS = ["list", "Collection"];
+
 // Reusable schema picker: lists only VALID schemas. A current value that isn't
 // valid (deleted/broke since save) stays visible as "(unknown)" so it isn't
 // silently coerced. Empty renders a "select schema" placeholder.
@@ -119,6 +123,20 @@ export default function ContractForm() {
               disabled={readOnly}
               onChange={(v) => setRow(r.key, { schema: v })}
             />
+            <select
+              className="schema-field-container"
+              value={r.container}
+              title="Wrap the schema in a container"
+              disabled={readOnly}
+              onChange={(e) => setRow(r.key, { container: e.target.value })}
+            >
+              <option value="">—</option>
+              {CONTAINERS.map((c) => (
+                <option key={c} value={c}>
+                  {c}[ ]
+                </option>
+              ))}
+            </select>
             {!readOnly && (
               <button
                 type="button"

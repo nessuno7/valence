@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from app.db.session import get_db
 from app.workflow_engine.builders.schema_builder import SchemaBuilder, Err, Ok, SchemaValidationError
 from app.workflow_engine.schemas.registry import developer_schema_dict
 from app.api.deps import MOCK_USER_ID
+from app.api.routers._common import reject_dot
 from app.db.repositories import schemas as repo
 
 router = APIRouter(prefix="/schemas", tags=["graphs"])
@@ -12,6 +13,18 @@ router = APIRouter(prefix="/schemas", tags=["graphs"])
 class SchemaPayload(BaseModel):
     name: str
     fields: dict
+
+    @field_validator("name")
+    @classmethod
+    def _name_dot_free(cls, v: str) -> str:
+        return reject_dot(v, "schema name")
+
+    @field_validator("fields")
+    @classmethod
+    def _field_names_dot_free(cls, v: dict) -> dict:
+        for k in v:
+            reject_dot(k, "schema field name")
+        return v
 
 
 def _check_single_schema(schemas_dict: dict[str, dict], name: str, raise_http: bool = True) -> tuple[bool, list[str]]:

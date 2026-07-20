@@ -37,7 +37,7 @@ def _check_structure(graph_def: GraphDef, db: Session, user_id: str = MOCK_USER_
 
 @router.post("/", status_code=201)
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
-    validate_node_types(body.nodes)
+    validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     valid, validation_errors, warnings = _check_structure(graph_def, db)
     row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
@@ -63,7 +63,7 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 
 @router.put("/{graph_id}")
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
-    validate_node_types(body.nodes)
+    validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
 
     # Prune edges left dangling by a changed subgraph boundary (the canvas can't render

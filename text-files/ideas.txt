@@ -104,28 +104,28 @@ caso reale:
 21- db injection + other 
     (DONE) db: remote
     (DONE) file storage: cloud vs in-memory (servside memory)
-    () LLM provider: axctually no binding neede as one person usually has only one clietn
+    (DONE) Langfuse project: axctually no binding neede as one person usually has only one clietn
     
-    fix frontend -> graph seeding should same style as normal seeding
-    (DONE)
+    (DONE) fix frontend -> graph seeding should same style as normal seeding
+    
 
-21- user node creator:
+22- user node creator:
     1) (DONE) modify schema vaidation from model validation to per field validation: eg Trigger: value:int and Number: value:int should typecheck.
     2) (DONE) make schema builder: field name, field type + use other felds
         be aware of cicular "imports" eg (class Trigger has a field of type Foo, that ah field of type Trigger) 
-    3) API endpoint and db managing of NodeContracts
-    4) API endpoint and db managing of Node (probably the lngest)
-    3) refactoring change: move node contract declaration to schemas (eg for DB query node)
-
-    deelete from ..other_functions._tabular import get_agent
-
-    TODO: in matyerialzie.py if needed will have to chnage the model uplaod from my current version
+    3) (DONE) API endpoint and db managing of NodeContracts
+    4) (DONE) API endpoint and db managing of Node (probably the longest)
 
    FIX EXTRA UNSUSED BINGIN INPUT BETWEEN nodes -> self._graph_global_resources
    sme with all_bindigns inside SubgraqphexecutroInput
 
-22- v2 make bindings either greedy or lazy:
+23- issue t fix-> pd.Dataframe in python sandbox ony if it is a certain extension (.xls, .csv)
+
+xx - v2 make bindings either greedy or lazy:
     greedy: 
+
+xx - make the file folder format selection non hardcoded
+    make the sink downlaod the same fomrat as the file when they were inputted
 
 
 xx- web scraping with SearXNG (connect MCP with openclaw)

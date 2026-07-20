@@ -30,4 +30,6 @@ def get_schema_types(request: Request, response: Response):
     return {
         "categories": static_list["categories"] + dynamic_list["categories"],
         "schemas": static_list["schemas"] + dynamic_list["schemas"],
+        "scalars": static_list["scalars"],
+        "containers": static_list["containers"],
     }

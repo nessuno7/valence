@@ -82,6 +82,10 @@ def _create_contract(live, track, body: dict) -> httpx.Response:
 
 
 def _create_node(live, track, body: dict) -> httpx.Response:
+    # Every code-driven base type (all but LLM) needs a snippet to be flagged valid.
+    # The runner calls solution.run(**inputs, configs=configs): ports unpack to named
+    # params, no bindings. (Validated, not executed here, so the body is a no-op.)
+    body.setdefault("code_submission", "def run(configs=None, **ports):\n    return {}")
     r = live.post("/nodes/", json=body)
     if r.status_code == 201:
         track["nodes"].append((r.json()["id"], body["name"]))
@@ -213,7 +217,8 @@ def test_update_node_persists(live, track):
     name = _name()
     nid = _create_node(live, track, {"name": name, "type": "Processor", "contract": c1}).json()["id"]
 
-    r = live.put(f"/nodes/{nid}", json={"name": name, "type": "Processor", "contract": c2})
+    r = live.put(f"/nodes/{nid}", json={"name": name, "type": "Processor", "contract": c2,
+                                        "code_submission": "def run(configs=None, **ports):\n    return {}"})
     assert r.status_code == 200
     assert r.json()["valid"] is True
     assert live.get(f"/nodes/{nid}").json()["contract"] == c2   # change persisted

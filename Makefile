@@ -16,6 +16,11 @@ APP_MODULE     := app.main:app
 SQLITE_DB      := data/workflows.db
 WORKER_SVC		:= worker
 APP_CONTAINER  := ai-pipeline-app   # container_name from docker-compose.yml
+# code-execution sandbox image (built by `sandbox-build`). Keep the value flush with
+# no trailing spaces: Make keeps whitespace before an inline `#`, and it's exported
+# into the env docker-compose passes to the worker, so a stray space taints the image
+# name and every `docker run <img>` fails with "invalid reference format".
+SANDBOX_IMAGE ?= sandbox-runner:latest
 
 # ── Test DBs (resource-binding demo) ────────────────────────────────
 # Two throwaway databases in DIFFERENT dialects, each seeded with its own table
@@ -52,12 +57,12 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
 
 .DEFAULT_GOAL  := help
 .PHONY: help \
-        build build-worker up up-d down restart ps logs logs-app logs-temporal logs-db \
+        sandbox-build build build-worker up up-d down restart ps logs logs-app logs-app-short logs-temporal logs-db \
         shell shell-temporal \
         dev \
         db-shell db-reset \
         start-test-db terminate-test-db seed-all terminate-all \
-        test test-cov lint format typecheck \
+        test test-sandbox test-cov lint format typecheck \
         venv venv-install venv-test venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
         open-ui open-api \
@@ -75,17 +80,20 @@ help:   ## Show this help message
 #  DOCKER / COMPOSE
 # ══════════════════════════════════════════════════════════════════
 
-build:  ## Build (or rebuild) Docker images
+sandbox-build:  ## Build the code-execution sandbox image on the host daemon (run before `up`)
+	docker build -f Dockerfile.sandbox -t $(SANDBOX_IMAGE) .
+
+build: sandbox-build  ## Build (or rebuild) Docker images (incl. the sandbox image)
 	$(COMPOSE) build
 
-build-worker:  ## Rebuild the worker image and recreate just the worker container
+build-worker: sandbox-build  ## Rebuild the worker image and recreate just the worker container
 	$(COMPOSE) build $(WORKER_SVC)
 	$(COMPOSE) up -d --no-deps $(WORKER_SVC)
 
-up-build:     ## Start all services in the foreground (logs visible)
+up-build: sandbox-build  ## Start all services in the foreground (logs visible)
 	$(COMPOSE) up --build -d
 
-up:   ## Start all services in the background (detached)
+up: sandbox-build  ## Start all services in the background (detached)
 	$(COMPOSE) up -d
 
 up-temporal: ## just start temporal service
@@ -105,6 +113,9 @@ logs:   ## Tail logs from ALL services
 
 logs-app: ## Tail logs from the FastAPI app only
 	$(COMPOSE) logs -f $(APP_SERVICE)
+
+logs-app-short: ## Tail app logs, last 20 lines only
+	$(COMPOSE) logs -f --tail=20 $(APP_SERVICE)
 
 logs-temporal: ## Tail logs from the Temporal dev-server only
 	$(COMPOSE) logs -f $(TEMPORAL_SVC)
@@ -215,6 +226,9 @@ terminate-all: terminate-test-db ## Inverse of seed-all: remove demo DBs + db bi
 test:   ## Run the test suite with pytest
 	$(COMPOSE) exec $(APP_SERVICE) pytest tests/ -v
 
+test-sandbox: ## Run the sandbox tests INSIDE the worker (only place the sandbox actually runs)
+	$(COMPOSE) exec $(WORKER_SVC) pytest tests/test_sandbox.py -v
+
 test-cov: ## Run tests and generate an HTML coverage report
 	$(COMPOSE) exec $(APP_SERVICE) \
 	  pytest tests/ -v --cov=app --cov-report=term-missing --cov-report=html
@@ -249,9 +263,9 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-venv-test: ## Run pytest inside .venv (resets the app DB first so live tests start clean)
-	@echo "→ resetting app DB before tests (wipes ALL app data: graphs, schemas, contracts…)"
-	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database()"
+venv-test: ## Run pytest inside .venv (resets the app DB first so live tests start clean; keeps resource bindings)
+	@echo "→ resetting app DB before tests (wipes graphs, schemas, contracts… but KEEPS seeded bindings)"
+	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database(preserve=('database_connections', 'cloud_service', 'langfuse_project'))"
 	$(VENV_PYTEST) tests/ -v
 
 venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv

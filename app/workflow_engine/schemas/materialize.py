@@ -74,6 +74,10 @@ def single_build_helper(spec, schemas_defs, built) -> type[Any]:
         raise ValueError(f"unknown type '{spec}'")
     # container: {"container": "Collection", "arg": <spec>}
     container = CONTAINERS[spec["container"]]
+    # Collection wraps schema rows, not primitives — Collection[int] is meaningless
+    # (list[int] is fine, so this guard is Collection-only).
+    if spec["container"] == "Collection" and isinstance(spec["arg"], str) and spec["arg"] in SCALARS:
+        raise ValueError(f"Collection cannot wrap scalar '{spec['arg']}': its 'arg' must be a schema name")
     return container[single_build_helper(spec["arg"], schemas_defs, built)]
 
 def build_schema(schema_name, schemas, built) -> type[BaseModel]:

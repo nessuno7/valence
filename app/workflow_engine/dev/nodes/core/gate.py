@@ -20,6 +20,15 @@ from ....core.contract import NodeContract
 class BaseGateNode(BaseNode):
     category = "gate"
     color = "#b7791f"
+    code_instructions = (
+        "A Gate routes between its (2+) output slots. Your `run` receives each input "
+        "port as a named argument (a dict of its fields) plus `configs`, and must "
+        "return a dict with EXACTLY ONE output slot — the branch you route to — "
+        "whose value is a dict matching that slot's schema fields. Example:\n"
+        "  def run(default, configs):\n"
+        '      slot = "geq" if default["number"] > configs["condition"] else "les"\n'
+        '      return {slot: {"number": default["number"], "name": default["name"]}}'
+    )
 
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
@@ -27,6 +36,27 @@ class BaseGateNode(BaseNode):
         if len(contract.output_slots) < 2:
             return [f"Gate node must have at least 2 output slots to route between, got {len(contract.output_slots)}"]
         return []
+    
+    async def execute(self, inputs: dict, configs: dict, code_submission: str):
+        from temporalio.exceptions import ApplicationError
+
+        helper = await self.user_node_helper(inputs, configs, code_submission)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        code_output = helper["result"]          # {slot: already-resolved output}
+
+        correct_output = {}
+
+        if len(code_output.keys()) == 1:
+            key = next(iter(code_output.keys()))
+            correct_output = self.emit(key, code_output[key])
+        else:
+            raise ApplicationError(
+                f"Gate must route to exactly one output slot, got {sorted(code_output)}",
+                non_retryable=True,
+            )
+
+        return correct_output
 
 @register_node("v1_gate")
 class v1Gate(BaseGateNode):

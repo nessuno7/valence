@@ -14,8 +14,8 @@ class Collection(BaseModel, Generic[T]):
 # list. Registered here (after the class) rather than in registry.py to avoid a
 # circular import — registry is imported by this module, so it can't import
 # Collection itself. Mirrors how @register_schema mutates _schema_registry.
-CONTAINERS["Collection"] = Collection
 
+CONTAINERS["Collection"] = Collection
 
 @register_schema("SubgraphReference")
 class SubgraphReference(BaseModel):

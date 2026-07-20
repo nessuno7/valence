@@ -190,7 +190,14 @@ export type SchemaCatalogEntry = {
   fields: SchemaCatalogField[];
   category: string; // "developer" | "user"
 };
-export type SchemaCatalog = { categories: string[]; schemas: SchemaCatalogEntry[] };
+export type SchemaCatalog = {
+  categories: string[];
+  schemas: SchemaCatalogEntry[];
+  // Primitive type names (registry.SCALARS / CONTAINERS) — a field whose base type
+  // is one of these is a primitive, not a reference to another schema.
+  scalars: string[];
+  containers: string[];
+};
 
 // ── User node contracts (/contracts) + dev contract catalog (/contract-types) ─
 // A contract maps port/slot names to a schema NAME; config_schema is one schema
@@ -212,12 +219,14 @@ export type ContractCatalog = { categories: string[]; contracts: ContractCatalog
 
 export type ContractListItem = { id: string; name: string; updated_at: string | null };
 
-// Raw stored contract (GET /contracts/{id}) — ports map name → schema name.
+// Raw stored contract (GET /contracts/{id}) — ports map name → schema spec (a
+// bare schema name, or a container spec {container, arg} like {"container":
+// "Collection", "arg": "IntBox"}). config_schema is always a plain schema name.
 export type ContractDetail = {
   id: string;
   name: string;
-  input_ports: Record<string, string>;
-  output_slots: Record<string, string>;
+  input_ports: Record<string, SchemaTypeSpec>;
+  output_slots: Record<string, SchemaTypeSpec>;
   config_schema: string | null;
   valid: boolean;
   validation_errors: string[];
@@ -225,8 +234,8 @@ export type ContractDetail = {
 
 export type ContractPayload = {
   name: string;
-  input_ports: Record<string, string>;
-  output_slots: Record<string, string>;
+  input_ports: Record<string, SchemaTypeSpec>;
+  output_slots: Record<string, SchemaTypeSpec>;
   config_schema: string | null;
 };
 
@@ -246,6 +255,11 @@ export type ContractValidateResponse = { valid: boolean; invalid: Record<string,
 // Mirrors app/api/routers/user_nodes.py NodeDefinitionPayload.
 export type NodeListItem = { id: string; name: string; updated_at: string | null };
 
+// One base node family the user may pick (GET /nodes/base-types). `requires_code`
+// gates the Monaco editor — true for every family except the LLM one.
+// `code_instructions` is author-facing guidance shown in the editor's Help panel.
+export type NodeBaseType = { type: string; requires_code: boolean; code_instructions: string };
+
 export type NodeDefinitionPayload = {
   name: string;
   type: string;
@@ -254,6 +268,7 @@ export type NodeDefinitionPayload = {
   description?: string | null;
   config_labels?: Record<string, string> | null; // config field name → nicer label
   bindings_kinds?: Record<string, string> | null; // binding alias → kind (db/s3/llm)
+  code_submission?: string | null; // user run() snippet; required unless the base type is LLM
 };
 
 // Raw stored node (GET /nodes/{id}) — for editing, plus its validity.
@@ -266,6 +281,7 @@ export type NodeDetail = {
   description: string | null;
   config_labels: Record<string, string> | null;
   bindings_kinds: Record<string, string> | null;
+  code_submission: string | null;
   valid: boolean;
   validation_errors: string[];
 };

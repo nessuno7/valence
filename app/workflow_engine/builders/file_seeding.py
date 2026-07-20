@@ -1,6 +1,6 @@
 from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id, list_uploaded_batches, is_folder_uploaded,delete_batch, delete_completed_for_batch
 from app.workflow_engine.dev.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.materialize import resolve_user_node, build_nodes_dict
 from app.workflow_engine.dev.nodes.core.sink import BaseCloudSinkNode
 from app.workflow_engine.dev.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.dev.nodes.file.file import BaseFileNode
@@ -94,15 +94,18 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
     raise SeedError(f"Node '{node_id}' (file input): all uploaded files have expired — please re-upload")
 
 
-def seed_graph(db: Session, client:ObjectStore, graph_def: GraphDef, graph_id:str, user_id: str, warning:bool = False, ) -> list[str] | None:
+def seed_graph(db: Session, client:ObjectStore, graph_def: GraphDef, graph_id:str, user_id: str, warning:bool = False) -> list[str] | None:
     errors: list[str] = []
+    nodes_dict = build_nodes_dict(db, user_id)
     for node_id, node_def in graph_def.nodes.items():
-        cls = resolve(node_def.type)
+        cls = resolve_user_node(node_def.type, nodes_dict)
 
         # Cloud sink: dest_prefix is server-seeded and never fails — handle and move on.
+        # Merge (don't replace) so any user config survives — e.g. the file sink's
+        # `format`; only dest_prefix is server-controlled.
         if issubclass(cls, BaseCloudSinkNode):
             if not warning:
-                node_def.update_config({"dest_prefix": f"outputs/{graph_id}/{node_id}/"})
+                node_def.update_config({**node_def.config, "dest_prefix": f"outputs/{graph_id}/{node_id}/"})
             continue
 
         if not issubclass(cls, BaseFileNode):

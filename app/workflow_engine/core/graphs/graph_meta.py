@@ -1,7 +1,6 @@
 import networkx as nx
 from .graph_def import GraphDef
 from ...dev.nodes.core.loop import BaseLoopNode
-from ...nodes.registry import resolve
 """
 wrapper for GraphDef to NetwrokX for topological analysis of graph and loops
 """
@@ -33,7 +32,11 @@ class GraphMeta:
     def topological_layers(self) -> list[list[str]]:
         return [list(layer) for layer in nx.topological_generations(self.G)]
     
-    def find_invalid_cycles(self) -> list[list[str]]:
+    def find_invalid_cycles(self, nodes_dict) -> list[list[str]]:
+        # Lazy import: at module top-level, materialize → … → base_builder →
+        # graph_meta forms a circular import. Deferred to call time (runtime only).
+        from ...nodes.materialize import resolve_user_node
+
         # checks for edges in the graph:
         # if there is no edge that connect the continue output slot of the loop condition node type
         # with a node in the loop then the cycle is not valid
@@ -48,7 +51,7 @@ class GraphMeta:
                 input_out_loop = True
                 output_out_loop = True
 
-                if issubclass(resolve(self.graph_def.nodes[nodeid].type), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to 
+                if issubclass(resolve_user_node(self.graph_def.nodes[nodeid].type, nodes_dict), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to
                     if not output_in_loop or output_out_loop:
                         for _, s, data in self.G.out_edges(nodeid, data=True):
                             if data["from_slot"] == "continue":

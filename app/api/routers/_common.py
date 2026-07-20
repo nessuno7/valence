@@ -4,8 +4,9 @@ from pydantic import BaseModel
 
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
-from app.workflow_engine.nodes.registry import resolve
+from app.workflow_engine.nodes.materialize import resolve_user_node
 from app.workflow_engine.core.binding import ResourceRef
+
 
 class GraphPayload(BaseModel):
     name: str
@@ -17,10 +18,17 @@ class GraphPayload(BaseModel):
     resources: dict[str, ResourceRef] = {}
 
 
-def validate_node_types(nodes: dict[str, NodeDef]):
+def reject_dot(value: str, label: str) -> str:
+    """Reject '.' in an atomic identifier. '.' is a reserved delimiter (subgraph
+    boundary keys `{node_id}.{port}`, node-type `base_subgraph.{id}` resolution), so
+    schema/contract/node names and schema field names must stay dot-free. Raised in a
+    Pydantic field_validator → FastAPI returns 422."""
+    if "." in value:
+        raise ValueError(f"{label} '{value}' must not contain '.' (reserved delimiter)")
+    return value
+
+
+def validate_node_types(nodes: dict[str, NodeDef], user_nodes_dict: dict):
     """422 if any node references a type that isn't in the registry."""
     for node_def in nodes.values():
-        try:
-            resolve(node_def.type)
-        except KeyError:
-            raise HTTPException(status_code=422, detail=f"Unknown node type: '{node_def.type}'")
+        resolve_user_node(node_def.type, user_nodes_dict)

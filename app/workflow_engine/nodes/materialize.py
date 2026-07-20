@@ -8,7 +8,8 @@ from app.db.repositories.schemas import collection_schema_version as schema_vers
 from .registry import resolve_type
 from .registry import _registry
 from ..contracts.materialize import build_contract
-
+from .registry import resolve
+from fastapi import HTTPException
 
 _user_node_cache: dict[str, dict[str, type[BaseNode]]] = {}  # {user_id: {name: node class}}
 
@@ -75,5 +76,15 @@ def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) ->
 
     # Only the contract is user-supplied; the rest (binding_kinds, config_labels,
     # execute, check_structure…) inherits from the base type.
-    return type(f"{name}", (resolve_type(type_),), {"contract": contract_obj})
+    ns = {"contract": contract_obj}
+    if node_dict.get("binding_kinds"):
+        ns["binding_kinds"] = node_dict["binding_kinds"]
+    return type(f"{name}", (resolve_type(type_),), ns)
    
+def resolve_user_node(type_name: str, user_nodes_dict: dict):
+    if type_name in user_nodes_dict:
+        return  user_nodes_dict[type_name]         # user-defined node type
+    try:
+        return resolve(type_name)   # dev node / base_subgraph.{id}
+    except KeyError:
+        raise HTTPException(status_code=422, detail=f"Unknown node type: '{type_name}'")

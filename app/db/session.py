@@ -27,9 +27,13 @@ def get_db():
 def create_tables():
     Base.metadata.create_all(bind=engine) #TODO: in production switch to alembic w postgres and start using upgrade and downgrade
 
-def reset_database():
-    # Dev-only: drop every table and recreate from the current models. Used by
-    # `make db-reset` to pick up schema changes (no migrations yet). Destroys
-    # ALL data — graphs and runs alike.
-    Base.metadata.drop_all(bind=engine)
+def reset_database(preserve: tuple[str, ...] = ()):
+    # Dev-only: drop tables and recreate from the current models to pick up
+    # schema changes (no migrations yet). With no args wipes EVERYTHING (used by
+    # `make db-reset`). Pass table names in `preserve` to keep their rows — e.g.
+    # the resource-binding tables, so live tests keep their seeded DB/cloud
+    # connections across the `make venv-test` reset. (No FKs between tables, so a
+    # partial drop needs no ordering care.)
+    to_drop = [t for t in Base.metadata.sorted_tables if t.name not in preserve]
+    Base.metadata.drop_all(bind=engine, tables=to_drop)
     Base.metadata.create_all(bind=engine)

@@ -38,3 +38,4 @@ text-files/
 
 # test files
 tests/test-files/
+.tokensave

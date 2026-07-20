@@ -33,9 +33,11 @@ class _FakeResult:
 
 def _install_fake_llm(monkeypatch, run_impl):
     """Swap the registered 'llm' resolver for one returning a fake agent whose async
-    `.run()` delegates to `run_impl(output_type, sentence)`. Captures the ResourceRef
-    and kwargs it was called with so a test can assert the default binding + config
-    actually flowed to the resolver."""
+    `.run()` delegates to `run_impl(out_model, sentence)`. `out_model` is the combined
+    output model the real resolver builds from the contract's output_slots dict (one
+    field per slot); the node reads result.output.<slot> back off it. Captures the
+    ResourceRef and kwargs it was called with so a test can assert the default binding
+    + config actually flowed to the resolver."""
     captured = {}
 
     def fake_resolve(ref, user_id, **kwargs):
@@ -43,9 +45,13 @@ def _install_fake_llm(monkeypatch, run_impl):
         captured["user_id"] = user_id
         captured["kwargs"] = kwargs
 
+        from pydantic import create_model
+        slots = kwargs["output_type"]
+        out_model = create_model("LlmOutput", **{s: (schema, ...) for s, schema in slots.items()})
+
         class _FakeAgent:
             async def run(self, sentence):
-                return _FakeResult(run_impl(kwargs["output_type"], sentence))
+                return _FakeResult(run_impl(out_model, sentence))
 
         return _FakeAgent()
 
@@ -57,7 +63,7 @@ def test_llm_processor_runs_on_default_binding(monkeypatch):
     # Fake agent returns a valid, contract-shaped structured output.
     captured = _install_fake_llm(
         monkeypatch,
-        lambda output_type, sentence: output_type(sentence=f"fixed: {sentence}", name="bot"),
+        lambda out_model, sentence: out_model(default={"sentence": f"fixed: {sentence}", "name": "bot"}),
     )
 
     llm = resolve("v1_llm_proc_1")()
@@ -65,8 +71,8 @@ def test_llm_processor_runs_on_default_binding(monkeypatch):
     llm._bindings = default_binding_pool({})   # injects DEFAULT_LANGFUSE_REF under alias "llm"
 
     out = asyncio.run(llm.execute(
-        inputs={"input": {"sentence": "helo wrld"}, "prompt": {"sentence": "Fix grammar"}},
-        configs={"sentence": "meta-llama/llama-3.1-8b-instruct"},
+        inputs={"input": {"sentence": "helo wrld"}},
+        configs={"model": "meta-llama/llama-3.1-8b-instruct", "prompt": "Fix grammar"},
     ))
 
     # The platform-default llm binding is what reached the resolver, with the config.
@@ -88,7 +94,7 @@ def test_llm_bad_model_raises_application_error(monkeypatch):
     from temporalio.exceptions import ApplicationError
     from pydantic_ai.exceptions import ModelHTTPError
 
-    def _raise_404(output_type, sentence):
+    def _raise_404(out_model, sentence):
         raise ModelHTTPError(status_code=404, model_name="totally/made-up")
 
     _install_fake_llm(monkeypatch, _raise_404)
@@ -99,8 +105,8 @@ def test_llm_bad_model_raises_application_error(monkeypatch):
 
     with pytest.raises(ApplicationError) as excinfo:
         asyncio.run(llm.execute(
-            inputs={"input": {"sentence": "hi"}, "prompt": {"sentence": "Fix grammar"}},
-            configs={"sentence": "totally/made-up"},
+            inputs={"input": {"sentence": "hi"}},
+            configs={"model": "totally/made-up", "prompt": "Fix grammar"},
         ))
     assert "llm agent not recognized or not supported" in str(excinfo.value)
     assert excinfo.value.non_retryable is True

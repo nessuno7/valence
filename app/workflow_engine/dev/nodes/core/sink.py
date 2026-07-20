@@ -18,6 +18,14 @@ from ....core.contract import NodeContract
 class BaseSinkNode(BaseNode):
     category = "sink"
     color = "#c53030"
+    code_instructions = (
+        "A Sink is the terminal node — it has NO output slots. Your `run` receives "
+        "each input port as a named argument (a dict of its fields) plus `configs`. "
+        "Return a single flat dict of named fields to display in the run terminal "
+        "(this is NOT keyed by output slot — there are none). Example:\n"
+        "  def run(default, configs):\n"
+        '      return {"number": default["number"], "name": default["name"]}'
+    )
 
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
@@ -26,6 +34,15 @@ class BaseSinkNode(BaseNode):
         if len(contract.output_slots) > 0:
             return [f"Sink node must have no output slots, got {sorted(contract.output_slots)}"]
         return []
+    
+    async def execute(self, inputs: dict, configs: dict, code_submission: str):
+        from temporalio.exceptions import ApplicationError
+
+        helper = await self.user_node_helper(inputs, configs, code_submission)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        # sink output just returns the dict as data printed to the terminal
+        return helper["result"]
 
 class BaseCloudSinkNode(BaseSinkNode):
     """Terminal sink that persists its input file to the durable outputs/ prefix.
@@ -135,27 +152,66 @@ class v1FileDownloadSink(BaseCloudSinkNode):
     label = "Sink: save file to cloud"
     description = "Saves the incoming file to durable cloud storage (overwriting the previous output), making it downloadable."
 
-    async def execute(self, inputs, configs=None):
+    _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    @classmethod
+    def catalog_extra(cls) -> dict:
+        # dest_prefix is server-seeded (hidden); `format` is the one user-facing field.
+        # Surfaced as a dropdown — left unset means "keep the incoming file as-is".
+        # Built inline: nodes must not import the catalog module (import cycle).
+        return {"configFields": [{
+            "kind": "select",
+            "name": "format",
+            "label": "Download format",
+            "options": ["csv", "xlsx"],
+        }]}
+
+    # Sync def (blocking boto3 + pandas when re-encoding): node_runner runs non-async
+    # executes in a thread, so the download/encode never stalls the worker's event loop.
+    def execute(self, inputs, configs=None):
+        import io
+        import os
+        import pandas as pd
+        from temporalio.exceptions import ApplicationError
+        from ..other_functions._tabular import load_dataframe
+
         src = self.parse_inputs(inputs)["default"]   # FileRef from upstream
-        cfg = self.parse_config(configs)             # OutputSinkConfig: dest_prefix (server-seeded)
+        cfg = self.parse_config(configs)             # OutputSinkConfig: dest_prefix (seeded) + optional format
 
         store = self.get_resources("store")          # graph store (default MinIO unless overridden)
-        # Overwrite like uploads: clear any previous output for this node, then
-        # copy the new file in. Server-side copy — no bytes through the activity.
+        # Overwrite like uploads: clear any previous output for this node first.
         # dest_prefix is always a seeded "outputs/{graph_id}/{node_id}/" (never
         # empty), so this can't wipe the whole bucket.
         store.delete_prefix(cfg.dest_prefix)
-        dst_key = f"{cfg.dest_prefix}{src.filename}"
-        store.copy(src.key, dst_key)
 
-        saved = FileRef(
-            id=src.id,
-            bucket=src.bucket,
-            key=dst_key,
-            filename=src.filename,
-            content_type=src.content_type,
-            size_bytes=src.size_bytes,
-        )
+        if cfg.format:
+            # Re-encode to a user-friendly artifact — intermediates are .feather, and a
+            # raw copy would download as .feather. load_dataframe reads csv/xls/xlsx/
+            # feather; a non-tabular input raises non-retryably (nothing to encode).
+            df = load_dataframe(src, store)
+            stem = os.path.splitext(src.filename)[0]
+            if cfg.format == "csv":
+                body, filename, mime = df.to_csv(index=False).encode(), f"{stem}.csv", "text/csv"
+            elif cfg.format == "xlsx":
+                buf = io.BytesIO()
+                with pd.ExcelWriter(buf, engine="openpyxl") as xl:
+                    df.to_excel(xl, index=False)
+                body, filename, mime = buf.getvalue(), f"{stem}.xlsx", self._XLSX_MIME
+            else:
+                # Deterministic: an unknown format won't become valid on retry.
+                raise ApplicationError(f"Unsupported download format {cfg.format!r} (use 'csv' or 'xlsx')", non_retryable=True)
+            dst_key = f"{cfg.dest_prefix}{filename}"
+            store.upload(dst_key, body, mime)
+            saved = FileRef(id=src.id, bucket=store.bucket, key=dst_key, filename=filename,
+                            content_type=mime, size_bytes=len(body))
+        else:
+            # Keep original format: cheap server-side copy — no bytes through the
+            # activity, and the only option for non-tabular files.
+            dst_key = f"{cfg.dest_prefix}{src.filename}"
+            store.copy(src.key, dst_key)
+            saved = FileRef(id=src.id, bucket=src.bucket, key=dst_key, filename=src.filename,
+                            content_type=src.content_type, size_bytes=src.size_bytes)
+
         print(f"Saved output to {dst_key}")
         # Terminal payload: a named "file" field holding the saved FileRef. Lands
         # in the workflow result (run.result); the download endpoint finds the

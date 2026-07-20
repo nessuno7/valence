@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from app.db.session import get_db
 from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type, _type_registry
 from app.api.deps import MOCK_USER_ID
+from app.api.routers._common import reject_dot
 from app.db.repositories import user_nodes as repo
 from app.workflow_engine.contracts.materialize import user_contracts
 from app.workflow_engine.contracts.registry import developer_contracts_dict
@@ -19,6 +20,15 @@ class NodeDefinitionPayload(BaseModel):
     description: str | None = None
     config_labels: dict | None = None
     bindings_kinds: dict | None = None
+    code_submission: str | None = None   # required for every base type except LLM (see requires_code)
+
+    # `name` is the graph-level node type string; resolve() splits it on '.' for the
+    # base_subgraph.{id} convention, so it must be dot-free. `type` is validated against
+    # the registry separately.
+    @field_validator("name")
+    @classmethod
+    def _name_dot_free(cls, v: str) -> str:
+        return reject_dot(v, "node name")
 
 
 def _check_structure(
@@ -57,6 +67,10 @@ def _check_structure(
     else:
         errors.append(f"contract '{body.contract}' is invalid (references a broken schema or contract)")
 
+    # 4 — every code-driven base type needs a snippet; only the LLM family is exempt.
+    if node_type.requires_code and not body.code_submission:
+        errors.append(f"node of type '{body.type}' requires a code submission")
+
     return (not errors, errors)
 
 
@@ -89,7 +103,17 @@ def list_base_types():
     # Base node classes a user may pick when creating a node (the @register_type
     # families). Read-only, static — the form's `type` dropdown reads this. Defined
     # before /{node_id} so the literal path isn't captured as a node id.
-    return sorted(_type_registry.keys())
+    # `requires_code` lets the frontend gate the code editor (True for every family
+    # except LLM, whose execute is fixed); `code_instructions` is the guidance shown
+    # beside that editor.
+    return [
+        {
+            "type": t,
+            "requires_code": resolve_type(t).requires_code,
+            "code_instructions": resolve_type(t).code_instructions,
+        }
+        for t in sorted(_type_registry.keys())
+    ]
 
 
 @router.get("/validate")
@@ -119,6 +143,7 @@ def get_node(node_id: str, db: Session = Depends(get_db)):
         "id": row.id, "name": row.name, "type": row.type, "contract": row.contract,
         "label": row.label, "description": row.description,
         "config_labels": row.config_labels, "bindings_kinds": row.bindings_kinds,
+        "code_submission": row.code_submission,
         "valid": valid, "validation_errors": validation_errors,
     }
 

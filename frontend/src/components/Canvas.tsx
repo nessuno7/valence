@@ -1,9 +1,9 @@
-import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
+import { Background, Controls, MiniMap, Panel, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { nodeTypes } from "../nodes";
 import { useGraphStore, type PipelineRFEdge, type PipelineRFNode } from "../store/useGraphStore";
 
-export default function Canvas() {
+export default function Canvas({ onAddNode }: { onAddNode: () => void }) {
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const onNodesChange = useGraphStore((s) => s.onNodesChange);
@@ -32,6 +32,18 @@ export default function Canvas() {
       >
         <Background />
         <MiniMap pannable zoomable />
+        {/* Big + sits at bottom-left, above the zoom/lock controls. */}
+        <Panel position="bottom-left" className="canvas-add-panel">
+          <button
+            type="button"
+            className="canvas-add-btn"
+            onClick={onAddNode}
+            title="Add node"
+            aria-label="Add node"
+          >
+            ＋
+          </button>
+        </Panel>
         <Controls />
       </ReactFlow>
     </div>

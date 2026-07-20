@@ -27,6 +27,15 @@ class BaseFileProcessorNode(BaseProcessorNode):
     start-run seeding; these nodes consume an upstream file and emit a new one."""
     color = "#0d9488"                  # file-processor teal — distinct from file input (#0e7490) and folder (#b45309)
     binding_kinds = {"store": "s3"}
+    code_instructions = (
+        "A File node reads and writes tabular files as pandas DataFrames. A file "
+        "input port arrives as a pandas DataFrame; non-file ports arrive as dicts of "
+        "their fields, plus `configs`. Return a dict keyed by OUTPUT SLOT name; for a "
+        "file output slot, put a pandas DataFrame as the value — the sandbox writes "
+        "it and converts it to a file reference automatically. Example (filter rows):\n"
+        "  def run(default, configs):\n"
+        '      return {"default": default[default[configs["column"]] > configs["threshold"]]}'
+    )
 
 # this way validation becomes: if issubclass of BaseFileNode: is there a file uploaded for this nodeid?
 # this means that file node is used just for file input

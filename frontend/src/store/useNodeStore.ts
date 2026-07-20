@@ -18,12 +18,24 @@ import {
 import type {
   ContractCatalogEntry,
   ContractListItem,
+  NodeBaseType,
   NodeDefinitionPayload,
   NodeDetail,
   NodeListItem,
   NodeSaveResponse,
   SchemaCatalog,
 } from "../api/types";
+import { specName } from "../lib/schemaTypes";
+
+// Does the picked base type need a `run()` snippet? Unknown type → false (nothing
+// to author against). Drives the code editor's visibility and the save payload.
+export const requiresCode = (baseTypes: NodeBaseType[], type: string): boolean =>
+  baseTypes.find((b) => b.type === type)?.requires_code ?? false;
+
+// Author-facing code guidance for the picked base type (shown in the editor's Help
+// panel). Unknown type → empty string.
+export const codeInstructions = (baseTypes: NodeBaseType[], type: string): string =>
+  baseTypes.find((b) => b.type === type)?.code_instructions ?? "";
 
 // One row of a key/value editor: a stable React key plus the editable pair.
 // Used for config_labels (k=config field, v=label) and bindings (k=alias, v=kind).
@@ -37,6 +49,7 @@ export type NodeDraft = {
   description: string;
   configLabels: KVRow[]; // config field name -> display label
   bindings: KVRow[]; // binding alias -> kind
+  code: string; // user run() snippet; sent as code_submission (ignored for LLM types)
 };
 
 let rowSeq = 0;
@@ -49,6 +62,7 @@ const blankDraft = (): NodeDraft => ({
   description: "",
   configLabels: [],
   bindings: [],
+  code: "",
 });
 
 // A contract's structure, normalized from either the dev catalog or a fetched
@@ -60,6 +74,9 @@ export type ContractStructure = {
   outputs: PortSchema[];
   config: string | null;
 };
+
+// Starter run() snippet dropped into a fresh code node for the author to fill in.
+const STARTER_CODE = "def run(configs=None, run_count=None, **ports):\n    return {}\n";
 
 const recordToRows = (rec: Record<string, string> | null | undefined): KVRow[] =>
   Object.entries(rec ?? {}).map(([k, v]) => kv(k, v));
@@ -73,6 +90,7 @@ function detailToDraft(d: NodeDetail): NodeDraft {
     description: d.description ?? "",
     configLabels: recordToRows(d.config_labels),
     bindings: recordToRows(d.bindings_kinds),
+    code: d.code_submission ?? "",
   };
 }
 
@@ -82,7 +100,7 @@ const rowsToRecord = (rows: KVRow[]): Record<string, string> =>
 
 type NodeStore = {
   list: NodeListItem[]; // the user's nodes
-  baseTypes: string[]; // registerable base node types (type dropdown)
+  baseTypes: NodeBaseType[]; // registerable base node types (type dropdown + code gate)
   contractNames: string[]; // valid contracts (dev + user), for the contract dropdown
   devContracts: ContractCatalogEntry[]; // dev contract structures (preview, no fetch)
   userContracts: ContractListItem[]; // user contracts (id+name) → fetch structure by id
@@ -105,7 +123,7 @@ type NodeStore = {
   selectUser: (id: string) => Promise<void>;
   loadContractStructure: (name: string) => Promise<void>;
 
-  setField: (patch: Partial<Pick<NodeDraft, "name" | "type" | "contract" | "label" | "description">>) => void;
+  setField: (patch: Partial<Pick<NodeDraft, "name" | "type" | "contract" | "label" | "description" | "code">>) => void;
   addConfigLabel: () => void;
   setConfigLabel: (key: string, patch: Partial<KVRow>) => void;
   removeConfigLabel: (key: string) => void;
@@ -198,19 +216,39 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   // are already in memory (devContracts, from the catalog); a user contract needs
   // one getContract(id) fetch. Guarded against a stale set if the pick moves on.
   loadContractStructure: async (name) => {
+    // Seed the code editor with a signature-matching run() stub — but only for a
+    // fresh, untouched draft of a code node, so we never stomp typed code, an
+    // edited node's saved snippet, or an LLM node (which carries no code).
+    const seedCode = (structure: ContractStructure) => {
+      set({ contractStructure: structure });
+      const s = get();
+      if (
+        s.selectedId === null &&
+        s.draft.code.trim() === "" &&
+        requiresCode(s.baseTypes, s.draft.type)
+      ) {
+        set((st) => ({ draft: { ...st.draft, code: STARTER_CODE } }));
+      }
+    };
+
     if (!name) {
       set({ contractStructure: null });
       return;
     }
+    // Already resolved (e.g. the type was picked after the contract) — re-run the
+    // seed against the loaded structure without a redundant refetch.
+    const current = get().contractStructure;
+    if (current && current.name === name) {
+      seedCode(current);
+      return;
+    }
     const dev = get().devContracts.find((c) => c.type === name);
     if (dev) {
-      set({
-        contractStructure: {
-          name,
-          inputs: dev.inputs.map((p) => ({ name: p.name, schema: p.schema })),
-          outputs: dev.outputs.map((p) => ({ name: p.name, schema: p.schema })),
-          config: dev.config_schema,
-        },
+      seedCode({
+        name,
+        inputs: dev.inputs.map((p) => ({ name: p.name, schema: p.schema })),
+        outputs: dev.outputs.map((p) => ({ name: p.name, schema: p.schema })),
+        config: dev.config_schema,
       });
       return;
     }
@@ -222,13 +260,11 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
     try {
       const d = await getContract(user.id);
       if (get().draft.contract !== name) return; // selection moved on before the fetch landed
-      set({
-        contractStructure: {
-          name,
-          inputs: Object.entries(d.input_ports).map(([n, s]) => ({ name: n, schema: s })),
-          outputs: Object.entries(d.output_slots).map(([n, s]) => ({ name: n, schema: s })),
-          config: d.config_schema,
-        },
+      seedCode({
+        name,
+        inputs: Object.entries(d.input_ports).map(([n, s]) => ({ name: n, schema: specName(s) })),
+        outputs: Object.entries(d.output_slots).map(([n, s]) => ({ name: n, schema: specName(s) })),
+        config: d.config_schema,
       });
     } catch (e) {
       set({ error: toApiError(e).message });
@@ -266,6 +302,8 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
       description: draft.description.trim(),
       config_labels: Object.keys(configLabels).length ? configLabels : null,
       bindings_kinds: Object.keys(bindings).length ? bindings : null,
+      // Send the snippet only when the base type needs one; LLM nodes carry no code.
+      code_submission: requiresCode(get().baseTypes, draft.type) ? draft.code : null,
     };
     const res = selectedId ? await updateNode(selectedId, payload) : await createNode(payload);
     // Reconcile only this node's flag from its own result (no global scan — that's

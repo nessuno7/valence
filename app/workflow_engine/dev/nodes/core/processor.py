@@ -13,10 +13,37 @@ from ..base import BaseNode
 from ....nodes.registry import register_node, register_type
 from ...common_contracts import v1_processor_str_int_cntr, v1_processor_int_list_cntr, int_double_cntr
 
+
 @register_type("Processor")
 class BaseProcessorNode(BaseNode):
     category = "processor"
     color = "#2b6cb0"
+
+    async def execute(self, inputs: dict, configs: dict, code_submission: str):
+        from temporalio.exceptions import ApplicationError
+
+        helper = await self.user_node_helper(inputs, configs, code_submission)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        code_output = helper["result"]          # {slot: already-resolved output}
+
+        correct_output = {}
+        for slot, output in code_output.items():
+            correct_output |= self.emit(slot, output)   # emit already returns {slot: value}
+
+        return correct_output
+    """
+    Runner side stays symmetric:
+    raw = json.loads(Path("/sandbox/input/input.json").read_text())
+    inputs  = rehydrate(raw["inputs"])
+    configs = raw["configs"]
+    result  = solution.run(inputs, configs)
+    """
+
+
+
+        
+
 
 @register_node("v1_proc_1")
 class v1Processor1(BaseProcessorNode):

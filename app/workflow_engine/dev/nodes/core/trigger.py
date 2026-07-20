@@ -21,6 +21,14 @@ from ....core.contract import NodeContract
 class BaseTriggerNode(BaseNode):
     category = "trigger"
     color = "#2f855a"
+    code_instructions = (
+        "A Trigger starts a graph and has no input ports, so `run` takes only "
+        "`configs` (a dict). Return a dict keyed by your single OUTPUT SLOT name, "
+        "whose value is a dict matching that slot's schema fields. Example — slot "
+        "`default` with fields {number, name}:\n"
+        "  def run(configs):\n"
+        '      return {"default": {"number": 10, "name": "nicola"}}'
+    )
 
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
@@ -28,6 +36,20 @@ class BaseTriggerNode(BaseNode):
         if len(contract.input_ports) > 0:
             return [f"Trigger node must have no input ports, got {sorted(contract.input_ports)}"]
         return []
+    
+    async def execute(self, code_submission: str, inputs={}, configs=None):
+        from temporalio.exceptions import ApplicationError
+
+        helper = await self.user_node_helper(inputs, configs, code_submission)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        code_output = helper["result"]          # {slot: already-resolved output}
+
+        correct_output = {}
+        for slot, output in code_output.items():
+            correct_output |= self.emit(slot, output)   # emit already returns {slot: value}
+
+        return correct_output
 
 @register_node("v1_trigger_1")
 class v1Trigger1(BaseTriggerNode):

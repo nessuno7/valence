@@ -191,7 +191,7 @@ class BaseBuilder(ABC):
     
     def _flag_invalid_cycles(self, errors: list[str]):
         graph_meta = GraphMeta(self.build())
-        invalid_cycles= graph_meta.find_invalid_cycles()
+        invalid_cycles= graph_meta.find_invalid_cycles(self._nodes_dict)
 
         for cycle in invalid_cycles:
             msg = (f"Invalid cycle — no loop node properly drives it "

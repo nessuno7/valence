@@ -7,7 +7,7 @@ from functools import lru_cache
 import hashlib
 import json
 
-from .registry import all_schemas
+from .registry import all_schemas, SCALARS, CONTAINERS
 from app.db.session import SessionLocal
 from app.db.repositories.schemas import list_all_schemas, collection_schema_version
 from app.workflow_engine.nodes.catalog import _fields_of  # reuse: BaseModel -> [{name,type}]
@@ -42,9 +42,16 @@ def _build_user_spec(name: str, fields: dict) -> dict:
 # per request — see build_dynamic_schema_catalog.
 @lru_cache(maxsize=1)
 def build_static_schema_catalog() -> dict:
-    """Every developer-registered schema (@register_schema), with rendered fields."""
+    """Every developer-registered schema (@register_schema), with rendered fields,
+    plus the primitive scalar and container type names (registry.SCALARS/CONTAINERS)
+    so the frontend can tell references apart from primitives without hardcoding."""
     schemas = [_build_dev_spec(name, cls) for name, cls in all_schemas().items()]
-    return {"categories": ["developer"] if schemas else [], "schemas": schemas}
+    return {
+        "categories": ["developer"] if schemas else [],
+        "schemas": schemas,
+        "scalars": list(SCALARS),
+        "containers": list(CONTAINERS),
+    }
 
 
 def build_dynamic_schema_catalog(user_id: str) -> dict:

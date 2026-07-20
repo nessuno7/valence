@@ -33,6 +33,9 @@ class SchemaBuilder():
         if container not in CONTAINERS:
             errors.append(f"unknown container '{container}': expected one of {', '.join(sorted(CONTAINERS))}")
             return False, ""
+        if container == "Collection" and isinstance(contained_arg, str) and contained_arg in SCALARS:
+            errors.append(f"Collection cannot wrap scalar '{contained_arg}': its 'arg' must be a schema name")
+            return False, ""
         return SchemaBuilder.is_base_model(contained_arg, errors)
 
 

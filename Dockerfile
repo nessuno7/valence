@@ -53,3 +53,31 @@ CMD ["uvicorn", "app.main:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
      "--reload"]
+
+
+# ──────────────────────────────────────────────
+# Stage 3 – worker : runtime + docker CLI (client only)
+# ──────────────────────────────────────────────
+# The Temporal worker runs node activities; code nodes shell out to
+# `docker run sandbox-runner:latest ...` against the HOST daemon via the
+# socket docker-compose bind-mounts in. It needs the docker *client* only
+# (no daemon), and runs as root so it can reach the mounted socket.
+FROM runtime AS worker
+
+USER root
+
+# CLI-only, arch-portable (amd64 + arm64). Pinned; bump as needed.
+ARG DOCKER_CLI_VERSION=27.3.1
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+ && arch="$(dpkg --print-architecture)" \
+ && case "$arch" in \
+        amd64) darch=x86_64 ;; \
+        arm64) darch=aarch64 ;; \
+        *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://download.docker.com/linux/static/stable/${darch}/docker-${DOCKER_CLI_VERSION}.tgz" \
+      | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
+ && apt-get purge -y --auto-remove curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# Command is supplied by docker-compose (watchfiles → run_worker).

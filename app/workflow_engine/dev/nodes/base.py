@@ -4,6 +4,14 @@ from uuid import uuid4
 from ...core.contract import NodeContract
 from ...core.binding import ResourceRef
 from ...bindings.registry import resolve_binding
+from .other_functions._tabular import load_dataframe
+from .other_functions._sandbox import run_sandbox, RUNNER_TEMPLATE
+import shutil
+import json
+import os
+from pathlib import Path
+import asyncio
+from ...dev.file_schema import FileRef
 
 class BaseNode(ABC):
     contract: NodeContract
@@ -32,6 +40,26 @@ class BaseNode(ABC):
     # server-seeded (file / cloud sink), or there's no contract to check
     # (subgraph). Lets the builder skip those generically — no issubclass ladder.
     validate_config_at_build: bool = True
+
+    # Whether a user node of this base type must ship a `code_submission` snippet.
+    # True for every code-driven family (processor, gate, sink, trigger, loop, db);
+    # the LLM family overrides to False (its execute is fixed, driven by config).
+    requires_code: bool = True
+
+    # Author-facing guidance for the code editor: how to write this base type's
+    # `code_submission`. Surfaced via GET /base-types and per node in the catalog
+    # (GET /node-types) so the frontend can show it beside the editor. Families
+    # override with specifics; the LLM family leaves it blank (requires_code=False).
+    code_instructions: str = (
+        "Define a `run` function. Each input port arrives as a named argument "
+        "holding a dict of that port's fields, and the node config as `configs` "
+        "(also a dict). Build the output as a dict keyed by OUTPUT SLOT name; each "
+        "value is a dict whose keys are that slot's schema fields. Emit every slot "
+        "your contract declares. Example — one slot `default` with fields "
+        "{number, name}:\n"
+        "  def run(default, configs):\n"
+        '      return {"default": {"number": default["number"] * 2, "name": default["name"]}}'
+    )
 
     _bindings: dict[str, ResourceRef] = {}   # alias -> ResourceRef, set by node_runner
     _user_id: str = ""                        # set by node_runner; resolvers scope the
@@ -66,6 +94,8 @@ class BaseNode(ABC):
             port: schema.model_validate(raw_inputs[port])
             for port, schema in self.contract.input_ports.items()
         }
+    
+    
     
     def parse_config(self, raw_config: dict | None) -> dict:
         if raw_config is not None:
@@ -108,6 +138,105 @@ class BaseNode(ABC):
         """Static, type-specific shape rules for a user-created node of this family.
         Base returns nothing; families override. Mirrors catalog_extra()."""
         return []
+    
+    def collect_and_swap(self, v, files: list[str, FileRef]):
+    # returns a JSON-safe copy; FileRefs -> {"__feather__": name}, collecting (name, ref)
+        if isinstance(v, FileRef):
+            name = f"data_{len(files)}.feather"
+            files.append((name, v))
+            return {"__feather__": name}
+        if isinstance(v, BaseModel):                 # FolderRef (Collection[FileRef]) lands here → recurses .items
+            return {k: self.collect_and_swap(x, files) for k, x in v}   # pydantic v2 model iter yields (field, value)
+        if isinstance(v, list):
+            return [self.collect_and_swap(x, files) for x in v]
+        if isinstance(v, dict):
+            return {k: self.collect_and_swap(x, files) for k, x in v.items()}
+        return v
+
+    def swap_back(self, v, out_dir: Path, store, key_prefix: str):
+        """Inverse of collect_and_swap, host-side: output feather markers
+        {"__feather__": name} -> a FileRef. Reads the bytes user code wrote into out_dir,
+        uploads each to the graph store under key_prefix (one folder per activity), and
+        returns the FileRef (as a JSON-safe dict) in the marker's place; everything else
+        passes through. Must run BEFORE user_node_helper's finally rmtree deletes out_dir."""
+        if isinstance(v, dict):
+            if v.keys() == {"__feather__"}:
+                name = v["__feather__"]
+                raw = (out_dir / name).read_bytes()
+                key = f"{key_prefix}{name}"
+                store.upload(key, raw, "application/vnd.apache.arrow.file")
+                return FileRef(
+                    id=uuid4().hex,        # logical id; derived files get no cloud_files row
+                    key=key,
+                    filename=name,
+                    content_type="application/vnd.apache.arrow.file",
+                    size_bytes=len(raw),
+                ).model_dump()             # bucket defaults to settings.s3_bucket (where upload wrote)
+            return {k: self.swap_back(x, out_dir, store, key_prefix) for k, x in v.items()}
+        if isinstance(v, list):
+            return [self.swap_back(x, out_dir, store, key_prefix) for x in v]
+        return v
+
+    def upload_user_code_resources(self,
+            files: list[str, FileRef], code_submission: str, payload: dict,
+            in_dir: str, out_dir:str, code_dir:str):
+        
+        for d in (in_dir, out_dir, code_dir):
+            d.mkdir(parents=True)
+        if files:
+            store = self.get_resources("store") 
+            for name, ref in files:
+                load_dataframe(ref, store).to_feather(in_dir / name)
+
+        (code_dir / "solution.py").write_text(code_submission)
+        shutil.copy(RUNNER_TEMPLATE, code_dir / "runner.py")
+        
+        (in_dir / "input.json").write_text(json.dumps(payload))
+
+
+    async def user_node_helper(self, inputs: dict, configs: dict, code_submission: str, run_count: int | None = None):
+        # Job scratch root. In compose this is a dir bind-mounted at the SAME absolute
+        # path on host and worker, so the sandbox's `docker run -v <job>:...` mounts
+        # resolve on the host daemon. On a bare host it defaults to /tmp (the daemon is
+        # local, so the paths are already real). See docker-compose.yml SANDBOX_JOBS_DIR.
+        job = Path(os.environ.get("SANDBOX_JOBS_DIR", "/tmp")) / uuid4().hex
+        in_dir, out_dir, code_dir = job / "input", job / "output", job / "code"
+        
+        files = []
+        sandbox_inputs = self.collect_and_swap(self.parse_inputs(inputs), files) if inputs else {}   # per port
+
+        sandbox_configs = self.collect_and_swap(self.parse_config(configs), files) if configs else {}
+        
+        payload = {"inputs": sandbox_inputs, "configs": sandbox_configs}
+        if run_count is not None:
+            payload |= {"run_count": run_count}
+
+        try:
+            await asyncio.to_thread(
+                self.upload_user_code_resources,
+                files=files,
+                code_submission=code_submission,
+                payload=payload,
+                in_dir= in_dir, out_dir=out_dir, code_dir=code_dir,
+            )              # keep pandas/boto/disk off the event loop
+            result = await run_sandbox(in_dir, out_dir, code_dir)
+
+            # User code wrote any DataFrame outputs as feather files in out_dir, referenced
+            # by {"__feather__": name} markers in result["result"]. Resolve those to durable
+            # FileRefs (read bytes -> upload -> ref) while out_dir still exists — the finally
+            # rmtree below deletes it. Offloaded: read_bytes + boto upload are blocking.
+            if result.get("status") == "ok" and result.get("result") is not None:
+                store = self.get_resources("store")
+                key_prefix = self.file_keygen("")   # one folder per activity: runs/{root_id}/{uuid}/
+                result["result"] = await asyncio.to_thread(
+                    self.swap_back, result["result"], out_dir, store, key_prefix
+                )
+
+        finally:
+            shutil.rmtree(job, ignore_errors=True)
+
+        return result
+    
     
     # Override as `async def execute` for I/O-bound nodes that await (LLM, async DB) —
     # node_runner awaits them on the event loop. Override as a plain `def execute` for

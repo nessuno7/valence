@@ -23,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
     from .input_class.executor_input import BaseExecutorInput
     from ..activities.node_runner_input import RunnerInput
     from ..nodes.registry import _registry
+    from ..nodes.materialize import build_node
 
 
 
@@ -47,10 +48,14 @@ class GraphExecutor(BaseExecutor):
         # (and tests) can see what was refused — until a fresh, valid submission
         # arrives. Only after MAX_ATTEMPTS *distinct* invalid submissions does the
         # workflow fail with a non-retryable UserInputInvalid error.
+        # Dev nodes resolve to a live class; user nodes are frozen spec dicts whose
+        # contract/schemas are just names — materialize them the same way node_runner
+        # does (build_node) so .contract.config_schema is a real, validatable model.
+        node_spec, contract_slice, schema_slice = self._node_slice(node_def)
         if node_def.type in _registry:
             schema = self.resolve(node_def.type).contract.config_schema
         else:
-            schema = self.contracts[self.nodes[node_def.type].contract]["config_schema"]
+            schema = build_node(node_def.type, node_spec, contract_slice, schema_slice).contract.config_schema
 
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             # Wait for a fresh submission each attempt; pop so the next loop blocks
@@ -77,7 +82,6 @@ class GraphExecutor(BaseExecutor):
             del self._awaiting[node_def.id]  # (else status()'s queue[0] hits an empty deque → IndexError)
 
         node_def.update_config(config) # user input config that has just been validated
-        node_spec, contract_slice, schema_slice = self._node_slice(node_def)
         payload = RunnerInput(
             node_def=node_def,
             input = inputs.get(node_def.id, {}),
@@ -120,7 +124,10 @@ class GraphExecutor(BaseExecutor):
         if node_def.type in _registry:
             schema = self.resolve(node_def.type).contract.config_schema
         else:
-            schema = self.contracts[self.nodes[node_def.type].contract]["config_schema"]
+            # User node: materialize the frozen spec (build_node, as in node_runner)
+            # to get a real config_schema model instead of the raw schema name.
+            node_spec, contract_slice, schema_slice = self._node_slice(node_def)
+            schema = build_node(node_def.type, node_spec, contract_slice, schema_slice).contract.config_schema
 
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             await workflow.wait_condition(lambda: root_node_id in self._provided_inputs)

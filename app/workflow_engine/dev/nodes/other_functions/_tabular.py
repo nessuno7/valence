@@ -21,6 +21,9 @@ def load_dataframe(file_ref, store):
         return pd.read_csv(io.BytesIO(raw))
     if ext in (".xls", ".xlsx"):
         return pd.read_excel(io.BytesIO(raw))
+    if ext == ".feather":
+        # Intermediates produced by user file nodes (swap_back) are Arrow/feather.
+        return pd.read_feather(io.BytesIO(raw))
     # Deterministic: the file format won't change on retry.
     raise ApplicationError(f"Cannot read tabular data from '{ext}' files", non_retryable=True)
 

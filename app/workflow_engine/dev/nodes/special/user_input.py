@@ -27,11 +27,35 @@ class BaseUserInputNode(BaseNode):
     category = "user_input"
     color = "#4c51bf"
     validate_config_at_build = False   # config is provided at runtime, not at build
+    code_instructions = (
+        "A User Input node works exactly like a Processor: each input port arrives as "
+        "a named argument (a dict of its fields) plus `configs`, and you return a "
+        "dict keyed by OUTPUT SLOT name with each value matching that slot's schema "
+        "fields. The only difference is that `configs` is supplied by the end user at "
+        "run time (the run pauses to collect it), not fixed when the node is built — "
+        "so most user-input nodes build their output straight from `configs`. Example:\n"
+        "  def run(configs):\n"
+        '      return {"default": {"number": configs["number"], "name": configs["name"]}}'
+    )
 
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
         # user_input: config not None
         return []
+
+    async def execute(self, inputs: dict, configs: dict, code_submission: str):
+        from temporalio.exceptions import ApplicationError
+
+        helper = await self.user_node_helper(inputs, configs, code_submission)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        code_output = helper["result"]          # {slot: already-resolved output}
+
+        correct_output = {}
+        for slot, output in code_output.items():
+            correct_output |= self.emit(slot, output)   # emit already returns {slot: value}
+
+        return correct_output
 
 @register_node("v1_user_input_trigger")
 class v1UserInputTrigger(BaseUserInputNode, BaseTriggerNode): # node that is both a user input and a trigger,

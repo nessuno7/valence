@@ -1,0 +1,31 @@
+# ─────────────────────────────────────────────────────────────────
+#  sandbox-runner — the locked-down image that executes user node code.
+#
+#  Built SEPARATELY from the app/worker images and must exist on the SAME
+#  Docker daemon the worker talks to (the host daemon, reached through the
+#  /var/run/docker.sock that docker-compose bind-mounts into the worker).
+#  The worker never builds or pulls it at run time — it only ever runs
+#      docker run --rm --network none ... sandbox-runner:latest \
+#          python /sandbox/code/runner.py
+#  (see app/workflow_engine/dev/nodes/other_functions/_sandbox.py).
+#
+#  Build it before `make up`:
+#      make sandbox-build
+#      # or: docker build -f Dockerfile.sandbox -t sandbox-runner:latest .
+#
+#  Deliberately minimal: python + pandas + pyarrow + stdlib, nothing else.
+#  Keep the pandas/pyarrow floors in sync with requirements.txt so the
+#  feather files the host writes round-trip cleanly inside the container.
+# ─────────────────────────────────────────────────────────────────
+FROM python:3.11-slim
+
+RUN pip install --no-cache-dir \
+        "pandas>=2.2.0" \
+        "pyarrow>=15.0"
+
+# runner.py + solution.py are mounted read-only at /sandbox/code by run_sandbox;
+# input/ and output/ are mounted at /sandbox/input (ro) and /sandbox/output (rw).
+# Nothing to bake in. The container runs as an unprivileged uid supplied at
+# `docker run` time (--user=<worker uid>:<gid>), with no network and capped
+# memory/pids — see _sandbox.run_sandbox for the full lock-down.
+WORKDIR /sandbox

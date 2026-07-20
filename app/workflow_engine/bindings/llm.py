@@ -47,12 +47,19 @@ def resolve_langfuse(ref: ResourceRef, user_id: str, **kwargs):
                 provider=OpenRouterProvider(api_key=get_open_router_key(db, id=ref.id, user_id=user_id)),
             )
     
+    # The LLM node passes its contract's output_slots dict ({slot: schema}); pydantic-ai
+    # wants ONE output type, so collapse the slots into a single model whose fields ARE
+    # the slots. The node reads result.output.<slot> back out per slot to emit them all.
+    from pydantic import create_model
+    slots = kwargs["output_type"]
+    out_model = create_model("LlmOutput", **{s: (schema, ...) for s, schema in slots.items()})
+
     # Per-agent instrumentation is a *capability* in pydantic-ai 2.x (there is no
     # `instrument=` kwarg on Agent). Routing each agent to its own Langfuse project's
     # tracer_provider is what makes per-graph/per-node Langfuse projects work.
     return Agent(
         model,
-        output_type=kwargs["output_type"],
+        output_type=out_model,
         instructions=kwargs["prompt"],
         capabilities=[
             Instrumentation(

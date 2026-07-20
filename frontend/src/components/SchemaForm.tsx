@@ -35,6 +35,7 @@ function rowToSpec(r: Row): SchemaTypeSpec {
 
 export default function SchemaForm() {
   const selectedId = useSchemaStore((s) => s.selectedId);
+  const selectedDev = useSchemaStore((s) => s.selectedDev);
   const editing = useSchemaStore((s) => s.editing);
   const catalog = useSchemaStore((s) => s.catalog);
   const save = useSchemaStore((s) => s.save);
@@ -113,6 +114,34 @@ export default function SchemaForm() {
       setBusy(false);
     }
   };
+
+  // Built-in schema: read-only. Fields come straight from the catalog (rendered
+  // display strings like "list[IntBox]") — nothing here is editable.
+  if (selectedDev !== null) {
+    const entry = (catalog?.schemas ?? []).find((s) => s.name === selectedDev);
+    return (
+      <div className="schema-form">
+        <h2 className="palette-title">Built-in schema</h2>
+        <label className="field">
+          <span>Name</span>
+          <input value={selectedDev} disabled />
+        </label>
+        <div className="schema-fields-title">Fields</div>
+        <div className="schema-fields">
+          {(entry?.fields ?? []).map((f) => (
+            <div key={f.name} className="schema-field-row">
+              <input className="schema-field-name" value={f.name} disabled />
+              <input value={f.type} disabled />
+            </div>
+          ))}
+          {entry && entry.fields.length === 0 && <div className="muted small">No fields.</div>}
+        </div>
+        <div className="muted small" style={{ marginTop: 8 }}>
+          Built-in schemas are provided by the platform and can't be edited.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="schema-form">

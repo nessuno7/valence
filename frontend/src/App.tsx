@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import Canvas from "./components/Canvas";
 import InputModal from "./components/InputModal";
-import Palette from "./components/Palette";
+import NodePicker from "./components/NodePicker";
 import RightPanel from "./components/RightPanel";
 import BindingsMenu from "./components/BindingsMenu";
 import SchemaStudio from "./components/SchemaStudio";
@@ -13,6 +13,7 @@ type View = "builder" | "schemas";
 export default function App() {
   const openBindings = useBindingsStore((s) => s.openMenu);
   const [view, setView] = useState<View>("builder");
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   return (
     <div className="app-shell">
@@ -42,10 +43,10 @@ export default function App() {
       {view === "builder" ? (
         <ReactFlowProvider>
           <div className="app-body">
-            <Palette />
-            <Canvas />
+            <Canvas onAddNode={() => setPickerOpen(true)} />
             <RightPanel />
           </div>
+          {pickerOpen && <NodePicker onClose={() => setPickerOpen(false)} />}
           <InputModal />
           <BindingsMenu />
         </ReactFlowProvider>
