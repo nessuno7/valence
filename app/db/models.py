@@ -32,6 +32,7 @@ class SubgraphDefinition(Base):
     created_at  = Column(DateTime, server_default=func.now())
     updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
     mapping     = Column(JSON, nullable=True) # when null it means that it validated with errors
+    frontend_fields = Column(JSON, nullable=True)
 
 
 class WorkflowRun(Base):

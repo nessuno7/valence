@@ -161,14 +161,14 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
     # config["subgraph_id"]). Ports come from the saved boundary mapping; a subgraph
     # saved invalid has mapping=None → no ports (it can still be a self-contained
     # trigger→sink subgraph that only emits to the UX terminal).
-    mapping = subgraph_def.mapping
+    frontend_fields = subgraph_def.frontend_fields
     inputs = [
-        {"name": port, "fields": []}
-        for port in (mapping.internal_input_mapping if mapping else {})
+        {"name": port, "fields": fields}
+        for port, fields in (frontend_fields["input_ports"].items() if frontend_fields else {})
     ]
     outputs = [
-        {"name": slot, "fields": []}
-        for slot in (mapping.internal_output_mapping if mapping else {})
+        {"name": slot, "fields": fields}
+        for slot, fields in (frontend_fields["output_slots"].items() if frontend_fields else {})
     ]
 
     return {
@@ -182,7 +182,7 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
         "configFields": [],
         "subgraph_id": subgraph_id,
         # mapping is None ⇒ the subgraph was last saved invalid; the palette flags it.
-        "valid": mapping is not None,
+        "valid": subgraph_def.mapping is not None,
     }
 
 
@@ -220,7 +220,7 @@ def build_dynamic_catalog(user_id: str) -> dict:
     nodes = []
     with SessionLocal() as db:
         for row in list_graphs(db, user_id=user_id):
-            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping)
+            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping, frontend_fields=row.frontend_fields)
             nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
 
         # A user node's catalog type IS its (unique) name — the same string a graph

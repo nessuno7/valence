@@ -22,6 +22,10 @@ def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
     )
     if "mapping" in dumped:                      # subgraph defs carry a mapping; graphs don't
         cols["mapping"] = dumped["mapping"]
+    if "frontend_fields" in dumped:
+         cols["frontend_fields"] = dumped["frontend_fields"]
+
+        # TODO: add another coloum called fields that is JSON dict
     row = model(**cols)
     db.add(row)
     db.commit()
@@ -62,6 +66,8 @@ def update(db: Session, model: type, *, user_id: str, graph_id: str, name: str, 
     row.resources = dumped["resources"]
     if "mapping" in dumped:
         row.mapping = dumped["mapping"]
+    if "frontend_fields" in dumped:
+        row.frontend_fields = dumped["frontend_fields"]
     db.commit()
     db.refresh(row)
     return row

@@ -15,7 +15,7 @@ from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
 from app.workflow_engine.nodes.materialize import build_nodes_dict
-
+from app.workflow_engine.nodes.catalog import _fields_of
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
 
@@ -64,8 +64,17 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
     """Persist the resolved mapping on success / clear it on failure (mapping=None
     flags the subgraph invalid in storage). Returns the validation errors."""
     match validation:
-        case OkSubgraph(_, internal_mapping):
+        case OkSubgraph(internal_schema, internal_mapping):
             graph_def.mapping = internal_mapping
+            frontend_dict = {}
+            frontend_dict["input_ports"] = {}
+            frontend_dict["output_slots"] = {}
+            for port, model in internal_schema.external_input_ports.items():
+                frontend_dict["input_ports"][port] = _fields_of(model)
+            for slot, model in internal_schema.external_output_slots.items():
+                frontend_dict["output_slots"][slot] = _fields_of(model)
+            graph_def.frontend_fields = frontend_dict
+
             # TODO: add here the graph_def.sub_schema, which now will have the name of the schemas used (not the singular fields) 
             return []
         case Err(errors):

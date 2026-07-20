@@ -40,6 +40,7 @@ class InternalMapping(BaseModel): # this will be saved to db
 class SubgraphDef(GraphDef):
     sub_schema: SubgraphSchema | None = None # None default until the builder resolves external ports/slots
     mapping: InternalMapping | None = None # none by deafult, saved to db
+    frontend_fields: dict = {}
     
     
 

@@ -538,6 +538,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   width: 100%;
   text-align: left;
   background: white;
+  color: var(--text);
   border: 1px solid var(--border);
   border-left-width: 4px;
   border-radius: 6px;
