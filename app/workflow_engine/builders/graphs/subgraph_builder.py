@@ -126,14 +126,14 @@ class SubgraphBuilder(BaseBuilder):
     def _input_satisfied(self, node_id: str, node_def: NodeDef, input_satisfied: dict[str, bool], output_satisfied: dict[str, bool], errors: list[str]):
         for port, ok in input_satisfied.items():
             if not ok:
-                if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys():
+                if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys(): # TODO: change this to resovle the nodes schema?
                     msg = f"Node: {node_id}, Input Port: {port} in subgraph is not satisfied"
                     print(f"SubgraphBuilder Error {msg}")
                     errors.append(msg)
         
         for slot, ok in output_satisfied.items():
             if not ok:
-                if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys():
+                if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys(): # TODO:
                     msg = f"Node: {node_id}, Output Slot: {slot} in subgraph is not satisfied"
                     print(f"SubgraphBuilder Error {msg}")
                     errors.append(msg)

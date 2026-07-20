@@ -164,15 +164,18 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
 
         
 def recursive_schema(db, user_id, schema_name, def_schemas):
+    # schema_name may be a bare name OR a container spec (e.g. Collection[IntBox]);
+    # normalise to the leaf model name (dev/user contracts feed us either shape).
+    is_model, schema_name = Sb.is_base_model(spec=schema_name, errors=[])
+    if not is_model: # scalar / container-of-scalar → nothing to collect
+        return
     if schema_name in _schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
         return
     def_schema =  get_schema_by_name(db, user_id=user_id, name=schema_name)
 
     def_schemas[schema_name] = def_schema.fields
     for field in def_schema.fields.values():
-        res, name =  Sb.is_base_model(spec=field, errors=[])
-        if res: # if it is a schema
-            recursive_schema(db, user_id, name, def_schemas)
+        recursive_schema(db, user_id, field, def_schemas) # raw spec; normalised on re-entry
 
 
 # --- trigger a run ---

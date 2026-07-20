@@ -116,8 +116,8 @@ caso reale:
     3) (DONE) API endpoint and db managing of NodeContracts
     4) (DONE) API endpoint and db managing of Node (probably the longest)
 
-   FIX EXTRA UNSUSED BINGIN INPUT BETWEEN nodes -> self._graph_global_resources
-   sme with all_bindigns inside SubgraqphexecutroInput
+
+23- fix the subgraph name and schema output from the ports
 
 23- issue t fix-> pd.Dataframe in python sandbox ony if it is a certain extension (.xls, .csv)
 

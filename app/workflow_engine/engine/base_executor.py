@@ -94,14 +94,17 @@ class BaseExecutor(ABC):
         # (never the DB) so it stays deterministic/replay-safe. Dev schemas are
         # canonical — rebuilt from the registry in node_runner — so they're skipped.
         out: dict = {}
-        def walk(name):
+        def walk(spec):
+            # spec may be a bare name OR a container spec (e.g. Collection[IntBox]);
+            # normalise to the leaf model name before membership/lookup.
+            is_model, name = SchemaBuilder.is_base_model(spec, [])
+            if not is_model:  # scalar / container-of-scalar → nothing to collect
+                return
             if name in _schema_registry or name in out:
                 return
             out[name] = self.schemas[name]
-            for spec in self.schemas[name].values():
-                is_model, ref = SchemaBuilder.is_base_model(spec, [])
-                if is_model:
-                    walk(ref)
+            for field_spec in self.schemas[name].values():
+                walk(field_spec)  # raw spec; normalised on re-entry
         refs = (*contract_def["input_ports"].values(),
                 *contract_def["output_slots"].values(),
                 *([contract_def["config_schema"]] if contract_def["config_schema"] else []))

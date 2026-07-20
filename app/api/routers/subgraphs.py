@@ -66,6 +66,7 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
     match validation:
         case OkSubgraph(_, internal_mapping):
             graph_def.mapping = internal_mapping
+            # TODO: add here the graph_def.sub_schema, which now will have the name of the schemas used (not the singular fields) 
             return []
         case Err(errors):
             graph_def.mapping = None
