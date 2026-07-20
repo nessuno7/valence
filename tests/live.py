@@ -93,6 +93,19 @@ def provide_input(workflow_id: str, node_id: str, value: dict):
     )
 
 
+def pause_run(workflow_id: str) -> dict:
+    # Soft pause: lets in-flight tasks finish, then holds before the next ready batch.
+    r = httpx.post(f"{BASE_URL}/runs/{workflow_id}/pause", timeout=10)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def resume_run(workflow_id: str) -> dict:
+    r = httpx.post(f"{BASE_URL}/runs/{workflow_id}/resume", timeout=10)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 def terminate_run(workflow_id: str):
     try:
         httpx.post(f"{BASE_URL}/runs/{workflow_id}/terminate", timeout=10)
