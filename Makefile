@@ -63,7 +63,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         db-shell db-reset \
         start-test-db terminate-test-db seed-all terminate-all \
         test test-sandbox test-cov lint format typecheck \
-        venv venv-install venv-test venv-test-cov venv-run venv-worker venv-shell venv-clean \
+        venv venv-install venv-test venv-test-ls venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
         open-ui open-api \
         frontend-dev frontend-install frontend-build frontend-typecheck frontend-up frontend-down \
@@ -263,10 +263,44 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-venv-test: ## Run pytest inside .venv (resets the app DB first so live tests start clean; keeps resource bindings)
+# Ordered, 1-indexed list of test files. `sort` gives stable alphabetical numbering
+# (1=test_bindings, 2=test_cloud_bindings, 3=test_contracts_api, …) and auto-picks up
+# new tests/test_*.py files, so the numbering never needs hand-maintaining.
+VENV_TESTS := $(sort $(wildcard tests/test_*.py))
+
+# Let `venv-test` take a positional numeric arg (single `4` or range `1-4`) without Make
+# treating it as an unknown target: register the extra goal as a no-op rule.
+ifeq (venv-test,$(firstword $(MAKECMDGOALS)))
+  VENV_TEST_ARG := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  ifneq ($(VENV_TEST_ARG),)
+    $(eval $(VENV_TEST_ARG):;@:)
+  endif
+endif
+
+venv-test-ls: ## List the numbered test files (indexes usable with `venv-test N` / `venv-test A-B`)
+	@i=1; for f in $(VENV_TESTS); do printf "  %2d  %s\n" $$i "$$f"; i=$$((i+1)); done
+
+venv-test: ## Run pytest inside .venv. Args: none=all, N=just test N, A-B=tests A..B (see venv-test-ls)
 	@echo "→ resetting app DB before tests (wipes graphs, schemas, contracts… but KEEPS seeded bindings)"
 	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database(preserve=('database_connections', 'cloud_service', 'langfuse_project'))"
-	$(VENV_PYTEST) tests/ -v
+	@files="$(VENV_TESTS)"; \
+	arg="$(strip $(VENV_TEST_ARG))"; \
+	if [ -z "$$arg" ]; then \
+	  sel="$$files"; \
+	else \
+	  case "$$arg" in \
+	    *-*) lo=$${arg%-*}; hi=$${arg#*-} ;; \
+	    *)   lo=$$arg; hi=$$arg ;; \
+	  esac; \
+	  sel=""; i=1; \
+	  for f in $$files; do \
+	    if [ $$i -ge $$lo ] && [ $$i -le $$hi ]; then sel="$$sel $$f"; fi; \
+	    i=$$((i+1)); \
+	  done; \
+	  [ -n "$$sel" ] || { echo "No tests match '$$arg' (see: make venv-test-ls)"; exit 1; }; \
+	fi; \
+	echo "→ running:$$sel"; \
+	$(VENV_PYTEST) $$sel -v
 
 venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv
 	$(VENV_PYTEST) tests/ -v \

@@ -41,15 +41,13 @@ class BaseUserInputNode(BaseNode):
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:
         # user_input: config not None
-        return []
+        errors = []
+        if contract.config_schema is None:
+            errors.append("User-input node must declare a config_schema (its config is supplied at runtime and validated against this schema).")
+        return errors
 
     async def execute(self, inputs: dict, configs: dict, code_submission: str):
-        from temporalio.exceptions import ApplicationError
-
-        helper = await self.user_node_helper(inputs, configs, code_submission)
-        if helper["status"] != "ok":
-            raise ApplicationError(helper["error"], non_retryable=True)
-        code_output = helper["result"]          # {slot: already-resolved output}
+        code_output = await self._run_user_code(inputs, configs, code_submission)
 
         correct_output = {}
         for slot, output in code_output.items():

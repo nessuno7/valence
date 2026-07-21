@@ -20,6 +20,7 @@ import type {
   SchemaCatalog,
   SchemaTypeSpec,
 } from "../api/types";
+import { useNodeStore } from "./useNodeStore";
 
 // One row of the port/slot "add field" editor: a port/slot name, the base schema
 // it carries, and an optional one-level container wrapper ("" = none). `key` is a
@@ -198,6 +199,9 @@ export const useContractStore = create<ContractStore>((set, get) => ({
       return { invalid };
     });
     await get().refresh();
+    // Nodes cache the contract catalog (type dropdown, preview graph), so propagate
+    // downstream or the Node studio's contract list stays stale until manual refresh.
+    await useNodeStore.getState().refresh();
     await get().selectUser(res.id);
     return res;
   },
@@ -216,5 +220,9 @@ export const useContractStore = create<ContractStore>((set, get) => ({
       };
     });
     await get().refresh();
+    // A deleted contract strands the nodes bound to it. Refresh drops it from the
+    // node store's dropdown; validateAll re-flags the nodes that just broke.
+    await useNodeStore.getState().refresh();
+    await useNodeStore.getState().validateAll();
   },
 }));

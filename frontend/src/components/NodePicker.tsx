@@ -91,10 +91,14 @@ export default function NodePicker({ onClose }: { onClose: () => void }) {
     !q || label.toLowerCase().includes(q) || type.toLowerCase().includes(q);
 
   // Group the (filtered) catalog by category, preserving CATEGORY_ORDER and
-  // dropping categories left empty by the search.
+  // dropping categories left empty by the search. Invalid nodes (valid === false)
+  // are omitted entirely — they only appear in the user-node editor palette, where
+  // they can be fixed; a graph must never wire one in.
   const groups = CATEGORY_ORDER.map((cat) => ({
     cat,
-    specs: NODE_CATALOG.filter((n) => n.category === cat && matches(n.label, n.type)),
+    specs: NODE_CATALOG.filter(
+      (n) => n.category === cat && n.valid !== false && matches(n.label, n.type),
+    ),
   })).filter((g) => g.specs.length > 0);
 
   return (
@@ -135,7 +139,7 @@ export default function NodePicker({ onClose }: { onClose: () => void }) {
                       className="palette-card"
                       title={spec.description}
                       onClick={() => add(spec.type)}
-                      style={{ borderColor: spec.valid === false ? "#dc2626" : specColor(spec) }}
+                      style={{ borderColor: specColor(spec) }}
                     >
                       {/* Subgraph types are "base_subgraph.{uuid}" — show just the
                           family; the title below shows the subgraph name. */}
@@ -143,11 +147,6 @@ export default function NodePicker({ onClose }: { onClose: () => void }) {
                         {spec.subgraph_id ? "base_subgraph" : spec.type}
                       </div>
                       <div className="palette-card-title">{spec.label}</div>
-                      {spec.valid === false && (
-                        <div style={{ color: "#dc2626", fontSize: 11, fontWeight: 700, marginTop: 2 }}>
-                          ⚠ INVALID — fix in editor before use
-                        </div>
-                      )}
                       <PortsBlock label="Inputs" ports={spec.inputs} />
                       <PortsBlock label="Outputs" ports={spec.outputs} />
                     </button>

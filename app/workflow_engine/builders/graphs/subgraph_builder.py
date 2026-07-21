@@ -1,16 +1,10 @@
 from ...core.graphs.subgraph_def import SubgraphDef, SubgraphSchema, InputKey, OutputKey, InternalMapping
 from ...core.node import NodeDef
 from ...dev.nodes.special.subgraph import BaseSubgraphNode
-from dataclasses import dataclass
 from functools import partial
-from .base_builder import Ok, Err, BaseBuilder
+from .base_builder import Ok, Err, OkSubgraph, BaseBuilder
 from ...dev.nodes.map.reference import SubgraphReferenceNode
 
-
-@dataclass
-class OkSubgraph(Ok):
-    schema: SubgraphSchema
-    mapping: InternalMapping
 
 class SubgraphBuilder(BaseBuilder):
     def __init__(self, func, ref_check_func, user_nodes_dict):
@@ -51,38 +45,11 @@ class SubgraphBuilder(BaseBuilder):
             elif issubclass(node_type, SubgraphReferenceNode):
                 # the ref node has its own (static) contract — register its ports + connectivity
                 # so the shared validate loop and the boundary detection below see it
-                self._all_input_schemas[node_id] = node_type.contract.input_ports
-                self._all_output_schemas[node_id] = node_type.contract.output_slots
                 input_ports = {port: False for port in node_type.contract.input_ports}
                 output_slots = {slot: False for slot in node_type.contract.output_slots}
-                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
-                result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
-                self._warnings.extend(sub_builder._warnings)
-                match result:
-                    case OkSubgraph(schema, mapping):
-                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
-                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
-
-                        if len(schema.external_output_slots) != 1:
-                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
-                                        f"a map processor must expose exactly one output slot, found {len(schema.external_output_slots)}"])
-                        if len(schema.external_input_ports) != 1:
-                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
-                                        f"a map processor must expose exactly one input port, found {len(schema.external_input_ports)}"])
-
-                        output_schema = next(iter(schema.external_output_slots.values()))
-                        input_schema = next(iter(schema.external_input_ports.values()))
-                        path: list[str] = []
-                        if not self._types_match(output_schema, input_schema, path):
-                            trace = " → ".join(reversed(path))
-                            detail = f" (at {trace})" if trace else ""
-                            return Err([f"Subgraph reference node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): "
-                                        f"a map processor must map a type to itself, but input is {input_schema.__name__} "
-                                        f"and output is {output_schema.__name__}{detail}"])
-
-                        self._map_type_dict[node_def.id] = output_schema # the single (and only) external boundary type, A in Collection[A]
+                match self._handle_subgraph_ref_node(node_id=node_id, node_def=node_def, node_type=node_type, _seen=_seen):
                     case Err(err):
-                        return Err([f"Subgraph refernce node '{node_id}', poitning to subgraph '{node_def.config['subgraph_id']}': {m}" for m in err])
+                        return Err(err)
                 
             else:
                 input_ports = {port: False for port in node_type.contract.input_ports.keys()}

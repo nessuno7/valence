@@ -29,9 +29,16 @@ def build_nodes(db: Session, defs: dict[str, dict], user_id) -> dict[str, type[B
             if c.get("description"):    ns["description"] = c["description"]
             if c.get("config_labels"):  ns["config_labels"] = c["config_labels"]
             if c.get("binding_kinds"):  ns["binding_kinds"] = c["binding_kinds"]
-            cache[name] = type(f"{name}", (resolve_type(type_),), ns)
+            node_cls = type(name, (resolve_type(type_),), ns)
         except (ValueError, KeyError):
             continue                              # references an unknown/broken contract -> omit (invalid)
+        # A node whose contract builds can still be structurally invalid for its base
+        # type (e.g. a sink that declares output slots). Omit those too, so user_nodes
+        # is genuinely "valid only": the catalog flags them (valid=False, port-less) and
+        # the graph builder can't resolve them into a graph.
+        if node_cls.check_structure(known[contract], node_cls.binding_kinds):
+            continue
+        cache[name] = node_cls
     _user_node_cache[user_id] = cache          # fresh dict: drops deleted/now-broken nodes
     return cache
 
@@ -79,7 +86,7 @@ def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) ->
     ns = {"contract": contract_obj}
     if node_dict.get("binding_kinds"):
         ns["binding_kinds"] = node_dict["binding_kinds"]
-    return type(f"{name}", (resolve_type(type_),), ns)
+    return type(name, (resolve_type(type_),), ns)
    
 def resolve_user_node(type_name: str, user_nodes_dict: dict):
     if type_name in user_nodes_dict:

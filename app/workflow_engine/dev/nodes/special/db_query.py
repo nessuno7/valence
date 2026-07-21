@@ -194,8 +194,8 @@ class BaseDbQueryNode(BaseNode):
                     row = result.mappings().first()
                     if row is None:
                         raise ApplicationError(
-                            f"query returned no rows, but output type 'BaseModel' expects "
-                            f"exactly one row",
+                            "query returned no rows, but output type 'BaseModel' expects "
+                            "exactly one row",
                             non_retryable=True,
                         )
                     return self.emit(slot_name, row)

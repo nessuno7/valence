@@ -38,13 +38,7 @@ class BaseTriggerNode(BaseNode):
         return []
     
     async def execute(self, code_submission: str, inputs={}, configs=None):
-        from temporalio.exceptions import ApplicationError
-
-        helper = await self.user_node_helper(inputs, configs, code_submission)
-        if helper["status"] != "ok":
-            raise ApplicationError(helper["error"], non_retryable=True)
-        code_output = helper["result"]          # {slot: already-resolved output}
-
+        code_output = await self._run_user_code(inputs, configs, code_submission)
         correct_output = {}
         for slot, output in code_output.items():
             correct_output |= self.emit(slot, output)   # emit already returns {slot: value}

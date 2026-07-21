@@ -40,6 +40,29 @@ class BaseLlmNode(BaseProcessorNode):
         if isinstance(v, dict):
             return {k: self.collect_files(x, files) for k, x in v.items()}
         return v
+    
+    async def _run_agent(self, agent, content):
+        from temporalio.exceptions import ApplicationError
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        try:
+            return await agent.run(content)
+        except ModelHTTPError as e:
+            # 400/404 == bad/unknown model id (OpenRouter uses 400 for an invalid
+            # model ID): deterministic, don't retry.
+            # 401/403 == auth misconfig: also permanent, but not a "bad model".
+            # 429 (rate limit) and 5xx are transient → let Temporal retry.
+            if e.status_code in (400, 404):
+                raise ApplicationError(
+                    "llm agent not recognized or not supported",
+                    non_retryable=True,
+                ) from e
+            if e.status_code in (401, 403):
+                raise ApplicationError(
+                    "llm provider auth failed",
+                    non_retryable=True,
+                ) from e
+            raise
 
     async def execute(self, inputs: dict, configs: dict, code_submission:str = None):
         # code_output = self.user_node_helper(inputs, configs, code_submission)
@@ -65,29 +88,8 @@ class BaseLlmNode(BaseProcessorNode):
             content.append(BinaryContent(data=raw, media_type=ref.content_type))
 
         # save all the files modified by code to 
+        result = await self._run_agent(agent=agent, content=content)
 
-        from temporalio.exceptions import ApplicationError
-        from pydantic_ai.exceptions import ModelHTTPError
-
-        try:
-            result = await agent.run(content)
-        except ModelHTTPError as e:
-            # 400/404 == bad/unknown model id (OpenRouter uses 400 for an invalid
-            # model ID): deterministic, don't retry.
-            # 401/403 == auth misconfig: also permanent, but not a "bad model".
-            # 429 (rate limit) and 5xx are transient → let Temporal retry.
-            if e.status_code in (400, 404):
-                raise ApplicationError(
-                    "llm agent not recognized or not supported",
-                    non_retryable=True,
-                ) from e
-            if e.status_code in (401, 403):
-                raise ApplicationError(
-                    "llm provider auth failed",
-                    non_retryable=True,
-                ) from e
-            raise
-        
         out = {}
         for slot in self.contract.output_slots:
             out |= self.emit(slot, getattr(result.output, slot))
@@ -99,8 +101,6 @@ class v1LlmProcessor1(BaseLlmNode):
     contract = v1_llm_cntr
     label = "Processor: str -> str"
     description = "Fixes grammar mistakes"
-    # Inherits BaseLlmNode.execute: prompt comes from config, inputs (dicts + files)
-    # are flattened into the user prompt, every output slot is emitted.
 
     async def execute(self, inputs, configs):
         parsed_configs = self.parse_config(configs)      # LllmModelConfig(model, prompt)
@@ -115,26 +115,6 @@ class v1LlmProcessor1(BaseLlmNode):
         agent = self.get_resources("llm", model_id=model_id,
                                    output_type=self.contract.output_slots, prompt=prompt)
 
-        from temporalio.exceptions import ApplicationError
-        from pydantic_ai.exceptions import ModelHTTPError
-
-        try:
-            result = await agent.run(sentence)
-        except ModelHTTPError as e:
-            # 400/404 == bad/unknown model id (OpenRouter uses 400 for an invalid
-            # model ID): deterministic, don't retry.
-            # 401/403 == auth misconfig: also permanent, but not a "bad model".
-            # 429 (rate limit) and 5xx are transient → let Temporal retry.
-            if e.status_code in (400, 404):
-                raise ApplicationError(
-                    "llm agent not recognized or not supported",
-                    non_retryable=True,
-                ) from e
-            if e.status_code in (401, 403):
-                raise ApplicationError(
-                    "llm provider auth failed",
-                    non_retryable=True,
-                ) from e
-            raise
+        result = await self._run_agent(agent=agent, content=sentence)
 
         return self.emit("default", result.output.default.model_dump())

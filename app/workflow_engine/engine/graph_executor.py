@@ -39,6 +39,31 @@ class GraphExecutor(BaseExecutor):
             for node_id, queue in self._awaiting.items()
         }
 
+    async def _user_input_attempts(self, key, schema):
+        # `key` is the awaiting/provided-inputs key for this request: the node id for
+        # a top-level input, the root node id for a subgraph input (both the frontend's
+        # provide_input signal and _awaiting are keyed by it).
+        for attempt in range(1, self.MAX_ATTEMPTS + 1):
+            # Wait for a fresh submission each attempt; pop so the next loop blocks
+            # until the user actually resubmits (never re-checks the same value).
+            await workflow.wait_condition(lambda: key in self._provided_inputs)
+            config = self._provided_inputs.pop(key)
+            try:
+                schema.model_validate(config)
+                break  # valid → fall through and run the node
+            except ValidationError as e:
+                if attempt >= self.MAX_ATTEMPTS:
+                    self._awaiting.pop(key, None)
+                    raise ApplicationError(
+                        f"User input for node '{key}' invalid after {self.MAX_ATTEMPTS} attempts",
+                        key, str(e),
+                        type="UserInputInvalid",
+                        non_retryable=True,
+                    ) from e
+                # Keep asking: surface the rejected value, wait for a new submission.
+                self._awaiting[key][0]["incoming"] = config
+
+        return config
 
     async def _await_input(self, node_def, inputs):
         # The frontend submits this node's runtime config via the provide_input
@@ -57,25 +82,7 @@ class GraphExecutor(BaseExecutor):
         else:
             schema = build_node(node_def.type, node_spec, contract_slice, schema_slice).contract.config_schema
 
-        for attempt in range(1, self.MAX_ATTEMPTS + 1):
-            # Wait for a fresh submission each attempt; pop so the next loop blocks
-            # until the user actually resubmits (never re-checks the same value).
-            await workflow.wait_condition(lambda: node_def.id in self._provided_inputs)
-            config = self._provided_inputs.pop(node_def.id)
-            try:
-                schema.model_validate(config)
-                break  # valid → fall through and run the node
-            except ValidationError as e:
-                if attempt >= self.MAX_ATTEMPTS:
-                    self._awaiting.pop(node_def.id, None)
-                    raise ApplicationError(
-                        f"User input for node '{node_def.id}' invalid after {self.MAX_ATTEMPTS} attempts",
-                        node_def.id, str(e),
-                        type="UserInputInvalid",
-                        non_retryable=True,
-                    ) from e
-                # Keep asking: surface the rejected value, wait for a new submission.
-                self._awaiting[node_def.id][0]["incoming"] = config
+        config = await self._user_input_attempts(node_def.id, schema)
 
         self._awaiting[node_def.id].popleft() # the queue moves on to the next one
         if not self._awaiting[node_def.id]:  # no more queued requests for this node → drop the key
@@ -129,22 +136,7 @@ class GraphExecutor(BaseExecutor):
             node_spec, contract_slice, schema_slice = self._node_slice(node_def)
             schema = build_node(node_def.type, node_spec, contract_slice, schema_slice).contract.config_schema
 
-        for attempt in range(1, self.MAX_ATTEMPTS + 1):
-            await workflow.wait_condition(lambda: root_node_id in self._provided_inputs)
-            config = self._provided_inputs.pop(root_node_id)
-            try:
-                schema.model_validate(config)
-                break
-            except ValidationError as e:
-                if attempt >= self.MAX_ATTEMPTS:
-                    self._awaiting.pop(node_def.id, None)
-                    raise ApplicationError(
-                        f"User input for node '{root_node_id}' invalid after {self.MAX_ATTEMPTS} attempts",
-                        root_node_id, str(e),
-                        type="UserInputInvalid",
-                        non_retryable=True,
-                    ) from e
-                self._awaiting[root_node_id][0]["incoming"] = config
+        config = await self._user_input_attempts(root_node_id, schema)
 
         self._awaiting[root_node_id].popleft() # the queue moves on to the next one
         if not self._awaiting[root_node_id]:  # no more queued requests → drop the key

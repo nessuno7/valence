@@ -38,11 +38,10 @@ class BaseSinkNode(BaseNode):
     async def execute(self, inputs: dict, configs: dict, code_submission: str):
         from temporalio.exceptions import ApplicationError
 
-        helper = await self.user_node_helper(inputs, configs, code_submission)
-        if helper["status"] != "ok":
-            raise ApplicationError(helper["error"], non_retryable=True)
-        # sink output just returns the dict as data printed to the terminal
-        return helper["result"]
+        code_output = await self._run_user_code(inputs, configs, code_submission)
+
+        # sink output just returns the dict as data printed to the terminal, because sink has no output contract
+        return code_output
 
 class BaseCloudSinkNode(BaseSinkNode):
     """Terminal sink that persists its input file to the durable outputs/ prefix.

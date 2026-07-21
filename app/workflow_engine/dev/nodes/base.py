@@ -192,7 +192,14 @@ class BaseNode(ABC):
         shutil.copy(RUNNER_TEMPLATE, code_dir / "runner.py")
         
         (in_dir / "input.json").write_text(json.dumps(payload))
-
+    
+    async def _run_user_code(self, inputs, configs, code_submission, run_count: int | None = None) -> dict:
+        from temporalio.exceptions import ApplicationError
+        
+        helper = await self.user_node_helper(inputs, configs, code_submission, run_count=run_count)
+        if helper["status"] != "ok":
+            raise ApplicationError(helper["error"], non_retryable=True)
+        return helper["result"]
 
     async def user_node_helper(self, inputs: dict, configs: dict, code_submission: str, run_count: int | None = None):
         # Job scratch root. In compose this is a dir bind-mounted at the SAME absolute

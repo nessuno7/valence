@@ -164,11 +164,11 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
     frontend_fields = subgraph_def.frontend_fields
     inputs = [
         {"name": port, "fields": fields}
-        for port, fields in (frontend_fields["input_ports"].items() if frontend_fields else {})
+        for port, fields in (frontend_fields.get("input_ports", {}).items() if frontend_fields else {})
     ]
     outputs = [
         {"name": slot, "fields": fields}
-        for slot, fields in (frontend_fields["output_slots"].items() if frontend_fields else {})
+        for slot, fields in (frontend_fields.get("output_slots",{}).items() if frontend_fields else {})
     ]
 
     return {
@@ -181,6 +181,8 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
         "outputs": outputs,
         "configFields": [],
         "subgraph_id": subgraph_id,
+        "bindings": dict(subgraph_def.resources), # TODO: check correct way to output this, must update frontend to show ONLY  (if you want to modify the sugrahs bingind must do so from the subgraph editro)
+        # this is a dict of str -> resource ref
         # mapping is None ⇒ the subgraph was last saved invalid; the palette flags it.
         "valid": subgraph_def.mapping is not None,
     }

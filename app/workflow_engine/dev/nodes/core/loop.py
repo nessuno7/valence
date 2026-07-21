@@ -30,7 +30,7 @@ class BaseLoopNode(BaseNode):
         "schema with an `items` field):\n"
         "  def run(items, configs, run_count):\n"
         '      over = sum(i["value"] for i in items) > configs["condition"]\n'
-        '      slot = "break" if over or run_count >= configs["max_iters"] else "continue"\n'
+        '      slot = "break" if over or run_count > configs["max_iters"] else "continue"\n'
         '      return {slot: {"items": items}}'
     )
     def parse_inputs(self, raw_inputs: dict) -> BaseModel: # ports: "start" (iter 1) and "loop" (iter 2+); prefer loop if present
@@ -66,11 +66,7 @@ class BaseLoopNode(BaseNode):
         from temporalio.exceptions import ApplicationError
 
         run_count += 1
-        helper = await self.user_node_helper(inputs, configs, code_submission, run_count)
-        if helper["status"] != "ok":
-            raise ApplicationError(helper["error"], non_retryable=True)
-        code_output = helper["result"]          # {slot: already-resolved output}
-
+        code_output = await self._run_user_code(inputs, configs, code_submission, run_count=run_count)
         correct_output = {}
 
         if len(code_output.keys()) == 1:

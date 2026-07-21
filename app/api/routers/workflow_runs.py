@@ -248,7 +248,7 @@ async def start_run(
     node_dict = get_node_dict(db, user_id=MOCK_USER_ID)
 
     def_nodes: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str, "code_submission":str}]
-    def_contracts: dict[str, dict[str, ]] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
+    def_contracts: dict[str, dict] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
     def_schemas: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
     
     for node_name in nodes_dict:
@@ -347,6 +347,8 @@ async def download_output(
     # Presign against the run's graph store (default or the user's override) — where
     # the sink actually wrote the output.
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=run.graph_id)
+    if graph_row is None:
+        raise HTTPException(status_code=404, detail="Graph not found") 
     store = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
     client = _get_client(request)

@@ -17,6 +17,7 @@ import type {
   SchemaSaveResponse,
 } from "../api/types";
 import { useContractStore } from "./useContractStore";
+import { useNodeStore } from "./useNodeStore";
 
 // State for the schema authoring studio. Holds the user's schema list + the full
 // catalog (developer + user, for the type picker and dependency graph), plus the
@@ -123,6 +124,13 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
         return { invalid, errorName: null };
       });
       await get().refresh();
+      // Schemas feed contracts and nodes: both stores cache the schema catalog
+      // (pickers, dependency graphs), so a save must propagate downstream or their
+      // lists stay stale until a manual refresh.
+      await Promise.all([
+        useContractStore.getState().refresh(),
+        useNodeStore.getState().refresh(),
+      ]);
       await get().select(res.id);
       return res;
     } catch (e) {
@@ -147,10 +155,13 @@ export const useSchemaStore = create<SchemaStore>((set, get) => ({
     // deleted schema drops out, newly-broken dependents flag red) — surfacing in
     // both the list and the dependency graph.
     await get().validateAll();
-    // A deleted schema also strands contracts that referenced it. The contract
-    // store is a separate client-side cache, so re-run its scans too: refresh()
-    // updates its schema picker + list, validateAll() re-flags broken contracts.
+    // A deleted schema also strands contracts that referenced it, and in turn the
+    // nodes bound to those contracts. Both are separate client-side caches, so
+    // re-run their scans too: refresh() updates their pickers + lists, validateAll()
+    // re-flags what just broke.
     await useContractStore.getState().refresh();
     await useContractStore.getState().validateAll();
+    await useNodeStore.getState().refresh();
+    await useNodeStore.getState().validateAll();
   },
 }));

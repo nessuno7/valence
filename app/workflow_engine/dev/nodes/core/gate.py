@@ -39,17 +39,18 @@ class BaseGateNode(BaseNode):
     
     async def execute(self, inputs: dict, configs: dict, code_submission: str):
         from temporalio.exceptions import ApplicationError
-
-        helper = await self.user_node_helper(inputs, configs, code_submission)
-        if helper["status"] != "ok":
-            raise ApplicationError(helper["error"], non_retryable=True)
-        code_output = helper["result"]          # {slot: already-resolved output}
-
+        code_output = await self._run_user_code(inputs, configs, code_submission)
         correct_output = {}
 
         if len(code_output.keys()) == 1:
             key = next(iter(code_output.keys()))
-            correct_output = self.emit(key, code_output[key])
+            try:
+                correct_output = self.emit(key, code_output[key])
+            except KeyError:
+                raise ApplicationError(
+                    f"Gate routed to unknown output slot {key!r}; valid slots are {sorted(self.contract.output_slots)}",
+                    non_retryable=True,
+                )
         else:
             raise ApplicationError(
                 f"Gate must route to exactly one output slot, got {sorted(code_output)}",

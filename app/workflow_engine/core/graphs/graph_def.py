@@ -26,12 +26,6 @@ class GraphDef(BaseModel):
         ]
         return triggers
 
-    def next_edge(self, node_id:str, slot_name:str) -> EdgeDef:
-        for edge_def in self.edges:
-            if edge_def.from_node_id == node_id and edge_def.from_slot == slot_name:
-                return edge_def        
-        return None
-
     # unique list that returns all the nodes that exit the current node (with id==node_id)
     def next_node_ids(self, node_id: str) -> list[str]:
         return list(set(edge_def.to_node_id for edge_def in self.edges
