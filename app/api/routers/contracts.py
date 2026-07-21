@@ -1,3 +1,4 @@
+import keyword
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, field_validator
@@ -42,6 +43,10 @@ def _check_dict(dict_: dict[str, object], known: set[str], errors: list[str], la
     # spec's shape/container (and rejects Collection[scalar]); the leaf model name
     # it returns must then resolve to a known valid schema.
     for port, spec in dict_.items():
+        # Ports unpack into the sandbox as `run(**inputs)` kwargs, so the name must be
+        # a valid, non-keyword Python identifier or the call raises TypeError at run time.
+        if not port.isidentifier() or keyword.iskeyword(port):
+            errors.append(f"{label} name '{port}' is not a valid Python identifier")
         local: list[str] = []
         is_model, ref = SchemaBuilder.is_base_model(spec, local)
         if local:

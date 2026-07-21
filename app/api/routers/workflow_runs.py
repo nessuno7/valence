@@ -172,7 +172,13 @@ def recursive_schema(db, user_id, schema_name, def_schemas):
     if schema_name in _schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
         return
     def_schema =  get_schema_by_name(db, user_id=user_id, name=schema_name)
-
+    if def_schema is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Schema '{schema_name}' referenced by the graph's contracts no longer exists "
+                   f"(deleted after validation, or a contract points at a name that isn't a user schema)",
+        )
+    
     def_schemas[schema_name] = def_schema.fields
     for field in def_schema.fields.values():
         recursive_schema(db, user_id, field, def_schemas) # raw spec; normalised on re-entry
@@ -209,32 +215,32 @@ async def start_run(
             subgraph_dict = all_subgraphs
             nodes_dict = all_nodes
 
-    try:
-        seed_graph(
-            db=db,
-            client=store,
-            graph_def=graph_def,
-            graph_id=graph_id,
-            user_id=MOCK_USER_ID
-        )
-    except SeedError as e:
-        errors.append(str(e))
+            try:
+                seed_graph(
+                    db=db,
+                    client=store,
+                    graph_def=graph_def,
+                    graph_id=graph_id,
+                    user_id=MOCK_USER_ID
+                )
+            except SeedError as e:
+                errors.append(str(e))
 
-    # Seed every (transitively-nested) subgraph up front, so file/folder/cloud-sink
-    # nodes inside subgraphs get their config injected before the run starts — the
-    # executor receives these same (mutated) defs via subgraph_dict. Each subgraph is
-    # seeded against its OWN effective store (its baked-in resources).
-    for sub_id, sub_def in subgraph_dict.items():
-        try:
-            seed_graph(
-                db=db,
-                client=get_graph_store(sub_def.resources, MOCK_USER_ID),
-                graph_def=sub_def,
-                graph_id=sub_id,
-                user_id=MOCK_USER_ID
-            )
-        except SeedError as e:
-            errors.append(str(e))
+            # Seed every (transitively-nested) subgraph up front, so file/folder/cloud-sink
+            # nodes inside subgraphs get their config injected before the run starts — the
+            # executor receives these same (mutated) defs via subgraph_dict. Each subgraph is
+            # seeded against its OWN effective store (its baked-in resources).
+            for sub_id, sub_def in subgraph_dict.items():
+                try:
+                    seed_graph(
+                        db=db,
+                        client=get_graph_store(sub_def.resources, MOCK_USER_ID),
+                        graph_def=sub_def,
+                        graph_id=sub_id,
+                        user_id=MOCK_USER_ID
+                    )
+                except SeedError as e:
+                    errors.append(str(e))
 
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
