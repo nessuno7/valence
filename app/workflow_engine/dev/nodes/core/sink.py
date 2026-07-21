@@ -225,7 +225,7 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
     label = "Sink: save folder to cloud"
     description = "Zips every file in the incoming folder into a single downloadable archive in durable cloud storage (overwriting the previous output)."
 
-    async def execute(self, inputs, configs=None):
+    def execute(self, inputs, configs=None):
         # Heavy / non-deterministic deps imported lazily inside the activity.
         import io
         import os
@@ -265,7 +265,7 @@ class v1FolderDownloadSink(BaseCloudSinkNode):
 
         saved = FileRef(
             id=uuid.uuid4().hex,
-            bucket=settings.s3_bucket,
+            bucket=store.bucket,
             key=dst_key,
             filename=zip_name,
             content_type="application/zip",

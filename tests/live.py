@@ -122,8 +122,16 @@ def poll_for_status(workflow_id: str, expected: str, timeout: int = POLL_TIMEOUT
         status = get_status(workflow_id)
         if expected in status["message"]:
             return status
+        if status.get("phase") in TERMINAL_PHASES:  # settled on a terminal state whose message isn't `expected`
+            pytest.fail(f"run reached terminal phase '{status['phase']}' while waiting for '{expected}': {status}")
         time.sleep(POLL_INTERVAL)
     pytest.fail(f"Timed out waiting for '{expected}', last status: {get_status(workflow_id)['message']}")
+
+
+# Terminal phases a run can settle into. Reaching one that ISN'T what a poll is
+# waiting for means the run is dead — keep spinning to the timeout and the test
+# just hangs, so short-circuit to an immediate, informative failure instead.
+TERMINAL_PHASES = frozenset({"completed", "failed", "cancelled", "terminated", "timed_out"})
 
 
 def poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) -> dict:
@@ -134,6 +142,8 @@ def poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) ->
         last = get_status(workflow_id)
         if last.get("phase") == phase:
             return last
+        if last.get("phase") in TERMINAL_PHASES:  # settled on a DIFFERENT terminal state → never coming back
+            pytest.fail(f"run reached terminal phase '{last['phase']}' while waiting for '{phase}': {last}")
         time.sleep(POLL_INTERVAL)
     pytest.fail(f"Timed out waiting for phase '{phase}', last status: {last}")
 

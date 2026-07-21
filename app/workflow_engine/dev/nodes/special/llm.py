@@ -72,11 +72,18 @@ class BaseLlmNode(BaseProcessorNode):
         try:
             result = await agent.run(content)
         except ModelHTTPError as e:
-            # 4xx from OpenRouter == bad/unknown model id: deterministic, don't retry.
-            # Let 5xx propagate so Temporal retries the transient provider failure.
-            if 400 <= e.status_code < 500:
+            # 400/404 == bad/unknown model id (OpenRouter uses 400 for an invalid
+            # model ID): deterministic, don't retry.
+            # 401/403 == auth misconfig: also permanent, but not a "bad model".
+            # 429 (rate limit) and 5xx are transient → let Temporal retry.
+            if e.status_code in (400, 404):
                 raise ApplicationError(
                     "llm agent not recognized or not supported",
+                    non_retryable=True,
+                ) from e
+            if e.status_code in (401, 403):
+                raise ApplicationError(
+                    "llm provider auth failed",
                     non_retryable=True,
                 ) from e
             raise
@@ -114,11 +121,18 @@ class v1LlmProcessor1(BaseLlmNode):
         try:
             result = await agent.run(sentence)
         except ModelHTTPError as e:
-            # 4xx from OpenRouter == bad/unknown model id: deterministic, don't retry.
-            # Let 5xx propagate so Temporal retries the transient provider failure.
-            if 400 <= e.status_code < 500:
+            # 400/404 == bad/unknown model id (OpenRouter uses 400 for an invalid
+            # model ID): deterministic, don't retry.
+            # 401/403 == auth misconfig: also permanent, but not a "bad model".
+            # 429 (rate limit) and 5xx are transient → let Temporal retry.
+            if e.status_code in (400, 404):
                 raise ApplicationError(
                     "llm agent not recognized or not supported",
+                    non_retryable=True,
+                ) from e
+            if e.status_code in (401, 403):
+                raise ApplicationError(
+                    "llm provider auth failed",
                     non_retryable=True,
                 ) from e
             raise
