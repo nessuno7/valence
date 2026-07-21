@@ -137,7 +137,7 @@ class GraphExecutor(BaseExecutor):
                 break
             except ValidationError as e:
                 if attempt >= self.MAX_ATTEMPTS:
-                    self._awaiting[root_node_id].popleft()
+                    self._awaiting.pop(node_def.id, None)
                     raise ApplicationError(
                         f"User input for node '{root_node_id}' invalid after {self.MAX_ATTEMPTS} attempts",
                         root_node_id, str(e),

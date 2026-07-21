@@ -43,7 +43,7 @@ def user_models(db: Session, user_id: str) -> dict[str, type[BaseModel]]:
 
 
 # models will reference the 
-def resolve_schema(spec, user_id = None) -> type[Any]:
+def resolve_schema(spec, user_id) -> type[Any]:
     # leaf: a bare string — scalar keyword or a model name
     if isinstance(spec, str):
         if spec in SCALARS:
@@ -56,6 +56,9 @@ def resolve_schema(spec, user_id = None) -> type[Any]:
         raise ValueError(f"unknown type '{spec}'")
     # container: {"container": "Collection", "arg": <spec>}
     container = CONTAINERS[spec["container"]]
+
+    if spec["container"] == "Collection" and isinstance(spec["arg"], str) and spec["arg"] in SCALARS:
+        raise ValueError(f"Collection cannot wrap scalar '{spec['arg']}': its 'arg' must be a schema name")
     return container[resolve_schema(spec["arg"], user_id=user_id)]
 
 

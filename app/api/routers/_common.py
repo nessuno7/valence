@@ -1,6 +1,6 @@
 """Shared request schema + node-type guard for the /graphs and /subgraphs routers."""
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
@@ -16,6 +16,16 @@ class GraphPayload(BaseModel):
     # itself enforces alias-uniqueness (a duplicate alias overwrites). Defaults to
     # empty so a graph with no injected resources need not send the field.
     resources: dict[str, ResourceRef] = {}
+
+    @field_validator("nodes")
+    @classmethod
+    def _node_ids_dot_free(cls, nodes: dict[str, NodeDef]) -> dict[str, NodeDef]:
+        # node_def.id becomes the extended id `{workflow_id}.{node_id}` for subgraph
+        # input routing; a dot in the id breaks the rsplit('.', 1) recovery. Guard here
+        # since NodeDef.id is client-supplied and otherwise never dot-checked.
+        for node in nodes.values():
+            reject_dot(node.id, "node id")
+        return nodes
 
 
 def reject_dot(value: str, label: str) -> str:
