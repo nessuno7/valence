@@ -356,6 +356,8 @@ class BaseBuilder(ABC):
                         errors.append(msg)
                         continue
 
+                    input_satisfied[port] = True
+
                     from_node       = self._nodes[edge_def.from_node_id]
                     # use the pre-resolved schema maps (handles subgraph nodes, which have no .contract)
                     from_slot_contracts = self._all_output_schemas[edge_def.from_node_id]
@@ -373,10 +375,8 @@ class BaseBuilder(ABC):
                                f"expects {input_port_contracts[port].__name__}{detail}")
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
-                    else:
-                        input_satisfied[port] = True
 
-                elif edge_def.from_node_id == node_id:
+                if edge_def.from_node_id == node_id:
                     slot = edge_def.from_slot
                     if slot not in output_slot_contracts:
                         msg = (f"Edge '{node_id}' →: slot '{slot}' does not exist on "
@@ -384,28 +384,7 @@ class BaseBuilder(ABC):
                         print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                         continue
-
-                    to_node = self._nodes[edge_def.to_node_id]
-                    # use the pre-resolved schema maps (handles subgraph nodes, which have no .contract)
-                    to_port_contracts = self._all_input_schemas[edge_def.to_node_id]
-                    if edge_def.to_port not in to_port_contracts:
-                        continue  # invalid port caught when processing to_node
-
-                    input_contract = to_port_contracts[edge_def.to_port]
-                    out_contract = output_slot_contracts[edge_def.from_slot]
-                    path: list[str] = []
-                    if not self._types_match(out_contract, input_contract, path):
-                        trace = " → ".join(reversed(path))
-                        detail = f" (at {trace})" if trace else ""
-                        msg = (f"Edge '{node_id}'→'{edge_def.to_node_id}' "
-                               f"(slot '{slot}' → port '{edge_def.to_port}'): "
-                               f"schema mismatch — {node_def.type} outputs "
-                               f"{out_contract.__name__} but {to_node.type} "
-                               f"expects {input_contract.__name__}{detail}")
-                        print(f"GraphBuilder Error {msg}")
-                        errors.append(msg)
-                    else:
-                        output_satisfied[slot] = True
+                    output_satisfied[slot] = True
 
             self._input_satisfied(
                 node_id=node_id,
