@@ -1,6 +1,7 @@
 import { useSchemaStore } from "../store/useSchemaStore";
 import SchemaForm from "./SchemaForm";
 import SchemaGraph from "./SchemaGraph";
+import { IconRefresh, IconPlus } from "./Icons";
 
 // Three-pane schema authoring: the user's schema list, the create/edit form for
 // the selected schema, and a live dependency graph of all schemas (dev + user).
@@ -24,15 +25,22 @@ export default function SchemaWorkspace() {
 
   return (
     <div className="schema-workspace">
-      <aside className="schema-list-pane">
+      <aside className="schema-list-pane reg--schema">
         <div className="schema-list-head">
           <h2 className="palette-title">Schemas</h2>
           <div className="schema-list-actions">
-            <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
-              ↻
+            <button
+              className={`reg-icon-btn${loading ? " spinning" : ""}`}
+              onClick={() => refresh()}
+              disabled={loading}
+              title="Refresh list"
+              aria-label="Refresh list"
+            >
+              <IconRefresh />
             </button>
-            <button className="secondary" onClick={() => select(null)}>
-              + New
+            <button className="reg-btn-new" onClick={() => select(null)} title="New schema">
+              <IconPlus />
+              New
             </button>
           </div>
         </div>
@@ -58,13 +66,20 @@ export default function SchemaWorkspace() {
               <button
                 className={`schema-list-item${selectedId === s.id ? " active" : ""}${s.name in invalid ? " invalid" : ""}`}
                 onClick={() => select(s.id)}
+                title={s.name}
               >
                 {s.name}
               </button>
             </li>
           ))}
           {list.length === 0 && !loading && (
-            <li className="muted small">No schemas yet.</li>
+            <li className="reg-empty">
+              <span className="reg-empty-text">No schemas yet.</span>
+              <button className="reg-empty-cta" onClick={() => select(null)}>
+                <IconPlus />
+                Create your first schema
+              </button>
+            </li>
           )}
         </ul>
 
@@ -75,12 +90,13 @@ export default function SchemaWorkspace() {
               <button
                 className={`schema-list-item${selectedDev === s.name ? " active" : ""}`}
                 onClick={() => selectDev(s.name)}
+                title={s.name}
               >
                 {s.name}
               </button>
             </li>
           ))}
-          {devSchemas.length === 0 && !loading && <li className="muted small">None.</li>}
+          {devSchemas.length === 0 && !loading && <li className="reg-empty-note">None.</li>}
         </ul>
       </aside>
 

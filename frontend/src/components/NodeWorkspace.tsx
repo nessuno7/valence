@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from "react";
 import { useNodeStore, requiresCode } from "../store/useNodeStore";
 import NodeForm from "./NodeForm";
 import ContractPreviewGraph from "./ContractPreviewGraph";
+import { IconRefresh, IconPlus } from "./Icons";
 
 // Monaco is ~3.8 MB — keep it out of the main bundle and load it only when a
 // code-driven node is actually selected.
@@ -38,15 +39,22 @@ export default function NodeWorkspace() {
 
   return (
     <div className="node-workspace">
-      <aside className="schema-list-pane">
+      <aside className="schema-list-pane reg--node">
         <div className="schema-list-head">
           <h2 className="palette-title">Nodes</h2>
           <div className="schema-list-actions">
-            <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
-              ↻
+            <button
+              className={`reg-icon-btn${loading ? " spinning" : ""}`}
+              onClick={() => refresh()}
+              disabled={loading}
+              title="Refresh list"
+              aria-label="Refresh list"
+            >
+              <IconRefresh />
             </button>
-            <button className="secondary" onClick={selectNew}>
-              + New
+            <button className="reg-btn-new" onClick={selectNew} title="New node">
+              <IconPlus />
+              New
             </button>
           </div>
         </div>
@@ -70,12 +78,21 @@ export default function NodeWorkspace() {
                   invalid[n.name] ? " invalid" : ""
                 }`}
                 onClick={() => selectUser(n.id)}
+                title={n.name}
               >
                 {n.name}
               </button>
             </li>
           ))}
-          {list.length === 0 && !loading && <li className="muted small">No nodes yet.</li>}
+          {list.length === 0 && !loading && (
+            <li className="reg-empty">
+              <span className="reg-empty-text">No nodes yet.</span>
+              <button className="reg-empty-cta" onClick={selectNew}>
+                <IconPlus />
+                Create your first node
+              </button>
+            </li>
+          )}
         </ul>
       </aside>
 

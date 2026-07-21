@@ -2,7 +2,7 @@ import uuid
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from ..models import NodeUserDefintion
+from ..models import NodeUserDefinition
 
 """
 id         = Column(String, primary_key=True)
@@ -19,7 +19,7 @@ bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed
 
 
 def save_node(db: Session, *, user_id: str, data: dict):
-    row = NodeUserDefintion(id=str(uuid.uuid4()), user_id=user_id, **data)
+    row = NodeUserDefinition(id=str(uuid.uuid4()), user_id=user_id, **data)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -28,21 +28,21 @@ def save_node(db: Session, *, user_id: str, data: dict):
 
 def get_node_by_id(db: Session, *, user_id: str, id: str):
     return (
-        db.query(NodeUserDefintion)
+        db.query(NodeUserDefinition)
         .filter_by(id=id, user_id=user_id)
         .first()
     )
 
 def get_node_by_name(db: Session, *, user_id: str, name: str):
     return (
-        db.query(NodeUserDefintion)
+        db.query(NodeUserDefinition)
         .filter_by(name=name, user_id=user_id)
         .first()
     ) 
 
 
 def list_all_nodes(db: Session, *, user_id: str):
-    return db.query(NodeUserDefintion).filter_by(user_id=user_id).all()
+    return db.query(NodeUserDefinition).filter_by(user_id=user_id).all()
 
 
 def get_node_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name, nodenode]
@@ -63,7 +63,7 @@ def collection_node_version(db: Session, *, user_id: str) -> tuple[int, object]:
     changes on any insert/update/delete, without loading the rows. Used to build
     a catalog ETag so unchanged palettes skip the full rebuild (HTTP 304)."""
     return (
-        db.query(func.count(NodeUserDefintion.id), func.max(NodeUserDefintion.updated_at))
+        db.query(func.count(NodeUserDefinition.id), func.max(NodeUserDefinition.updated_at))
         .filter_by(user_id=user_id)
         .one()
     )

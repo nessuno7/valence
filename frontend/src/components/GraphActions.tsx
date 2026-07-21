@@ -17,6 +17,7 @@ import type { GraphDefaultBinding, GraphListItem } from "../api/types";
 import { loadCatalog } from "../nodes/catalog";
 import { deserializeGraph, useGraphStore } from "../store/useGraphStore";
 import { useBindingsStore } from "../store/useBindingsStore";
+import { useSchemaStore } from "../store/useSchemaStore";
 import GraphBindingPicker from "./GraphBindingPicker";
 
 export default function GraphActions() {
@@ -50,6 +51,8 @@ export default function GraphActions() {
   // Load saved bindings once — the graph-level pickers read them from the store.
   const loadBindings = useBindingsStore((s) => s.load);
   const bindingsLoaded = useBindingsStore((s) => s.loaded);
+  const refreshSchemas = useSchemaStore((s) => s.refresh);
+  const [refreshingAll, setRefreshingAll] = useState(false);
   useEffect(() => {
     if (!bindingsLoaded) void loadBindings();
   }, [bindingsLoaded, loadBindings]);
@@ -99,6 +102,19 @@ export default function GraphActions() {
       bumpCatalogVersion();
     } catch (err) {
       setApiError(toApiError(err).message);
+    }
+  };
+
+  // Refresh every source the builder reads: node catalog, schemas, saved bindings,
+  // and the graph/subgraph lists. Each helper swallows its own errors (reporting via
+  // setApiError / the store), so the whole fan-out never rejects — the finally always
+  // clears the spinner.
+  const refreshAll = async () => {
+    setRefreshingAll(true);
+    try {
+      await Promise.all([refreshCatalog(), refreshSchemas(), loadBindings(), refreshLists()]);
+    } finally {
+      setRefreshingAll(false);
     }
   };
 
@@ -212,7 +228,19 @@ export default function GraphActions() {
 
   return (
     <div className="actions">
-      <h3 style={{ marginTop: 0 }}>Graph</h3>
+      <div className="actions-head">
+        <h3>Graph</h3>
+        <button
+          type="button"
+          className={`secondary refresh-all${refreshingAll ? " spinning" : ""}`}
+          onClick={refreshAll}
+          disabled={refreshingAll}
+          title="Refresh nodes, schemas, bindings, graphs & subgraphs"
+        >
+          <span className="refresh-icon">↻</span>
+          {refreshingAll ? "Refreshing…" : "Refresh all"}
+        </button>
+      </div>
 
       <label className="field">
         <span>Name</span>
@@ -313,9 +341,6 @@ export default function GraphActions() {
         </button>
         <button className="secondary" onClick={handleDeleteSubgraph} disabled={!selectedSubToLoad}>
           Delete subgraph
-        </button>
-        <button className="secondary" onClick={refreshLists}>
-          Refresh
         </button>
       </div>
     </div>

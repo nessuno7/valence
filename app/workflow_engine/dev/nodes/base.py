@@ -97,7 +97,7 @@ class BaseNode(ABC):
     
     
     
-    def parse_config(self, raw_config: dict | None) -> dict:
+    def parse_config(self, raw_config: dict | None) -> BaseModel | dict:
         if raw_config is not None:
             return self.contract.config_schema.model_validate(raw_config)
         else:

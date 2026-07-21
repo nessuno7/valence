@@ -7,7 +7,6 @@ store.
     returns a FileRef-shaped archive.
 """
 
-import asyncio
 import io
 import zipfile
 
@@ -17,6 +16,7 @@ from app.workflow_engine.dev.nodes.core.sink import v1FolderDownloadSink
 
 class _FakeStore:
     def __init__(self):
+        self.bucket = "b"
         self.uploaded: dict[str, tuple[bytes, str]] = {}
         self.deleted: list[str] = []
 
@@ -47,7 +47,7 @@ def test_folder_download_sink_zips_dedups_and_overwrites(monkeypatch):
     # The sink now pulls its store from the graph "store" binding; inject the fake.
     node = v1FolderDownloadSink()
     monkeypatch.setattr(node, "get_resources", lambda alias: fake)
-    res = asyncio.run(node.execute({"default": folder}, cfg))
+    res = node.execute({"default": folder}, cfg)
 
     # previous output cleared before writing the new archive
     assert fake.deleted == ["outputs/g/n/"]

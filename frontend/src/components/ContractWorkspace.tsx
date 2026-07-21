@@ -1,6 +1,7 @@
 import { useContractStore } from "../store/useContractStore";
 import ContractForm from "./ContractForm";
 import ContractGraph from "./ContractGraph";
+import { IconRefresh, IconPlus } from "./Icons";
 
 // Three-pane contract authoring: all contracts (user + built-in dev), the
 // create/edit form, and the live role-coloured schema dependency graph.
@@ -23,15 +24,22 @@ export default function ContractWorkspace() {
 
   return (
     <div className="schema-workspace">
-      <aside className="schema-list-pane">
+      <aside className="schema-list-pane reg--contract">
         <div className="schema-list-head">
           <h2 className="palette-title">Contracts</h2>
           <div className="schema-list-actions">
-            <button className="secondary" onClick={() => refresh()} disabled={loading} title="Refresh list">
-              ↻
+            <button
+              className={`reg-icon-btn${loading ? " spinning" : ""}`}
+              onClick={() => refresh()}
+              disabled={loading}
+              title="Refresh list"
+              aria-label="Refresh list"
+            >
+              <IconRefresh />
             </button>
-            <button className="secondary" onClick={selectNew}>
-              + New
+            <button className="reg-btn-new" onClick={selectNew} title="New contract">
+              <IconPlus />
+              New
             </button>
           </div>
         </div>
@@ -55,12 +63,21 @@ export default function ContractWorkspace() {
                   invalid[c.name] ? " invalid" : ""
                 }`}
                 onClick={() => selectUser(c.id)}
+                title={c.name}
               >
                 {c.name}
               </button>
             </li>
           ))}
-          {list.length === 0 && !loading && <li className="muted small">No contracts yet.</li>}
+          {list.length === 0 && !loading && (
+            <li className="reg-empty">
+              <span className="reg-empty-text">No contracts yet.</span>
+              <button className="reg-empty-cta" onClick={selectNew}>
+                <IconPlus />
+                Create your first contract
+              </button>
+            </li>
+          )}
         </ul>
 
         <div className="schema-list-group">Built-in ⚙</div>
@@ -70,12 +87,13 @@ export default function ContractWorkspace() {
               <button
                 className={`schema-list-item${selectedDev === c.type ? " active" : ""}`}
                 onClick={() => selectDev(c.type)}
+                title={c.type}
               >
                 {c.type}
               </button>
             </li>
           ))}
-          {devContracts.length === 0 && !loading && <li className="muted small">None.</li>}
+          {devContracts.length === 0 && !loading && <li className="reg-empty-note">None.</li>}
         </ul>
       </aside>
 

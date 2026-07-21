@@ -45,13 +45,12 @@ class GraphMeta:
 
         for cycle in self.find_cycles():
             cycle_set = set(cycle)
-            
-            input_in_loop = False
-            output_in_loop = False
-            input_out_loop = True
-            output_out_loop = True
-
             for nodeid in cycle_set:
+                input_in_loop = False
+                output_in_loop = False
+                input_out_loop = True
+                output_out_loop = True
+
                 if issubclass(resolve_user_node(self.graph_def.nodes[nodeid].type, nodes_dict), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to
                     if not output_in_loop or output_out_loop:
                         for _, s, data in self.G.out_edges(nodeid, data=True):

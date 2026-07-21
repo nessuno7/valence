@@ -171,7 +171,14 @@ class BaseDbQueryNode(BaseNode):
             key_order = mapping.split(".")
             _in = inputs
             for key in key_order:
-                _in = _in[key]
+                try:
+                    _in = _in[key]
+                except (KeyError, TypeError, IndexError) as e:
+                    raise ApplicationError(
+                        f"param {param!r}: path {mapping!r} does not resolve against the node "
+                        f"inputs (failed at segment {key!r})",
+                        non_retryable=True,
+                    ) from e
             seeded_mapping[param] = _in
 
         slot_name = next(iter(self.contract.output_slots.keys()))
@@ -184,7 +191,14 @@ class BaseDbQueryNode(BaseNode):
                 elif output_map["type"] == "list[base]":
                     return self.emit(slot_name, {output_map["field"]: result.scalars().all()})
                 elif output_map["type"] == "BaseModel":
-                    return self.emit(slot_name, result.mappings().first())
+                    row = result.mappings().first()
+                    if row is None:
+                        raise ApplicationError(
+                            f"query returned no rows, but output type 'BaseModel' expects "
+                            f"exactly one row",
+                            non_retryable=True,
+                        )
+                    return self.emit(slot_name, row)
                 elif output_map["type"] == "Collection":
                     return self.emit(slot_name, {"items": result.mappings().all()})  # collection needs items
                 else:

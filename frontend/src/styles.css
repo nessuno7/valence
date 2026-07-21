@@ -6,6 +6,21 @@
   --muted: #6b7280;
   --accent: #2563eb;
   --danger: #dc2626;
+
+  /* Registry entity hues — one per authoring registry. Each panel/nav item sets
+     --reg-accent to one of these so a single chip/nav rule renders in the right
+     colour (schematic, ≥4.5:1 on the white panel). --accent stays the ONE app
+     accent, reserved for the primary action + focus ring. */
+  --reg-schema: #0e7490;    /* cyan  */
+  --reg-contract: #7c3aed;  /* violet */
+  --reg-node: #c2410c;      /* burnt orange */
+  --reg-accent: var(--accent);   /* per-registry override; neutral fallback */
+
+  /* Monospace face for code identifiers (schema/contract/node names). */
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 8px spacing rhythm. */
+  --sp1: 4px; --sp2: 8px; --sp3: 12px; --sp4: 16px; --sp5: 24px;
 }
 
 * { box-sizing: border-box; }
@@ -112,34 +127,66 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   padding: 12px;
   overflow-y: auto;
 }
+/* Tier 1 — the rail eyebrow (quiet, borderless). */
 .studio-rail-title {
-  font-size: 12px;
+  font-size: 10px;
+  font-weight: 700;
   text-transform: uppercase;
+  letter-spacing: 0.08em;
   color: var(--muted);
-  margin: 0 0 8px;
+  margin: 0 0 var(--sp2);
+  padding-left: var(--sp2);
 }
+/* Tier 2 — navigation pills. Per-registry hue via --reg-accent; a leading dot
+   plus (when active) a left accent bar carry the entity colour. */
 .studio-rail-btn {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--sp2);
   width: 100%;
   text-align: left;
-  border: 1px solid var(--border);
-  background: #fff;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text);
   border-radius: 6px;
-  padding: 8px 10px;
-  margin-bottom: 6px;
+  padding: var(--sp2) var(--sp3);
+  margin-bottom: var(--sp1);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.studio-rail-btn:hover:not(:disabled) { background: #f3f4f6; }
+.studio-rail-btn::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--reg-accent);
+  opacity: 0.55;
+}
+.studio-rail-btn > span:first-of-type { flex: 1; min-width: 0; }
+.studio-rail-btn.reg--schemas { --reg-accent: var(--reg-schema); }
+.studio-rail-btn.reg--contracts { --reg-accent: var(--reg-contract); }
+.studio-rail-btn.reg--nodes { --reg-accent: var(--reg-node); }
+.studio-rail-btn:hover:not(:disabled):not(.active) { background: #f1f5f9; }
 .studio-rail-btn.active {
-  border-color: var(--accent);
-  background: #eff6ff;
-  color: var(--accent);
+  background: color-mix(in srgb, var(--reg-accent) 12%, #fff);
+  color: var(--reg-accent);
 }
+.studio-rail-btn.active::before { opacity: 1; }
+.studio-rail-btn.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--reg-accent);
+}
+.studio-rail-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .studio-soon {
   font-size: 9px;
   font-weight: 800;
@@ -156,7 +203,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .schema-workspace {
   height: 100%;
   display: grid;
-  grid-template-columns: 190px 340px 1fr;
+  grid-template-columns: 210px 340px 1fr;
   min-height: 0;
 }
 .schema-list-pane,
@@ -164,6 +211,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   border-right: 1px solid var(--border);
   background: var(--panel);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 12px;
 }
 .schema-graph-pane { min-width: 0; min-height: 0; background: #fafbfc; }
@@ -320,40 +368,107 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .cp-role-cfg { border-color: #f59e0b; color: #f59e0b; }
 .cp-port { background: #f3f4f6; }
 
+/* Each list pane carries its registry hue so one chip rule renders per-type. */
+.schema-list-pane.reg--schema { --reg-accent: var(--reg-schema); }
+.schema-list-pane.reg--contract { --reg-accent: var(--reg-contract); }
+.schema-list-pane.reg--node { --reg-accent: var(--reg-node); }
+
 .schema-list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  gap: var(--sp2);
+  margin-bottom: var(--sp3);
 }
-.schema-list-actions { display: flex; gap: 6px; }
+.schema-list-actions { display: flex; gap: var(--sp2); }
+
+/* Icon button — square, real hover, holds an inline SVG. */
+.reg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.reg-icon-btn:hover:not(:disabled) { background: #f1f5f9; color: var(--text); border-color: #cbd5e1; }
+.reg-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.reg-icon-btn svg { width: 15px; height: 15px; }
+.reg-icon-btn.spinning svg { animation: spin 0.7s linear infinite; }
+
+/* Compact "New" button — icon + label, secondary weight. */
+.reg-btn-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.reg-btn-new:hover:not(:disabled) { background: #f1f5f9; border-color: #cbd5e1; }
+.reg-btn-new svg { width: 13px; height: 13px; }
+
 .schema-list { list-style: none; margin: 0; padding: 0; }
-.schema-list > li { margin-bottom: 4px; }
+.schema-list > li { margin-bottom: var(--sp1); }
+
+/* Tier 3 — content chips. Left border in the registry hue + monospace,
+   truncated identifier so nothing clips at a narrow width. */
 .schema-list-item {
+  display: block;
   width: 100%;
   text-align: left;
   border: 1px solid var(--border);
-  background: #fff;
+  border-left: 3px solid var(--reg-accent);
+  background: var(--panel);
   color: var(--text);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 13px;
-  font-weight: 600;
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
-.schema-list-item:hover { background: #f3f4f6; }
+.schema-list-item:hover { background: #f1f5f9; }
 .schema-list-item.active {
-  border-color: var(--accent);
-  background: #eff6ff;
-  color: var(--accent);
+  background: color-mix(in srgb, var(--reg-accent) 12%, #fff);
+  border-color: color-mix(in srgb, var(--reg-accent) 45%, var(--border));
+  border-left-color: var(--reg-accent);
+  color: color-mix(in srgb, var(--reg-accent) 85%, #000);
+  font-weight: 600;
 }
 
-.schema-validate-btn { width: 100%; margin-bottom: 6px; }
+/* Primary action — the ONE app accent. */
+.schema-validate-btn {
+  width: 100%;
+  margin-bottom: var(--sp2);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
 .schema-invalid-count {
   font-size: 12px;
   font-weight: 600;
   color: var(--danger);
-  margin-bottom: 8px;
+  margin-bottom: var(--sp2);
 }
 
 .schema-fields-title {
@@ -470,19 +585,73 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 
 /* ── contract studio additions ───────────────────────────────────── */
 /* Section headers in the contract list (Your contracts / Built-in). */
+/* Tier 2 — quiet section eyebrow (YOUR SCHEMAS / BUILT-IN). Borderless. */
 .schema-list-group {
-  margin-top: 12px;
-  margin-bottom: 4px;
-  font-size: 11px;
+  margin-top: var(--sp4);
+  margin-bottom: var(--sp2);
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   color: var(--muted);
 }
-/* A contract flagged by Validate all (references a broken schema). */
+/* A chip flagged by Validate all (references a broken schema/contract). */
 .schema-list-item.invalid {
-  border-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-left-color: var(--danger);
+  --reg-accent: var(--danger);
   color: var(--danger);
+}
+
+/* Empty state — an invitation, not bare gray text. */
+.reg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp2);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: var(--sp3);
+  margin-bottom: var(--sp1);
+}
+.reg-empty-text { font-size: 12px; color: var(--muted); }
+.reg-empty-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--reg-accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--reg-accent) 10%, #fff);
+  color: color-mix(in srgb, var(--reg-accent) 85%, #000);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.reg-empty-cta:hover { background: color-mix(in srgb, var(--reg-accent) 18%, #fff); }
+.reg-empty-cta svg { width: 13px; height: 13px; }
+/* Built-in group empty ("None.") stays a plain quiet note. */
+.reg-empty-note { font-size: 12px; color: var(--muted); padding: 2px 0; }
+
+/* Visible keyboard focus across the registry UI. */
+.studio-rail-btn:focus-visible,
+.schema-list-item:focus-visible,
+.reg-icon-btn:focus-visible,
+.reg-btn-new:focus-visible,
+.reg-empty-cta:focus-visible,
+.schema-validate-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-rail-btn,
+  .schema-list-item,
+  .reg-icon-btn,
+  .reg-btn-new,
+  .reg-empty-cta { transition: none; }
+  .reg-icon-btn.spinning svg { animation: none; }
 }
 /* Spacing between the input-ports / output-slots / config blocks in the form. */
 .contract-port-section { margin-top: 12px; }
@@ -630,6 +799,15 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .field > input:focus, .field > select:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 
 .button-row { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+
+/* Panel header with a title on the left and a refresh-everything button on the right. */
+.actions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.actions-head h3 { margin: 0; }
+/* Icon-only refresh button; spins its glyph while a refresh is in flight. */
+button.refresh-all { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
+button.refresh-all .refresh-icon { display: inline-block; font-size: 15px; line-height: 1; }
+button.refresh-all.spinning .refresh-icon { animation: spin 0.8s linear infinite; }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 button {
   font: inherit;
   padding: 6px 12px;

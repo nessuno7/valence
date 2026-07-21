@@ -34,7 +34,7 @@ export default function SchemaStudio() {
         {SECTIONS.map((s) => (
           <button
             key={s.key}
-            className={`studio-rail-btn${section === s.key ? " active" : ""}`}
+            className={`studio-rail-btn reg--${s.key}${section === s.key ? " active" : ""}`}
             disabled={!s.enabled}
             title={s.enabled ? undefined : "Coming soon — no backend yet"}
             onClick={() => s.enabled && setSection(s.key)}

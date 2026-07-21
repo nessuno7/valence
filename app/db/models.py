@@ -169,7 +169,7 @@ class ContractDefinition(Base):
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_contract_user_name"),)
 
-class NodeUserDefintion(Base):
+class NodeUserDefinition(Base):
     __tablename__ = "node_definition"
 
 
@@ -184,6 +184,8 @@ class NodeUserDefintion(Base):
     bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed
     code_submission = Column(String, nullable=True) # user snippet; null for LLM nodes (requires_code=False)
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_node_user_name"),)
 
     """
     category: str = "other"            # inherited by type

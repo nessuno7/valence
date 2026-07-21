@@ -18,6 +18,12 @@ export const COLLECTION = "Collection";
 // the outermost wrapper (or the bare type) the reference IS Collection.
 export function baseType(display: string): string {
   let t = display.trim();
+  // Optional fields arrive as an "X | None" union (the backend's _type_name
+  // renders `str | None` verbatim). Drop the None arm so the reference resolves
+  // to its inner scalar/schema instead of being flagged a missing type. A real
+  // multi-type union (no None) is left intact — it isn't a single reference.
+  const arms = t.split("|").map((p) => p.trim()).filter((p) => p !== "None" && p !== "NoneType");
+  if (arms.length === 1) t = arms[0];
   let m: RegExpMatchArray | null;
   while ((m = t.match(/^(\w+)\[(.*)\]$/))) {
     if (m[1] === COLLECTION) return COLLECTION;

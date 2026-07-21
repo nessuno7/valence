@@ -154,10 +154,18 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
                   <span>{f.label}</span>
                   <select
                     value={current}
-                    onChange={(e) => updateNodeConfig(node.id, { [f.name]: e.target.value })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      // Empty = the field's None / "keep default" state. Clear it
+                      // rather than storing "" — a str | None config field (e.g. the
+                      // download sink's `format`) means None, not the empty string.
+                      updateNodeConfig(node.id, { [f.name]: v === "" ? undefined : v });
+                    }}
                   >
                     {f.default === undefined && (
-                      <option value="" disabled>Select…</option>
+                      // Selectable (not disabled) so an optional select can be reset
+                      // back to its unset/None state after a value was chosen.
+                      <option value="">— none —</option>
                     )}
                     {f.options.map((opt) => (
                       <option key={opt} value={opt}>{opt}</option>
