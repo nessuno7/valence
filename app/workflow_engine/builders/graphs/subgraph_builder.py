@@ -57,10 +57,14 @@ class SubgraphBuilder(BaseBuilder):
                 self._all_input_schemas[node_id] = node_type.contract.input_ports # consider savng the types of subgrphs edge on db or under dict for nodes UX
                 self._all_output_schemas[node_id] = node_type.contract.output_slots
 
-            for edge_def in self._edges:
-                if edge_def.to_node_id == node_id:
+
+            if node_id in self._to_node_edges:
+                edge_def_list = self._to_node_edges[node_id]
+                for edge_def in edge_def_list:
                     input_ports[edge_def.to_port] = True
-                elif edge_def.from_node_id == node_id:
+            if node_id in self._from_node_edges:
+                edge_def_list = self._from_node_edges[node_id]
+                for edge_def in edge_def_list:
                     output_slots[edge_def.from_slot] = True
             
             for p, ok in input_ports.items():

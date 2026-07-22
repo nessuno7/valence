@@ -51,6 +51,8 @@ class BaseBuilder(ABC):
         self._check_binding: partial[bool] = ref_check_func # partial of ref_exists(db=db, user_id=user_id)
         self._warnings: list[str] = []   # non-blocking findings collected during validate_with_errors (read by the API alongside errors)
         self._nodes_dict: dict[str, type[BaseNode]] = user_nodes_dict
+        self._to_node_edges: dict[str, list[EdgeDef]] = {}
+        self._from_node_edges: dict[str, list[EdgeDef]] = {}
 
         # STATIC resources dicts for executor
         self._all_subgraph_defs: dict[str, SubgraphDef] = {}
@@ -86,16 +88,27 @@ class BaseBuilder(ABC):
             # occurrence of sid to get the exact loop (excludes ancestors
             # that aren't part of the cycle).
             raise SubgraphCycleError(list(_seen[_seen.index(sid):]) + [sid])
-        nested_sub = self._get_subgraph_def(sid)
+        
+        if sid in subgraphs_dict:
+            subgraph_def = subgraphs_dict[sid]
+            sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
+            sub_builder._edges = subgraph_def.edges
+            sub_builder._nodes = subgraph_def.nodes
+            sub_builder._all_subgraph_defs = subgraphs_dict
+            subgraph_def.resources # TODO: make this into the crrect dict
+            subgraph_extra_bindings = subgraph_def.resources | node_def.bindings
+        else:
+                
+            nested_sub = self._get_subgraph_def(sid)
 
-        if nested_sub is None:
-            raise SubgraphNotFoundError(sid)
+            if nested_sub is None:
+                raise SubgraphNotFoundError(sid)
 
-        sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
-        sub_builder._edges = nested_sub.edges
-        sub_builder._nodes = nested_sub.nodes
-        sub_builder._all_subgraph_defs = subgraphs_dict
-        subgraph_extra_bindings = nested_sub.resources | node_def.bindings
+            sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
+            sub_builder._edges = nested_sub.edges
+            sub_builder._nodes = nested_sub.nodes
+            sub_builder._all_subgraph_defs = subgraphs_dict
+            subgraph_extra_bindings = nested_sub.resources | node_def.bindings
 
         for alias in subgraph_extra_bindings:
             if alias in self._bindings and alias in GRAPH_DEFAULT_BINDINGS:
@@ -160,8 +173,9 @@ class BaseBuilder(ABC):
     
     def _handle_map_schema(self) -> "Err | None":
         for node_id, schema in self._map_type_dict.items():
-            for edge_def in self._edges:
-                if edge_def.from_node_id == node_id: # find edge that exit from the subgraph ref
+            if node_id in self._from_node_edges:
+                edge_def_list = self._from_node_edges[node_id]
+                for edge_def in edge_def_list:
                     if issubclass(self.resolve_node(self._nodes[edge_def.to_node_id].type), MapNode): # if the edge is a map node
                         self._all_input_schemas[edge_def.to_node_id] = {"collection": Collection[schema], "subgraph": SubgraphReference}
                         self._all_output_schemas[edge_def.to_node_id] = {"collection": Collection[schema]}
@@ -169,6 +183,7 @@ class BaseBuilder(ABC):
                         return Err([f"Subgraph reference node '{node_id}' can only connect to a map node, "
                                     f"but '{edge_def.from_slot}' is wired to '{edge_def.to_node_id}' "
                                     f"({self._nodes[edge_def.to_node_id].type})"])
+                       
         return None
 
     @abstractmethod
@@ -218,7 +233,7 @@ class BaseBuilder(ABC):
     def return_error(self, errors) -> Err | Ok:
         ...
 
-    def _validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
+    def validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
         node_type = self.resolve_node(node_def.type)
         declared = node_type.binding_kinds # these are the bindings that must be there
         effective_bindings = self._bindings | node_def.bindings
@@ -336,6 +351,10 @@ class BaseBuilder(ABC):
         if errors:
             return Err(errors=errors)
         
+        for edge_def in self._edges:
+            self._to_node_edges.setdefault(edge_def.to_node_id, []).append(edge_def)
+            self._from_node_edges.setdefault(edge_def.from_node_id, []).append(edge_def)
+
         match self._recursive_schema_population(_seen):
             case Err(err):
                 return Err(err)
@@ -346,8 +365,11 @@ class BaseBuilder(ABC):
 
         self._flag_invalid_cycles(errors=errors)
 
+        
+                
+
         for node_id, node_def in self._nodes.items():
-            self._validate_node_bindings(node_def, errors)
+            self.validate_node_bindings(node_def, errors)
 
             node_class = self.resolve_node(node_def.type)            
             input_port_contracts = self._all_input_schemas[node_id]
@@ -380,13 +402,13 @@ class BaseBuilder(ABC):
                 if not output_slot_contracts:
                     s = True
 
-
-            for edge_def in self._edges:
-                if edge_def.to_node_id == node_id:
+            if node_id in self._to_node_edges:
+                edge_def_list = self._to_node_edges[node_id]
+                for edge_def in edge_def_list:
                     port = edge_def.to_port
                     if port not in input_port_contracts:
                         msg = (f"Edge → '{node_id}': port '{port}' does not exist on "
-                               f"'{node_def.type}' (valid: {list(input_port_contracts)})")
+                                f"'{node_def.type}' (valid: {list(input_port_contracts)})")
                         errors.append(msg)
                         continue
 
@@ -403,17 +425,18 @@ class BaseBuilder(ABC):
                         trace = " → ".join(reversed(path))
                         detail = f" (at {trace})" if trace else ""
                         msg = (f"Edge '{edge_def.from_node_id}'→'{node_id}' "
-                               f"(slot '{edge_def.from_slot}' → port '{port}'): "
-                               f"schema mismatch — {from_node.type} outputs "
-                               f"{output_contract.__name__} but {node_def.type} "
-                               f"expects {input_port_contracts[port].__name__}{detail}")
+                                f"(slot '{edge_def.from_slot}' → port '{port}'): "
+                                f"schema mismatch — {from_node.type} outputs "
+                                f"{output_contract.__name__} but {node_def.type} "
+                                f"expects {input_port_contracts[port].__name__}{detail}")
                         errors.append(msg)
-
-                if edge_def.from_node_id == node_id:
+            if node_id in self._from_node_edges:
+                edge_def_list = self._from_node_edges[node_id]
+                for edge_def in edge_def_list:
                     slot = edge_def.from_slot
                     if slot not in output_slot_contracts:
                         msg = (f"Edge '{node_id}' →: slot '{slot}' does not exist on "
-                               f"'{node_def.type}' (valid: {list(output_slot_contracts)})")
+                                f"'{node_def.type}' (valid: {list(output_slot_contracts)})")
                         errors.append(msg)
                         continue
                     output_satisfied[slot] = True
