@@ -37,7 +37,7 @@ def test_user_nodes_cache_invalidation(monkeypatch):
     builds: list[str] = []
     db = _DummyDB()   # threaded through, never touched (repo fns are stubbed)
 
-    monkeypatch.setattr(mat, "get_node_dict", lambda db, user_id: {})
+    monkeypatch.setattr(mat, "get_nodes_dict", lambda db, user_id: {})
     monkeypatch.setattr(mat, "user_contracts", lambda db, user_id: {})   # build_nodes' only DB reach
     monkeypatch.setattr(mat, "node_version", lambda db, user_id: ver["n"])
     monkeypatch.setattr(mat, "contract_version", lambda db, user_id: ver["c"])

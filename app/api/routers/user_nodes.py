@@ -76,7 +76,7 @@ def _check_structure(
 
 @router.post("/", status_code=201)
 def create_node(body: NodeDefinitionPayload, db: Session = Depends(get_db)):
-    nodes_dict = repo.get_node_dict(db, user_id=MOCK_USER_ID)
+    nodes_dict = repo.get_nodes_dict(db, user_id=MOCK_USER_ID)
     dev_nodes_dict = developer_nodes_dict()
     if body.name in nodes_dict or body.name in dev_nodes_dict:
         raise HTTPException(status_code=409, detail=f"name '{body.name}' already exists")

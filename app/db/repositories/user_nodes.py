@@ -30,7 +30,7 @@ def list_all_nodes(db: Session, *, user_id: str):
     ).scalars().all()
 
 
-def get_node_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name, nodenode]
+def get_nodes_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name, nodenode]
     rows = list_all_nodes(db=db, user_id=user_id) 
     return {row.name: {
         "type":row.type,

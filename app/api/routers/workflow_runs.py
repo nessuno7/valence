@@ -24,9 +24,9 @@ from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
-from app.workflow_engine.nodes.materialize import build_nodes_dict, get_node_dict, UnknownNodeTypeError
-from app.db.repositories.contracts import get_contract_by_name
-from app.db.repositories.schemas import get_schema_by_name
+from app.workflow_engine.nodes.materialize import build_nodes_dict, get_nodes_dict, UnknownNodeTypeError
+from app.db.repositories.contracts import get_contract_dict
+from app.db.repositories.schemas import get_schemas_dict
 from app.workflow_engine.builders.schema_builder import SchemaBuilder as Sb
 from app.workflow_engine.schemas.registry import schema_registry
 from app.workflow_engine.contracts.registry import contract_registry
@@ -163,7 +163,7 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
     return outcome
 
         
-def recursive_schema(db, user_id, schema_name, def_schemas):
+def recursive_schema(db, user_id, schema_name, def_schemas, schemas_dict):
     # schema_name may be a bare name OR a container spec (e.g. Collection[IntBox]);
     # normalise to the leaf model name (dev/user contracts feed us either shape).
     is_model, schema_name = Sb.is_base_model(spec=schema_name, errors=[])
@@ -171,17 +171,17 @@ def recursive_schema(db, user_id, schema_name, def_schemas):
         return
     if schema_name in schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
         return
-    def_schema =  get_schema_by_name(db, user_id=user_id, name=schema_name)
-    if def_schema is None:
+    schema =  schemas_dict.get(schema_name, None)
+    if schema is None:
         raise HTTPException(
             status_code=422,
             detail=f"Schema '{schema_name}' referenced by the graph's contracts no longer exists "
                    f"(deleted after validation, or a contract points at a name that isn't a user schema)",
         )
     
-    def_schemas[schema_name] = def_schema.fields
-    for field in def_schema.fields.values():
-        recursive_schema(db, user_id, field, def_schemas) # raw spec; normalised on re-entry
+    def_schemas[schema_name] = schema
+    for field in schema.values():
+        recursive_schema(db, user_id, field, def_schemas, schemas_dict) # raw spec; normalised on re-entry
 
 
 # --- trigger a run ---
@@ -201,7 +201,12 @@ async def start_run(
     # land in the same store the nodes will read/write.
     store = get_graph_store(graph_row.resources, MOCK_USER_ID)
 
-    b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID), user_nodes_dict=build_nodes_dict(db, user_id=MOCK_USER_ID))
+    node_catalog = build_nodes_dict(db, user_id=MOCK_USER_ID)
+    db_node_dict = get_nodes_dict(db, user_id=MOCK_USER_ID)
+    db_schemas_dict = get_schemas_dict(db, user_id=MOCK_USER_ID)
+    db_contract_dict = get_contract_dict(db, user_id=MOCK_USER_ID)
+
+    b = GraphBuilder(func=partial(subgraphs_repo.get_subgraph_def, db, MOCK_USER_ID), ref_check_func=partial(ref_exists, db=db, user_id=MOCK_USER_ID), user_nodes_dict=node_catalog)
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # inject platform defaults, mirroring the runtime executor + save-time validation
@@ -221,7 +226,8 @@ async def start_run(
                     client=store,
                     graph_def=graph_def,
                     graph_id=graph_id,
-                    user_id=MOCK_USER_ID
+                    user_id=MOCK_USER_ID,
+                    nodes_dict = nodes_dict
                 )
             except SeedError as e:
                 errors.append(str(e))
@@ -239,6 +245,7 @@ async def start_run(
                         client=get_graph_store(sub_def.resources, MOCK_USER_ID),
                         graph_def=sub_def,
                         graph_id=sub_id,
+                        nodes_dict = nodes_dict,
                         user_id=MOCK_USER_ID
                     )
                 except SeedError as e:
@@ -248,34 +255,48 @@ async def start_run(
 
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
-
-    node_dict = get_node_dict(db, user_id=MOCK_USER_ID)
-
+    
     def_nodes: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str, "code_submission":str}]
     def_contracts: dict[str, dict] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
     def_schemas: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
-    
+
     for node_name in nodes_dict:
         if node_name in registry:
             continue
-        contract_name = node_dict[node_name]["contract"]
+        node_row = db_node_dict.get(node_name, None)
+        if node_row is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Node '{node_name}' referenced by the graph no longer exists "
+                    f"(deleted after validation)",
+            )
+        
+        contract_name = node_row["contract"]
         def_nodes[node_name] = {
-            "type": node_dict[node_name]["type"],
+            "type": node_row["type"],
             "contract": contract_name,
-            "code_submission": node_dict[node_name]["code_submission"],
-            "binding_kinds": node_dict[node_name]["binding_kinds"]
+            "code_submission": node_row["code_submission"],
+            "binding_kinds": node_row["binding_kinds"]
         }
 
         if contract_name in contract_registry:
             continue
-        def_contract = get_contract_by_name(db=db, user_id=MOCK_USER_ID, name=contract_name)
-        def_contracts[contract_name] = {"input_ports": def_contract.input_ports, "output_slots": def_contract.output_slots, "config_schema": def_contract.config_schema}
-        for schema_name in def_contract.input_ports.values():
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas)
-        for schema_name in def_contract.output_slots.values():
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas)
-        if def_contract.config_schema:
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=def_contract.config_schema, def_schemas=def_schemas)
+        def_contract = db_contract_dict.get(contract_name, None)
+        if def_contract is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Contract '{contract_name}' referenced by node '{node_name}' no longer exists "
+                    f"(deleted after validation, or the node points at a name that isn't a user contract)",
+            )
+
+        def_contracts[contract_name] = {"input_ports": def_contract["input_ports"], "output_slots": def_contract["output_slots"], "config_schema": def_contract["config_schema"]}
+        
+        for schema_name in def_contract["input_ports"].values():
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
+        for schema_name in def_contract["output_slots"].values():
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
+        if def_contract["config_schema"]:
+            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=def_contract["config_schema"], def_schemas=def_schemas, schemas_dict=db_schemas_dict)
     
     workflow_id = f"run-{graph_id}-{uuid.uuid4()}"
 

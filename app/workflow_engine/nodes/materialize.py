@@ -2,7 +2,7 @@ from ..dev.nodes.base import BaseNode
 from ..contracts.materialize import user_contracts
 from ..contracts.registry import contract_registry as dev_contracts
 from sqlalchemy.orm import Session
-from app.db.repositories.user_nodes import get_node_dict, collection_node_version as node_version
+from app.db.repositories.user_nodes import get_nodes_dict, collection_node_version as node_version
 from app.db.repositories.contracts import collection_contract_version as contract_version
 from app.db.repositories.schemas import collection_schema_version as schema_version
 from .registry import resolve_type
@@ -54,7 +54,7 @@ def user_nodes(db: Session, user_id: str) -> dict[str, type[BaseNode]]:
     )
     if node_cache_version.get(user_id) == version and user_id in user_node_cache:
         return user_node_cache[user_id]
-    defs = get_node_dict(db, user_id=user_id)
+    defs = get_nodes_dict(db, user_id=user_id)
     nodes = build_nodes(db, defs, user_id)
     node_cache_version[user_id] = version
     return nodes

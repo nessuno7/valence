@@ -17,11 +17,12 @@ from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
 from app.workflow_engine.nodes.materialize import build_nodes_dict, UnknownNodeTypeError
 from app.workflow_engine.nodes.catalog import _fields_of
+from app.workflow_engine.dev.nodes.base import BaseNode
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
 
-def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_ID, root_id:str|None=None) -> tuple[OkSubgraph | Err, list[str]]:
-    b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id), user_nodes_dict=build_nodes_dict(db, user_id=user_id))
+def _check_structure(graph_def: SubgraphDef, db:Session, nodes_dict: dict[str, type[BaseNode]], user_id:str=MOCK_USER_ID, root_id:str|None=None) -> tuple[OkSubgraph | Err, list[str]]:
+    b = SubgraphBuilder(func=partial(get_subgraph_def, db, user_id), ref_check_func=partial(ref_exists, db=db, user_id=user_id), user_nodes_dict=nodes_dict)
     b._nodes = graph_def.nodes
     b._edges = graph_def.edges
     b._bindings = default_binding_pool(graph_def.resources)   # default store + user overrides, mirroring runtime
@@ -41,7 +42,7 @@ def _check_structure(graph_def: SubgraphDef, db:Session, user_id:str=MOCK_USER_I
         return Err([f"Subgraph '{e.subgraph_id}' is missing — it may have been deleted"]), []
 
 
-def _file_warnings(graph_def: SubgraphDef, db: Session, *, graph_id: str, user_id: str = MOCK_USER_ID) -> list[str]:
+def _file_warnings(graph_def: SubgraphDef, db: Session, *, graph_id: str, nodes_dict: dict[str, type[BaseNode]], user_id: str = MOCK_USER_ID) -> list[str]:
     """Non-blocking readiness check: same file logic as the get_subgraph activity,
     but it collects warnings instead of raising. Kept OUT of validation_errors so a
     missing/expired upload never flips the subgraph invalid (mapping=None) — it's
@@ -49,14 +50,15 @@ def _file_warnings(graph_def: SubgraphDef, db: Session, *, graph_id: str, user_i
     GET /files endpoint) so a re-upload is requested cleanly."""
 
     # Check readiness against the graph's own store (default or the user's override).
-    store = get_graph_store(graph_def.resources, MOCK_USER_ID)
+    store = get_graph_store(graph_def.resources, user_id)
     try:
         warnings: list[str] = seed_graph(
                                 db=db,
                                 client=store,
                                 graph_def=graph_def,
                                 graph_id=graph_id,
-                                user_id=MOCK_USER_ID,
+                                user_id=user_id,
+                                nodes_dict=nodes_dict,
                                 warning=True
                             )
     except UnknownNodeTypeError as e:
@@ -90,11 +92,13 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
 def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
-    validation, build_warnings = _check_structure(graph_def, db=db)
+    
+    nodes_dict = build_nodes_dict(db, user_id=MOCK_USER_ID)
+    validation, build_warnings = _check_structure(graph_def, db=db, nodes_dict=nodes_dict)
     validation_errors = _apply_validation(graph_def, validation)
     row = subgraphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
     # Uploads are keyed by the subgraph id, which only exists after save → check now.
-    file_warnings = _file_warnings(graph_def, db, graph_id=row.id)
+    file_warnings = _file_warnings(graph_def, db, graph_id=row.id, nodes_dict=nodes_dict)
     warnings = build_warnings + file_warnings
     return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 
@@ -111,10 +115,12 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
     graph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources)
-    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id)
+    
+    nodes_dict = build_nodes_dict(db, user_id=MOCK_USER_ID)
+    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id, nodes_dict=nodes_dict)
     validation_errors = _apply_validation(graph_def, validation)
+    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id, nodes_dict=nodes_dict)
 
-    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id)
     warnings = build_warnings + file_warnings
     return {"id": row.id, "name": row.name, "nodes": row.nodes, "edges": row.edges, "created_at": row.created_at, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 
@@ -123,13 +129,15 @@ def get_graph(graph_id: str, db: Session = Depends(get_db)):
 def update_graph(graph_id: str, body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = SubgraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
-    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id)
+    
+    nodes_dict = build_nodes_dict(db, user_id=MOCK_USER_ID)
+    validation, build_warnings = _check_structure(graph_def, db=db, root_id=graph_id, nodes_dict=nodes_dict)
     validation_errors = _apply_validation(graph_def, validation)
 
     row = subgraphs_repo.update_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id, name=body.name, graph_def=graph_def)
     if row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
-    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id)
+    file_warnings = _file_warnings(graph_def, db, graph_id=graph_id, nodes_dict=nodes_dict)
     warnings = build_warnings + file_warnings
     return {"id": row.id, "name": row.name, "valid": not validation_errors, "validation_errors": validation_errors, "warnings": warnings}
 

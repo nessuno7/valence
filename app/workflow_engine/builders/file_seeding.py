@@ -1,14 +1,15 @@
 from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id, list_uploaded_batches, is_folder_uploaded,delete_batch, delete_completed_for_batch
 from app.workflow_engine.dev.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.materialize import resolve_user_node, build_nodes_dict
 from app.workflow_engine.dev.nodes.core.sink import BaseCloudSinkNode
 from app.workflow_engine.dev.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.dev.nodes.file.file import BaseFileNode
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from sqlalchemy.orm import Session
 from app.workflow_engine.bindings.cloud_store import ObjectStore
-
+from app.workflow_engine.nodes.materialize import UnknownNodeTypeError
+from app.workflow_engine.dev.nodes.base import BaseNode
 import os
+from app.workflow_engine.nodes.materialize import resolve_user_node
 
 class SeedError(Exception):
     """A file/folder node could not be seeded — missing, expired, or wrong format.
@@ -95,9 +96,8 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
     raise SeedError(f"Node '{node_id}' (file input): all uploaded files have expired — please re-upload")
 
 
-def seed_graph(db: Session, client:ObjectStore, graph_def: GraphDef, graph_id:str, user_id: str, warning:bool = False) -> list[str] | None:
+def seed_graph(db: Session, client:ObjectStore, graph_def: GraphDef, graph_id:str, user_id: str, nodes_dict: dict[str, type[BaseNode]], warning:bool = False) -> list[str] | None:
     errors: list[str] = []
-    nodes_dict = build_nodes_dict(db, user_id)
     for node_id, node_def in graph_def.nodes.items():
         cls = resolve_user_node(node_def.type, nodes_dict)
 

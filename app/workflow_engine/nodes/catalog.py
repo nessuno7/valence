@@ -17,7 +17,7 @@ from .registry import all_nodes, resolve_type
 from .materialize import user_nodes
 from ..dev.nodes.special.subgraph import BaseSubgraphNode
 from app.db.repositories.subgraphs import list_graphs, collection_version
-from app.db.repositories.user_nodes import get_node_dict, collection_node_version
+from app.db.repositories.user_nodes import get_nodes_dict, collection_node_version
 from app.db.repositories.contracts import collection_contract_version
 from app.db.repositories.schemas import collection_schema_version
 from sqlalchemy.orm import Session
@@ -231,7 +231,7 @@ def build_dynamic_catalog(db: Session, user_id: str) -> dict:
     # references it by. Valid nodes materialize with a built contract, so
     # _build_spec introspects full ports/config; the rest show port-less, flagged.
     built = user_nodes(db, user_id)                    # name -> class (valid only)
-    for name, node_def in get_node_dict(db, user_id=user_id).items():
+    for name, node_def in get_nodes_dict(db, user_id=user_id).items():
         if name in built:
             spec = _build_spec(name, built[name])
             spec["valid"] = True
