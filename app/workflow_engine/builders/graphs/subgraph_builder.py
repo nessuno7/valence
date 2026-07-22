@@ -95,24 +95,20 @@ class SubgraphBuilder(BaseBuilder):
             if not ok:
                 if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys(): # TODO: change this to resovle the nodes schema?
                     msg = f"Node: {node_id}, Input Port: {port} in subgraph is not satisfied"
-                    print(f"SubgraphBuilder Error {msg}")
                     errors.append(msg)
         
         for slot, ok in output_satisfied.items():
             if not ok:
                 if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys(): # TODO:
                     msg = f"Node: {node_id}, Output Slot: {slot} in subgraph is not satisfied"
-                    print(f"SubgraphBuilder Error {msg}")
                     errors.append(msg)
     
     def endpoint_check(self, t: bool, s: bool, errors:list[str]):
         if not t and not self._subgraph_schema.external_input_ports: # chck that there is at last something that can start the graph
             msg = "The subgraph has no trigger or external start"
-            print(f"SubgraphBuilder Error: {msg}")
             errors.append(msg)
         if not s and not self._subgraph_schema.external_output_slots:
             msg = "The subgraph has no sink or external output"
-            print(f"SubgraphBuilder Error: {msg}")
             errors.append(msg)
 
     def return_error(self, errors) -> Err | Ok:

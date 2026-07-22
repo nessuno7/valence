@@ -9,5 +9,4 @@ async def cleanup_run_files(workflow_id: str, store_id: str, user_id: str) -> in
     from ..bindings.cloud_store import get_cloud_store
 
     count = get_cloud_store(store_id, user_id).delete_prefix(f"runs/{workflow_id}/")
-    print(f"Deleted {count} intermediate files")
     return count

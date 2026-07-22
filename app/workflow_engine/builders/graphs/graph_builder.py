@@ -62,23 +62,19 @@ class GraphBuilder(BaseBuilder):
         unconnected_out = [p for p, ok in output_satisfied.items() if not ok]
         if unconnected_in:
             msg = f"Node '{node_id}' ({node_def.type}): unconnected input ports {unconnected_in}"
-            print(f"{self._type_name} Error {msg}")
             errors.append(msg)
         # Sinks declare no output slots (their terminal payload travels out-of-band),
         # so output_satisfied is empty for them and this never fires.
         if unconnected_out:
             msg = f"Node '{node_id}' ({node_def.type}): unconnected output slots {unconnected_out}"
-            print(f"{self._type_name} Error {msg}")
             errors.append(msg)
 
     def endpoint_check(self, t: bool, s: bool, errors:list[str]):
         if not t:
             msg = "No trigger node found in graph"
-            print(f"{self._type_name} Error {msg}")
             errors.append(msg)
         if not s:
             msg = "No sink node found in graph"
-            print(f"{self._type_name} Error {msg}")
             errors.append(msg)
 
     def return_error(self, errors) -> Err | Ok:

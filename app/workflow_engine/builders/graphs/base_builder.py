@@ -200,7 +200,6 @@ class BaseBuilder(ABC):
             msg = (f"Invalid cycle — no loop node properly drives it "
                 f"(needs 'continue'->cycle, 'loop'<-cycle, 'start'<-outside, 'break'->outside): "
                 f"{' → '.join(cycle)} → {cycle[0]}")
-            print(f"{self._type_name} Error {msg}")
             errors.append(msg)
     
     @abstractmethod
@@ -365,7 +364,6 @@ class BaseBuilder(ABC):
                     except ValidationError as e:
                         msg = (f"Node '{node_id}' ({node_def.type}): config invalid — "
                                f"{[err['msg'] for err in e.errors()]}")
-                        print(f"SubgraphBuilder Error {msg}")
                         errors.append(msg)
 
             input_satisfied:  dict[str, bool] = {port: False for port in input_port_contracts}
@@ -389,7 +387,6 @@ class BaseBuilder(ABC):
                     if port not in input_port_contracts:
                         msg = (f"Edge → '{node_id}': port '{port}' does not exist on "
                                f"'{node_def.type}' (valid: {list(input_port_contracts)})")
-                        print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                         continue
 
@@ -410,7 +407,6 @@ class BaseBuilder(ABC):
                                f"schema mismatch — {from_node.type} outputs "
                                f"{output_contract.__name__} but {node_def.type} "
                                f"expects {input_port_contracts[port].__name__}{detail}")
-                        print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
 
                 if edge_def.from_node_id == node_id:
@@ -418,7 +414,6 @@ class BaseBuilder(ABC):
                     if slot not in output_slot_contracts:
                         msg = (f"Edge '{node_id}' →: slot '{slot}' does not exist on "
                                f"'{node_def.type}' (valid: {list(output_slot_contracts)})")
-                        print(f"GraphBuilder Error {msg}")
                         errors.append(msg)
                         continue
                     output_satisfied[slot] = True
