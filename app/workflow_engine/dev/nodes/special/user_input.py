@@ -64,7 +64,7 @@ class v1UserInputTrigger(BaseUserInputNode, BaseTriggerNode): # node that is bot
     description = "User-supplied { number, name }; acts as a trigger (no inputs)."
     config_labels = {"number": "Number", "name": "Name"}
 
-    async def execute(self, inputs={}, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
+    async def execute(self, inputs=None, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
         config = self.parse_config(configs)
         number = config.number
         name = config.name
@@ -80,7 +80,7 @@ class v1UserInputSentenceTrigger(BaseUserInputNode, BaseTriggerNode): # node tha
     description = "User-supplied { sentence }; acts as a trigger (no inputs)."
     config_labels = {"sentence": "Sentence"}
 
-    async def execute(self, inputs={}, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
+    async def execute(self, inputs=None, configs=None): # order matches BaseNode.execute(inputs, configs); node_runner calls by keyword
         config = self.parse_config(configs)
         sentence = config.sentence
         return self.emit("default", {"sentence": sentence})

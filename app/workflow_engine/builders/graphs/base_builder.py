@@ -56,8 +56,8 @@ class BaseBuilder(ABC):
         self._all_subgraph_defs: dict[str, SubgraphDef] = {}
     
 
-    def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
-        self._nodes[id] = NodeDef(id=id, type=type, config=config)
+    def add_node(self, id: str, type: str, config: dict | None = None) -> "BaseBuilder":
+        self._nodes[id] = NodeDef(id=id, type=type, config=config or {})
         return self
 
     def add_edge(self, from_node: str, from_slot: str, to_node: str, to_port: str) -> "BaseBuilder":
@@ -254,7 +254,7 @@ class BaseBuilder(ABC):
                     continue
                 try:
                     if not self._check_binding(resource_ref): # check that the ref is actually owned by the user
-                        errors.append(f"No resource saved with of kind {resource_ref.kind} and alias {alias}")
+                        errors.append(f"No resource saved of kind {resource_ref.kind} and alias {alias}")
                 except KeyError as e:
                     errors.append(str(e))
             

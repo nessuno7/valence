@@ -47,7 +47,7 @@ class v1FileTrigger(BaseFileNode, BaseTriggerNode):
     description = "File input"
     supported_formats = [".xls", ".csv", ".xlsx"]
 
-    async def execute(self, inputs: dict = {}, configs: dict = None) -> dict:
+    async def execute(self, inputs: dict | None = None, configs: dict = None) -> dict:
         # `configs` is the FileRef seeded into node config by start_run.
         file_ref = self.parse_config(configs)              # -> validated FileRef instance
         return self.emit("default", file_ref)

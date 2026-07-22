@@ -17,8 +17,13 @@ class BaseLlmNode(BaseProcessorNode):
         # LLM: config schema must expose a 'model' field, and an llm binding must be present.
         errors = []
         cs = contract.config_schema
-        if cs is None or "model" not in cs.model_fields or "prompt"not in cs.model_fields:
-            errors.append("LLM node config must define a 'model' and 'prompt' fields selecting the model from openrouter avaiable models")
+        if cs is None:
+            errors.append("LLM node config must define a 'model' field selecting the model from openrouter available models and a 'prompt' field")
+        else:
+            if "model" not in cs.model_fields:
+                errors.append("LLM node config must define a 'model' field selecting the model from openrouter available models")
+            if "prompt"not in cs.model_fields:
+                errors.append("LLM node config must define a 'prompt' field")
 
         if not any(kind == DEFAULT_LANGFUSE_REF.kind for kind in binding_kinds.values()):
             errors.append(f"LLM node must declare a '{DEFAULT_LANGFUSE_REF.kind}' binding to reach a provider")

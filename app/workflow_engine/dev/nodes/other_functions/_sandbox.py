@@ -89,6 +89,12 @@ async def run_sandbox(in_dir: Path, out_dir: Path, code_dir: Path) -> dict:
         await (await asyncio.create_subprocess_exec("docker", "kill", name)).wait()
         await proc.wait()
         raise SandboxError(f"sandbox timed out after {TIMEOUT_S}s")
+    except asyncio.CancelledError:
+        # Heartbeating activities receive real cancellation (force pause) — reap
+        # the container the same way, or `docker run --rm` never fires.
+        await (await asyncio.create_subprocess_exec("docker", "kill", name)).wait()
+        await proc.wait()
+        raise
 
     result_path = out_dir / "result.json"
     if not result_path.exists():

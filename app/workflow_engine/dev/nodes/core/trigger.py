@@ -37,8 +37,8 @@ class BaseTriggerNode(BaseNode):
             return [f"Trigger node must have no input ports, got {sorted(contract.input_ports)}"]
         return []
     
-    async def execute(self, code_submission: str, inputs={}, configs=None):
-        code_output = await self._run_user_code(inputs, configs, code_submission)
+    async def execute(self, code_submission: str, inputs=None, configs=None):
+        code_output = await self._run_user_code(inputs or {}, configs, code_submission)
         correct_output = {}
         for slot, output in code_output.items():
             correct_output |= self.emit(slot, output)   # emit already returns {slot: value}
@@ -51,7 +51,7 @@ class v1Trigger1(BaseTriggerNode):
     label = "Trigger: str+int"
     description = "Emits { number, name }."
 
-    async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs=None, configs=None): # inputs by default is an empty dict because trigger has no inputs
         number = 10
         name = "nicola"
         return self.emit("default", {"number": number, "name": name})
@@ -62,7 +62,7 @@ class v1Trigger2(BaseTriggerNode):
     label = "Trigger: int-list"
     description = "Emits { items: int[] }."
 
-    async def execute(self, inputs={}, configs=None): # inputs by default is an empty dict because trigger has no inputs
+    async def execute(self, inputs=None, configs=None): # inputs by default is an empty dict because trigger has no inputs
 
         return self.emit("default", {"items": [{"value": 1}, {"value": 2}, {"value": 3}]})
 
@@ -74,7 +74,7 @@ class v1StringTrigger(BaseTriggerNode):
     description = "Emits the string set in its config."
     config_labels = {"sentence": "Text"}
 
-    async def execute(self, inputs={}, configs=None): # config carries the string to emit
+    async def execute(self, inputs=None, configs=None): # config carries the string to emit
         cfg = self.parse_config(configs)              # SingleString(sentence=...)
         return self.emit("default", {"sentence": cfg.sentence})
 

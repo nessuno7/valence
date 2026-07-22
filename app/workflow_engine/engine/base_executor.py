@@ -35,6 +35,11 @@ with workflow.unsafe.imports_passed_through():
 # workflows. The single @workflow.run lives on run() below and is inherited.
 class BaseExecutor(ABC):
 
+    # Node-activity timeouts: heartbeats (see node_runner) detect a dead worker in
+    # ~ACTIVITY_HEARTBEAT_TIMEOUT; start_to_close is only a runaway ceiling.
+    ACTIVITY_TIMEOUT = timedelta(minutes=10)
+    ACTIVITY_HEARTBEAT_TIMEOUT = timedelta(seconds=30)
+
     def __init__(self):
         # static data
         self.nodes: dict = {}
@@ -391,7 +396,8 @@ class BaseExecutor(ABC):
                     workflow.execute_activity(
                         node_runner,
                         arg=payload,
-                        start_to_close_timeout=timedelta(seconds=30),
+                        start_to_close_timeout=self.ACTIVITY_TIMEOUT,
+                        heartbeat_timeout=self.ACTIVITY_HEARTBEAT_TIMEOUT,
                         retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
                     )
                 )

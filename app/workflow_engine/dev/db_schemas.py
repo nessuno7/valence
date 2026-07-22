@@ -2,8 +2,10 @@
 
 Moved out of nodes/special/db_query.py so type declarations live in dev/ alongside
 the other node contracts, keeping the node module to node logic. These reuse the
-shared TriggerOutput / SingleString / IntBox from common_contracts so edge
-validation (identity-based) still connects them to the existing trigger/sink nodes.
+shared TriggerOutput / SingleString / IntBox from common_contracts to connect them
+to the existing trigger/sink nodes. Edge validation is structural (base_builder
+walks fields recursively), so reuse isn't strictly required for a connection — but
+it keeps names/shapes aligned and avoids redeclaring identical schemas.
 
 NOTE: unlike common_contracts.py, these are NOT registered via register_contract —
 they're plain declarations attached directly to the node's `.contract` (same as
@@ -34,10 +36,10 @@ class SqlQueryConfig2(BaseModel):
 
 
 processor_db_query_cntr = NodeContract(
-    # Reuse the shared SingleString / IntBox contracts rather than bespoke schemas:
-    # edge validation is identity-based (the from-slot schema must be the SAME OBJECT
-    # as the to-port schema), so a structurally-identical but distinct class would
-    # never connect to a string trigger / int sink.
+    # Reuse the shared SingleString / IntBox contracts rather than bespoke schemas.
+    # Edge validation is structural (base_builder._types_match compares fields
+    # recursively; only scalar leaves use `is`), so a distinct same-shaped class
+    # would still connect — reuse just keeps names aligned and avoids duplication.
     input_ports={"sales": SingleString, "inventory": SingleString},
     output_slots={"sales": IntBox, "inventory": IntBox},
     config_schema=SqlQueryConfig2,

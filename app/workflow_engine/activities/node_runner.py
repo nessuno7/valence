@@ -14,6 +14,23 @@ with workflow.unsafe.imports_passed_through():
     from ..nodes.registry import registry, resolve as dev_resolve
     from ..nodes.materialize import build_node
 
+HEARTBEAT_EVERY = 10  # seconds; keep well under the workflow-side heartbeat_timeout
+
+
+async def _with_heartbeat(coro):
+    # Liveness only: proves the worker process is alive so the workflow can use a
+    # generous start_to_close ceiling. A stuck-but-alive call still burns the ceiling.
+    async def beat():
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(HEARTBEAT_EVERY)
+    hb = asyncio.create_task(beat())   # inherits the activity contextvar
+    try:
+        return await coro
+    finally:
+        hb.cancel()
+
+
 @activity.defn
 async def node_runner(payload: RunnerInput): #input dict should have already been normalized, it will also be checked in runner
     # Temporal serializes arguments to JSON between the workflow and the activity
@@ -54,8 +71,8 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
         # thread so its blocking/CPU work (boto3, pandas, a sync DB driver) never
         # stalls the loop and the concurrent node activities sharing it.
         if inspect.iscoroutinefunction(node.execute):
-            return await node.execute(**execute_kwargs)
-        return await asyncio.to_thread(node.execute, **execute_kwargs)
+            return await _with_heartbeat(node.execute(**execute_kwargs))
+        return await _with_heartbeat(asyncio.to_thread(node.execute, **execute_kwargs))
 
     except ValidationError as e:
         # ValidationError is deterministic — retrying won't fix it, so fail immediately

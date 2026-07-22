@@ -12,4 +12,4 @@ class BaseSubgraphNode(BaseNode):
     validate_config_at_build = False   # no contract; boundary is validated separately
     
     async def execute(self, inputs, configs=None):
-        raise ApplicationError("running a subgraph in actvity", non_retryable = True)
+        raise ApplicationError("subgraph node cannot run as an activity; it must be expanded by the executor", non_retryable=True)

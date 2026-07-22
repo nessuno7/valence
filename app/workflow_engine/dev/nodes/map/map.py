@@ -11,6 +11,6 @@ class MapNode(BaseNode):
     label: str = "Map Node"                    # human title; falls back to type string
     description: str = "executes the subgraph's action on every item of the collection"              # one-line summary
 
-    async def execute(self, inputs={}, configs=None): # he config input is the subgraph id
-        raise ApplicationError("running a subgraph in actvity", non_retryable=True)
+    async def execute(self, inputs=None, configs=None): # he config input is the subgraph id
+        raise ApplicationError("map node cannot run as an activity; it must be expanded by the executor", non_retryable=True)
 

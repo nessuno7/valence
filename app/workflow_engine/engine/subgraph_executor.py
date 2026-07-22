@@ -57,7 +57,8 @@ class SubgraphExecutor(BaseExecutor):
         return await workflow.execute_activity(
             node_runner,
             arg=payload, # upstream input for v1_user_input_multiplier; {} for the trigger
-            start_to_close_timeout=timedelta(seconds=30),
+            start_to_close_timeout=self.ACTIVITY_TIMEOUT,
+            heartbeat_timeout=self.ACTIVITY_HEARTBEAT_TIMEOUT,
             retry_policy=RetryPolicy(maximum_attempts=self.MAX_ATTEMPTS),
         )
 
