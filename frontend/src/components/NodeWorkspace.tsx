@@ -14,12 +14,10 @@ export default function NodeWorkspace() {
   const list = useNodeStore((s) => s.list);
   const selectedId = useNodeStore((s) => s.selectedId);
   const invalid = useNodeStore((s) => s.invalid);
-  const validating = useNodeStore((s) => s.validating);
   const loading = useNodeStore((s) => s.loading);
   const error = useNodeStore((s) => s.error);
   const selectNew = useNodeStore((s) => s.selectNew);
   const selectUser = useNodeStore((s) => s.selectUser);
-  const validateAll = useNodeStore((s) => s.validateAll);
   const refresh = useNodeStore((s) => s.refresh);
   const contract = useNodeStore((s) => s.draft.contract);
   const type = useNodeStore((s) => s.draft.type);
@@ -47,8 +45,8 @@ export default function NodeWorkspace() {
               className={`reg-icon-btn${loading ? " spinning" : ""}`}
               onClick={() => refresh()}
               disabled={loading}
-              title="Refresh list"
-              aria-label="Refresh list"
+              title="Refresh & validate nodes"
+              aria-label="Refresh & validate"
             >
               <IconRefresh />
             </button>
@@ -58,9 +56,6 @@ export default function NodeWorkspace() {
             </button>
           </div>
         </div>
-        <button className="schema-validate-btn" onClick={() => validateAll()} disabled={validating}>
-          {validating ? "Validating…" : "Validate all"}
-        </button>
         {invalidCount > 0 && (
           <div className="schema-invalid-count">
             {invalidCount} invalid node{invalidCount === 1 ? "" : "s"}

@@ -136,9 +136,9 @@ def test_user_file_processor_pipeline_runs_to_completion(c):
     # base type "File" already declares the {"store": "s3"} binding; the sink's base
     # type "sink" does not, so it must be given one explicitly at creation.
     assert _post(c, "/nodes/", {"name": proc_n, "type": "File", "contract": proc_c,
-                                "bindings_kinds": {"store": "s3"}, "code_submission": PROC_CODE})["valid"]
+                                "binding_kinds": {"store": "s3"}, "code_submission": PROC_CODE})["valid"]
     assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
-                                "bindings_kinds": {"store": "s3"}, "code_submission": SINK_CODE})["valid"]
+                                "binding_kinds": {"store": "s3"}, "code_submission": SINK_CODE})["valid"]
 
     # ── graph: file trigger -> processor -> sink, whole graph bound to bucket B ───
     graph = {

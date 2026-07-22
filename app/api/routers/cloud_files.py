@@ -12,7 +12,7 @@ from app.db.repositories import cloud_files as files_repo
 from app.api.deps import MOCK_USER_ID
 from app.workflow_engine.bindings.cloud_store import ObjectStore, get_graph_store
 from app.workflow_engine.dev.file_schema import FileRef, FolderRef
-from app.workflow_engine.nodes.materialize import resolve_user_node, build_nodes_dict
+from app.workflow_engine.nodes.materialize import resolve_user_node, build_nodes_dict, UnknownNodeTypeError
 from app.workflow_engine.dev.nodes.file.file import BaseFileNode
 from app.workflow_engine.dev.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.builders.file_seeding import seed_folder_ref, seed_file_ref, SeedError, try_delete
@@ -34,7 +34,12 @@ def _get_graph_node(db:Session, user_id:str, graph_id:str, node_id:str):
         raise HTTPException(status_code=404, detail="Node not found in graph")
     
     nodes_dict = build_nodes_dict(db, user_id)
-    if not issubclass(resolve_user_node(graph_row.nodes[node_id]["type"], nodes_dict), BaseFileNode):
+    try:
+        node_cls = resolve_user_node(graph_row.nodes[node_id]["type"], nodes_dict)
+    except UnknownNodeTypeError:
+        raise HTTPException(status_code=422, detail=f"Unknown node type: '{graph_row.nodes[node_id]['type']}'")
+        
+    if not issubclass(node_cls, BaseFileNode):
         raise HTTPException(status_code=422, detail="Node does not accept file input")
 
     return graph_row
@@ -217,8 +222,12 @@ def complete_upload(
     )
 
     client = get_graph_store(graph_row.resources, MOCK_USER_ID)
-    
-    if issubclass(resolve_user_node(graph_row.nodes[node_id]["type"], build_nodes_dict(db, MOCK_USER_ID)), BaseFolderNode):
+    try:
+        node_cls =  resolve_user_node(graph_row.nodes[node_id]["type"], build_nodes_dict(db, MOCK_USER_ID))
+    except UnknownNodeTypeError:
+        raise HTTPException(status_code=422, detail=f"Unknown node type: '{graph_row.nodes[node_id]['type']}'")
+        
+    if issubclass(node_cls, BaseFolderNode):
         batch_id = file_id
         rows: list = files_repo.get_file_reqs(db, user_id=MOCK_USER_ID, batch_id=batch_id, status="pending")
 

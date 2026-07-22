@@ -1,17 +1,17 @@
 from ..dev.nodes.base import BaseNode
 from ..contracts.materialize import user_contracts
-from ..contracts.registry import _contract_registry as dev_contracts
+from ..contracts.registry import contract_registry as dev_contracts
 from sqlalchemy.orm import Session
 from app.db.repositories.user_nodes import get_node_dict, collection_node_version as node_version
 from app.db.repositories.contracts import collection_contract_version as contract_version
 from app.db.repositories.schemas import collection_schema_version as schema_version
 from .registry import resolve_type
-from .registry import _registry
+from .registry import registry
 from ..contracts.materialize import build_contract
 from .registry import resolve
-from fastapi import HTTPException
 
-_user_node_cache: dict[str, dict[str, type[BaseNode]]] = {}  # {user_id: {name: node class}}
+user_node_cache: dict[str, dict[str, type[BaseNode]]] = {}  # {user_id: {name: node class}}
+node_cache_version: dict[str, tuple] = {}
 
 
 def build_nodes(db: Session, defs: dict[str, dict], user_id) -> dict[str, type[BaseNode]]:
@@ -39,12 +39,8 @@ def build_nodes(db: Session, defs: dict[str, dict], user_id) -> dict[str, type[B
         if node_cls.check_structure(known[contract], node_cls.binding_kinds):
             continue
         cache[name] = node_cls
-    _user_node_cache[user_id] = cache          # fresh dict: drops deleted/now-broken nodes
+    user_node_cache[user_id] = cache          # fresh dict: drops deleted/now-broken nodes
     return cache
-
-
-_node_cache_version: dict[str, tuple] = {}
-
 
 def user_nodes(db: Session, user_id: str) -> dict[str, type[BaseNode]]:
     # Gate on BOTH collections. A schema edit rebuilds the schema models as new
@@ -56,17 +52,17 @@ def user_nodes(db: Session, user_id: str) -> dict[str, type[BaseNode]]:
         contract_version(db, user_id=user_id),
         schema_version(db, user_id=user_id),
     )
-    if _node_cache_version.get(user_id) == version and user_id in _user_node_cache:
-        return _user_node_cache[user_id]
+    if node_cache_version.get(user_id) == version and user_id in user_node_cache:
+        return user_node_cache[user_id]
     defs = get_node_dict(db, user_id=user_id)
     nodes = build_nodes(db, defs, user_id)
-    _node_cache_version[user_id] = version
+    node_cache_version[user_id] = version
     return nodes
 
 def build_nodes_dict(db: Session, user_id) -> dict[str, type[BaseNode]]:
     # Frozen per-build node catalog: dev registry + the user's materialized nodes.
     # Names are unique across dev/user (enforced at create), so neither shadows.
-    return _registry | user_nodes(db, user_id)
+    return registry | user_nodes(db, user_id)
 
 
 def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) -> type[BaseNode]:
@@ -88,10 +84,14 @@ def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) ->
         ns["binding_kinds"] = node_dict["binding_kinds"]
     return type(name, (resolve_type(type_),), ns)
    
+class UnknownNodeTypeError(Exception):
+    ...
+
 def resolve_user_node(type_name: str, user_nodes_dict: dict):
     if type_name in user_nodes_dict:
         return  user_nodes_dict[type_name]         # user-defined node type
     try:
         return resolve(type_name)   # dev node / base_subgraph.{id}
     except KeyError:
-        raise HTTPException(status_code=422, detail=f"Unknown node type: '{type_name}'")
+        raise UnknownNodeTypeError(type_name)
+    

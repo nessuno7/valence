@@ -12,7 +12,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.graphs.subgraph_def import SubgraphDef
     from ..core.node import NodeDef
     from ..dev.nodes.map.reference import SubgraphReferenceNode
-    from ..nodes.registry import _registry
+    from ..nodes.registry import registry
     from ..activities.node_runner import node_runner
     from .base_executor import BaseExecutor
     from .input_class.executor_input import SubgraphExecutorInput
@@ -86,7 +86,7 @@ class SubgraphExecutor(BaseExecutor):
             elif issubclass(self.resolve(node_def.type), SubgraphReferenceNode):
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
-                if node_def.type in _registry:
+                if node_def.type in registry:
                     self._required_ports[node_id] = set(self.resolve(node_def.type).contract.input_ports.keys())
                 else:
                     self._required_ports[node_id] = set(self.contracts[self.nodes[node_def.type]["contract"]]["input_ports"].keys())

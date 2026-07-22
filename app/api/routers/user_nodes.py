@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, field_validator
 from app.db.session import get_db
-from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type, _type_registry
+from app.workflow_engine.nodes.registry import developer_nodes_dict, resolve_type, type_registry
 from app.api.deps import MOCK_USER_ID
 from app.api.routers._common import reject_dot
 from app.db.repositories import user_nodes as repo
@@ -19,7 +19,7 @@ class NodeDefinitionPayload(BaseModel):
     label:str | None = None
     description: str | None = None
     config_labels: dict | None = None
-    bindings_kinds: dict | None = None
+    binding_kinds: dict | None = None
     code_submission: str | None = None   # required for every base type except LLM (see requires_code)
 
     # `name` is the graph-level node type string; resolve() splits it on '.' for the
@@ -43,7 +43,7 @@ def _check_structure(
     label:str, # gets inherited from base class type if None
     description: str | None,
     config_labels: dict | None, # get overidden to None if the node does ot accept a config
-    bindings_kinds: dict | None, # throws erros if given to a node that does not need it
+    binding_kinds: dict | None, # throws erros if given to a node that does not need it
     """
 
     errors: list[str] = []
@@ -61,7 +61,7 @@ def _check_structure(
     known = user_contracts(db, user_id) | developer_contracts_dict()
     if body.contract in known:
         # 3 — type-specific structural rules (empty input, required slots, bindings…)
-        errors = node_type.check_structure(known[body.contract], body.bindings_kinds or {})
+        errors = node_type.check_structure(known[body.contract], body.binding_kinds or {})
     elif get_contract_by_name(db, user_id=user_id, name=body.contract) is None:
         errors.append(f"contract '{body.contract}' does not exist")
     else:
@@ -112,7 +112,7 @@ def list_base_types():
             "requires_code": resolve_type(t).requires_code,
             "code_instructions": resolve_type(t).code_instructions,
         }
-        for t in sorted(_type_registry.keys())
+        for t in sorted(type_registry.keys())
     ]
 
 
@@ -142,7 +142,7 @@ def get_node(node_id: str, db: Session = Depends(get_db)):
     return {
         "id": row.id, "name": row.name, "type": row.type, "contract": row.contract,
         "label": row.label, "description": row.description,
-        "config_labels": row.config_labels, "bindings_kinds": row.bindings_kinds,
+        "config_labels": row.config_labels, "binding_kinds": row.binding_kinds,
         "code_submission": row.code_submission,
         "valid": valid, "validation_errors": validation_errors,
     }

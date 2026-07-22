@@ -455,15 +455,6 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   font-weight: 600;
 }
 
-/* Primary action — the ONE app accent. */
-.schema-validate-btn {
-  width: 100%;
-  margin-bottom: var(--sp2);
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 600;
-}
 .schema-invalid-count {
   font-size: 12px;
   font-weight: 600;
@@ -639,8 +630,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .schema-list-item:focus-visible,
 .reg-icon-btn:focus-visible,
 .reg-btn-new:focus-visible,
-.reg-empty-cta:focus-visible,
-.schema-validate-btn:focus-visible {
+.reg-empty-cta:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

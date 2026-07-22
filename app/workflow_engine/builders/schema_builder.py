@@ -57,7 +57,6 @@ class SchemaBuilder():
                             local.append(f"schema '{schema_name}' references unknown type '{field_name}'")
                     else:
                         self.G.add_edge(field_name, schema_name)
-
                 if local:
                     spec_errors.setdefault(schema_name, []).extend(local)
 

@@ -78,8 +78,7 @@ type ContractStore = {
   devContracts: ContractCatalogEntry[]; // built-in (read-only) contracts
   schemaCatalog: SchemaCatalog | null; // all dev+user schemas (picker + graph)
   invalidSchemas: string[]; // user schema names that don't build (excluded from picker)
-  invalid: Record<string, string[]>; // Validate all: contract name → errors
-  validating: boolean;
+  invalid: Record<string, string[]>; // contract name → errors, rebuilt on every refresh
 
   selectedId: string | null; // user contract being edited (null when new/dev)
   selectedDev: string | null; // dev contract being viewed read-only
@@ -89,8 +88,8 @@ type ContractStore = {
   loading: boolean;
   error: string | null;
 
+  // Refetch + revalidate contracts, then cascade to nodes (which validate too).
   refresh: () => Promise<void>;
-  validateAll: () => Promise<void>;
   selectNew: () => void;
   selectUser: (id: string) => Promise<void>;
   selectDev: (name: string) => void;
@@ -114,7 +113,6 @@ export const useContractStore = create<ContractStore>((set, get) => ({
   schemaCatalog: null,
   invalidSchemas: [],
   invalid: {},
-  validating: false,
   selectedId: null,
   selectedDev: null,
   editing: null,
@@ -125,29 +123,20 @@ export const useContractStore = create<ContractStore>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [list, catalog, schemaCatalog, schemaValidation] = await Promise.all([
+      const [list, catalog, schemaCatalog, schemaValidation, contractValidation] = await Promise.all([
         listContracts(),
         getContractTypes(),
         getSchemaTypes(),
         validateSchemas(),
+        validateContracts(),
       ]);
       const invalidSchemas = Object.keys(schemaValidation.invalid);
-      set({ list, devContracts: catalog.contracts, schemaCatalog, invalidSchemas, loading: false });
+      set({ list, devContracts: catalog.contracts, schemaCatalog, invalidSchemas, invalid: contractValidation.invalid, loading: false });
     } catch (e) {
       set({ error: toApiError(e).message, loading: false });
     }
-  },
-
-  validateAll: async () => {
-    set({ validating: true });
-    try {
-      const res = await validateContracts();
-      set({ invalid: res.invalid });
-    } catch (e) {
-      set({ error: toApiError(e).message });
-    } finally {
-      set({ validating: false });
-    }
+    // Contracts feed nodes: cascade so the node list + flags rebuild too.
+    await useNodeStore.getState().refresh();
   },
 
   selectNew: () => set({ selectedId: null, selectedDev: null, editing: null, draft: blankDraft(), error: null }),
@@ -198,10 +187,8 @@ export const useContractStore = create<ContractStore>((set, get) => ({
       else invalid[res.name] = res.validation_errors;
       return { invalid };
     });
+    // refresh() cascades to nodes (their contract dropdown + flags rebuild).
     await get().refresh();
-    // Nodes cache the contract catalog (type dropdown, preview graph), so propagate
-    // downstream or the Node studio's contract list stays stale until manual refresh.
-    await useNodeStore.getState().refresh();
     await get().selectUser(res.id);
     return res;
   },
@@ -219,10 +206,8 @@ export const useContractStore = create<ContractStore>((set, get) => ({
         draft: s.selectedId === id ? blankDraft() : s.draft,
       };
     });
+    // A deleted contract strands the nodes bound to it; refresh() cascades to the
+    // node store, dropping it from the dropdown and re-flagging what just broke.
     await get().refresh();
-    // A deleted contract strands the nodes bound to it. Refresh drops it from the
-    // node store's dropdown; validateAll re-flags the nodes that just broke.
-    await useNodeStore.getState().refresh();
-    await useNodeStore.getState().validateAll();
   },
 }));

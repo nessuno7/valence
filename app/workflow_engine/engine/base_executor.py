@@ -26,9 +26,9 @@ with workflow.unsafe.imports_passed_through():
     from ..core.binding import ResourceRef, DEFAULT_S3_REF
     from ..activities.node_runner_input import RunnerInput
     from ..dev.nodes.base import BaseNode
-    from ..nodes.registry import _registry, resolve_type, resolve as dev_resolve
-    from ..contracts.registry import _contract_registry
-    from ..schemas.registry import _schema_registry
+    from ..nodes.registry import registry, resolve_type, resolve as dev_resolve
+    from ..contracts.registry import contract_registry
+    from ..schemas.registry import schema_registry
     from ..builders.schema_builder import SchemaBuilder
 
 # NOTE: no @workflow.defn here — only the concrete subclasses are registered
@@ -99,7 +99,7 @@ class BaseExecutor(ABC):
             is_model, name = SchemaBuilder.is_base_model(spec, [])
             if not is_model:  # scalar / container-of-scalar → nothing to collect
                 return
-            if name in _schema_registry or name in out:
+            if name in schema_registry or name in out:
                 return
             out[name] = self.schemas[name]
             for field_spec in self.schemas[name].values():
@@ -114,10 +114,10 @@ class BaseExecutor(ABC):
     def _node_slice(self, node_def: NodeDef) -> tuple[dict, dict | None, dict]:
         # (node spec, contract def, schema closure) for RunnerInput. Dev nodes and dev
         # contracts ship nothing — node_runner rebuilds them from the static registries.
-        if node_def.type in _registry:
+        if node_def.type in registry:
             return {}, None, {}
         node = self.nodes[node_def.type]
-        if node["contract"] in _contract_registry:
+        if node["contract"] in contract_registry:
             return node, None, {}
         contract_def = self.contracts[node["contract"]]
         return node, contract_def, self._schema_closure(contract_def)

@@ -89,7 +89,7 @@ function detailToDraft(d: NodeDetail): NodeDraft {
     label: d.label ?? "",
     description: d.description ?? "",
     configLabels: recordToRows(d.config_labels),
-    bindings: recordToRows(d.bindings_kinds),
+    bindings: recordToRows(d.binding_kinds),
     code: d.code_submission ?? "",
   };
 }
@@ -107,8 +107,7 @@ type NodeStore = {
   schemaCatalog: SchemaCatalog | null; // all dev+user schemas (preview dependency graph)
   invalidSchemas: string[]; // user schema names that don't build (flagged red in preview)
   contractStructure: ContractStructure | null; // resolved structure of draft.contract
-  invalid: Record<string, string[]>; // Validate all: node name → errors
-  validating: boolean;
+  invalid: Record<string, string[]>; // node name → errors, rebuilt on every refresh
 
   selectedId: string | null; // node being edited (null when new)
   editing: NodeDetail | null; // loaded detail for selectedId (for valid/errors)
@@ -117,8 +116,9 @@ type NodeStore = {
   loading: boolean;
   error: string | null;
 
+  // Refetch everything AND revalidate the node list in one shot. Nodes are the
+  // downstream leaf (schemas → contracts → nodes), so there's nothing to cascade to.
   refresh: () => Promise<void>;
-  validateAll: () => Promise<void>;
   selectNew: () => void;
   selectUser: (id: string) => Promise<void>;
   loadContractStructure: (name: string) => Promise<void>;
@@ -145,7 +145,6 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   invalidSchemas: [],
   contractStructure: null,
   invalid: {},
-  validating: false,
   selectedId: null,
   editing: null,
   draft: blankDraft(),
@@ -155,7 +154,7 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [list, baseTypes, devCatalog, userContracts, contractValidation, schemaCatalog, schemaValidation] =
+      const [list, baseTypes, devCatalog, userContracts, contractValidation, schemaCatalog, schemaValidation, nodeValidation] =
         await Promise.all([
           listNodes(),
           getNodeBaseTypes(),
@@ -164,6 +163,7 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
           validateContracts(),
           getSchemaTypes(),
           validateSchemas(),
+          validateNodes(),
         ]);
       // Offer only contracts that build: every dev contract + user contracts not
       // flagged invalid. A node pointing at a broken contract is itself invalid.
@@ -180,22 +180,11 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
         userContracts,
         schemaCatalog,
         invalidSchemas: Object.keys(schemaValidation.invalid),
+        invalid: nodeValidation.invalid,
         loading: false,
       });
     } catch (e) {
       set({ error: toApiError(e).message, loading: false });
-    }
-  },
-
-  validateAll: async () => {
-    set({ validating: true });
-    try {
-      const res = await validateNodes();
-      set({ invalid: res.invalid });
-    } catch (e) {
-      set({ error: toApiError(e).message });
-    } finally {
-      set({ validating: false });
     }
   },
 
@@ -301,7 +290,7 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
       // description column is NOT NULL server-side, so send "" (never null) when blank.
       description: draft.description.trim(),
       config_labels: Object.keys(configLabels).length ? configLabels : null,
-      bindings_kinds: Object.keys(bindings).length ? bindings : null,
+      binding_kinds: Object.keys(bindings).length ? bindings : null,
       // Send the snippet only when the base type needs one; LLM nodes carry no code.
       code_submission: requiresCode(get().baseTypes, draft.type) ? draft.code : null,
     };

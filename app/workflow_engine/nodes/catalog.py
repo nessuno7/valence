@@ -20,7 +20,7 @@ from app.db.repositories.subgraphs import list_graphs, collection_version
 from app.db.repositories.user_nodes import get_node_dict, collection_node_version
 from app.db.repositories.contracts import collection_contract_version
 from app.db.repositories.schemas import collection_schema_version
-from app.db.session import SessionLocal
+from sqlalchemy.orm import Session
 from ..core.graphs.subgraph_def import SubgraphDef
 from functools import lru_cache
 import hashlib
@@ -214,7 +214,7 @@ def _build_spec_user_node_invalid(name: str, node_def: dict) -> dict:
     }
 
 
-def build_dynamic_catalog(user_id: str) -> dict:
+def build_dynamic_catalog(db: Session, user_id: str) -> dict:
     """User-defined palette — the user's subgraphs and created nodes, rebuilt every
     call so it reflects the current rows (additions, edits, deletes). Lists ALL of
     them regardless of validity: a subgraph saved invalid shows port-less
@@ -222,22 +222,22 @@ def build_dynamic_catalog(user_id: str) -> dict:
     port-less + valid=false. Broken entries are flagged so the frontend can render
     them red; they only hard-fail when a graph that uses them is validated/saved."""
     nodes = []
-    with SessionLocal() as db:
-        for row in list_graphs(db, user_id=user_id):
-            subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping, frontend_fields=row.frontend_fields)
-            nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
+    
+    for row in list_graphs(db, user_id=user_id):
+        subgraph_def = SubgraphDef(nodes=row.nodes, edges=row.edges, resources=row.resources, mapping=row.mapping, frontend_fields=row.frontend_fields)
+        nodes.append(_build_spec_subgraph(subgraph_def, row.id, row.name))
 
-        # A user node's catalog type IS its (unique) name — the same string a graph
-        # references it by. Valid nodes materialize with a built contract, so
-        # _build_spec introspects full ports/config; the rest show port-less, flagged.
-        built = user_nodes(db, user_id)                    # name -> class (valid only)
-        for name, node_def in get_node_dict(db, user_id=user_id).items():
-            if name in built:
-                spec = _build_spec(name, built[name])
-                spec["valid"] = True
-            else:
-                spec = _build_spec_user_node_invalid(name, node_def)
-            nodes.append(spec)
+    # A user node's catalog type IS its (unique) name — the same string a graph
+    # references it by. Valid nodes materialize with a built contract, so
+    # _build_spec introspects full ports/config; the rest show port-less, flagged.
+    built = user_nodes(db, user_id)                    # name -> class (valid only)
+    for name, node_def in get_node_dict(db, user_id=user_id).items():
+        if name in built:
+            spec = _build_spec(name, built[name])
+            spec["valid"] = True
+        else:
+            spec = _build_spec_user_node_invalid(name, node_def)
+        nodes.append(spec)
 
     # Distinct categories in first-appearance order (subgraphs + user-node families).
     categories: list[str] = []
@@ -256,7 +256,7 @@ def _static_catalog_version() -> str:
     return hashlib.md5(blob.encode()).hexdigest()[:8]
 
 
-def catalog_etag(user_id: str) -> str:
+def catalog_etag(db: Session, user_id: str) -> str:
     """Fingerprint of what GET /node-types would return for this user, computed
     WITHOUT rebuilding the dynamic palette: static-code hash + the user's subgraph,
     node, contract and schema collection versions. A user node's palette entry
@@ -264,10 +264,9 @@ def catalog_etag(user_id: str) -> str:
     contract edit that reshapes a node's ports (or flips its validity) must bust the
     ETag too — mirroring the triple the user_nodes materialization cache gates on.
     Unchanged otherwise → the router can 304."""
-    with SessionLocal() as db:
-        sg = collection_version(db, user_id=user_id)
-        node_v = collection_node_version(db, user_id=user_id)
-        contract_v = collection_contract_version(db, user_id=user_id)
-        schema_v = collection_schema_version(db, user_id=user_id)
+    sg = collection_version(db, user_id=user_id)
+    node_v = collection_node_version(db, user_id=user_id)
+    contract_v = collection_contract_version(db, user_id=user_id)
+    schema_v = collection_schema_version(db, user_id=user_id)
     return f'"{_static_catalog_version()}-{sg}-{node_v}-{contract_v}-{schema_v}"'
 

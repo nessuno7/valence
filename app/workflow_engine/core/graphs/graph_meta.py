@@ -51,7 +51,9 @@ class GraphMeta:
                 input_out_loop = True
                 output_out_loop = True
 
-                if issubclass(resolve_user_node(self.graph_def.nodes[nodeid].type, nodes_dict), BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to
+                node_cls = resolve_user_node(self.graph_def.nodes[nodeid].type, nodes_dict)
+                
+                if issubclass(node_cls, BaseLoopNode): # if node is a Loop, chec that there is an edge in the cycle that is connected to
                     if not output_in_loop or output_out_loop:
                         for _, s, data in self.G.out_edges(nodeid, data=True):
                             if data["from_slot"] == "continue":
@@ -71,6 +73,7 @@ class GraphMeta:
 
                     if input_in_loop and output_in_loop and input_out_loop and output_out_loop:
                         break
+                    
             if not input_in_loop or not output_in_loop or not input_out_loop or not output_out_loop:
                 invalid_cycles.append(cycle)
 

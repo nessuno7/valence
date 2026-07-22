@@ -267,7 +267,7 @@ export type NodeDefinitionPayload = {
   label?: string | null;
   description?: string | null;
   config_labels?: Record<string, string> | null; // config field name → nicer label
-  bindings_kinds?: Record<string, string> | null; // binding alias → kind (db/s3/llm)
+  binding_kinds?: Record<string, string> | null; // binding alias → kind (db/s3/llm)
   code_submission?: string | null; // user run() snippet; required unless the base type is LLM
 };
 
@@ -280,7 +280,7 @@ export type NodeDetail = {
   label: string | null;
   description: string | null;
   config_labels: Record<string, string> | null;
-  bindings_kinds: Record<string, string> | null;
+  binding_kinds: Record<string, string> | null;
   code_submission: string | null;
   valid: boolean;
   validation_errors: string[];

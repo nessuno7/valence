@@ -15,8 +15,6 @@ export default function SchemaWorkspace() {
   const loading = useSchemaStore((s) => s.loading);
   const error = useSchemaStore((s) => s.error);
   const invalid = useSchemaStore((s) => s.invalid);
-  const validating = useSchemaStore((s) => s.validating);
-  const validateAll = useSchemaStore((s) => s.validateAll);
   const refresh = useSchemaStore((s) => s.refresh);
 
   // Built-in schemas come from the catalog (category "developer"); they're
@@ -33,8 +31,8 @@ export default function SchemaWorkspace() {
               className={`reg-icon-btn${loading ? " spinning" : ""}`}
               onClick={() => refresh()}
               disabled={loading}
-              title="Refresh list"
-              aria-label="Refresh list"
+              title="Refresh & validate (schemas, contracts, nodes)"
+              aria-label="Refresh & validate"
             >
               <IconRefresh />
             </button>
@@ -44,13 +42,6 @@ export default function SchemaWorkspace() {
             </button>
           </div>
         </div>
-        <button
-          className="schema-validate-btn"
-          onClick={() => validateAll()}
-          disabled={validating}
-        >
-          {validating ? "Validating…" : "Validate all"}
-        </button>
         {Object.keys(invalid).length > 0 && (
           <div className="schema-invalid-count">
             {Object.keys(invalid).length} invalid schema{Object.keys(invalid).length === 1 ? "" : "s"}

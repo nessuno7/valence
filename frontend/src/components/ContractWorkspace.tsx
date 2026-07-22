@@ -11,13 +11,11 @@ export default function ContractWorkspace() {
   const selectedId = useContractStore((s) => s.selectedId);
   const selectedDev = useContractStore((s) => s.selectedDev);
   const invalid = useContractStore((s) => s.invalid);
-  const validating = useContractStore((s) => s.validating);
   const loading = useContractStore((s) => s.loading);
   const error = useContractStore((s) => s.error);
   const selectNew = useContractStore((s) => s.selectNew);
   const selectUser = useContractStore((s) => s.selectUser);
   const selectDev = useContractStore((s) => s.selectDev);
-  const validateAll = useContractStore((s) => s.validateAll);
   const refresh = useContractStore((s) => s.refresh);
 
   const invalidCount = Object.keys(invalid).length;
@@ -32,8 +30,8 @@ export default function ContractWorkspace() {
               className={`reg-icon-btn${loading ? " spinning" : ""}`}
               onClick={() => refresh()}
               disabled={loading}
-              title="Refresh list"
-              aria-label="Refresh list"
+              title="Refresh & validate (contracts, nodes)"
+              aria-label="Refresh & validate"
             >
               <IconRefresh />
             </button>
@@ -43,9 +41,6 @@ export default function ContractWorkspace() {
             </button>
           </div>
         </div>
-        <button className="schema-validate-btn" onClick={() => validateAll()} disabled={validating}>
-          {validating ? "Validating…" : "Validate all"}
-        </button>
         {invalidCount > 0 && (
           <div className="schema-invalid-count">
             {invalidCount} invalid contract{invalidCount === 1 ? "" : "s"}

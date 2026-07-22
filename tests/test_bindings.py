@@ -26,7 +26,7 @@ from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.bindings.registry import ref_exists, resolve_binding
 from app.workflow_engine.bindings import db as db_binding
 from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err
-from app.workflow_engine.nodes.registry import _registry
+from app.workflow_engine.nodes.registry import registry
 from app.workflow_engine.nodes.registry import resolve
 from tests.helpers import no_subgraph_lookup, all_refs_valid
 
@@ -147,7 +147,7 @@ def test_get_engine_caches_one_per_conn_id(monkeypatch):
 def _sink_binding_errors(db, ref: ResourceRef) -> list[str]:
     """Validate a minimal t1→sink graph whose sink carries `ref` under alias 'x';
     return the flat error list."""
-    b = GraphBuilder(no_subgraph_lookup, partial(ref_exists, user_id=USER, db=db), _registry)
+    b = GraphBuilder(no_subgraph_lookup, partial(ref_exists, user_id=USER, db=db), registry)
     b._nodes = {
         "t1": NodeDef(id="t1", type="v1_trigger_1"),
         "sink": NodeDef(id="sink", type="v1_sink", bindings={"x": ref}),
@@ -196,7 +196,7 @@ def _graph_errors(b: GraphBuilder) -> list[str]:
 def _file_graph(**bindings) -> GraphBuilder:
     """A minimal file_trigger → file_head_sink graph. `bindings` seeds b._bindings,
     mirroring how the API seeds the graph store pool."""
-    b = GraphBuilder(no_subgraph_lookup, all_refs_valid, _registry)
+    b = GraphBuilder(no_subgraph_lookup, all_refs_valid, registry)
     b._nodes = {
         "t": NodeDef(id="t", type="v1_file_trigger"),
         "sink": NodeDef(id="sink", type="v1_file_head_sink"),
@@ -235,7 +235,7 @@ def test_subgraph_overriding_store_warns():
     )
     lookup = lambda sid: child if sid == "child-id" else None
 
-    b = GraphBuilder(lookup, all_refs_valid, _registry).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
+    b = GraphBuilder(lookup, all_refs_valid, registry).add_node("sg", "base_subgraph", config={"subgraph_id": "child-id"})
     b._bindings = default_binding_pool({})                 # parent store = platform default
     b.validate_with_errors()
     assert any("overrides inherited 'store'" in w for w in b._warnings), b._warnings

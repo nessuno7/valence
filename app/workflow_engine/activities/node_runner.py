@@ -11,7 +11,7 @@ with workflow.unsafe.imports_passed_through():
     from ..core.node import NodeDef
     from ..dev.nodes.core.loop import BaseLoopNode
     from .node_runner_input import RunnerInput
-    from ..nodes.registry import _registry, resolve as dev_resolve
+    from ..nodes.registry import registry, resolve as dev_resolve
     from ..nodes.materialize import build_node
 
 @activity.defn
@@ -24,7 +24,7 @@ async def node_runner(payload: RunnerInput): #input dict should have already bee
     # Dev nodes resolve to their canonical registered class; user nodes are rebuilt
     # from the frozen per-node spec (type + contract + schema closure) shipped in the
     # payload — never the DB, so the run stays pinned to its start-time snapshot.
-    is_dev = payload.node_def.type in _registry
+    is_dev = payload.node_def.type in registry
     if is_dev:
         node_class = dev_resolve(payload.node_def.type)
     else:

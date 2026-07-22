@@ -24,13 +24,13 @@ from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
-from app.workflow_engine.nodes.materialize import build_nodes_dict, get_node_dict
+from app.workflow_engine.nodes.materialize import build_nodes_dict, get_node_dict, UnknownNodeTypeError
 from app.db.repositories.contracts import get_contract_by_name
 from app.db.repositories.schemas import get_schema_by_name
 from app.workflow_engine.builders.schema_builder import SchemaBuilder as Sb
-from app.workflow_engine.schemas.registry import _schema_registry
-from app.workflow_engine.contracts.registry import _contract_registry
-from app.workflow_engine.nodes.registry import _registry
+from app.workflow_engine.schemas.registry import schema_registry
+from app.workflow_engine.contracts.registry import contract_registry
+from app.workflow_engine.nodes.registry import registry
 
 
 
@@ -169,7 +169,7 @@ def recursive_schema(db, user_id, schema_name, def_schemas):
     is_model, schema_name = Sb.is_base_model(spec=schema_name, errors=[])
     if not is_model: # scalar / container-of-scalar → nothing to collect
         return
-    if schema_name in _schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
+    if schema_name in schema_registry or schema_name in def_schemas: # dev schema, or already collected (also breaks cycles)
         return
     def_schema =  get_schema_by_name(db, user_id=user_id, name=schema_name)
     if def_schema is None:
@@ -225,6 +225,8 @@ async def start_run(
                 )
             except SeedError as e:
                 errors.append(str(e))
+            except UnknownNodeTypeError as e:
+                raise HTTPException(status_code=422, detail=f"Unknown node type: '{e}'")
 
             # Seed every (transitively-nested) subgraph up front, so file/folder/cloud-sink
             # nodes inside subgraphs get their config injected before the run starts — the
@@ -241,6 +243,8 @@ async def start_run(
                     )
                 except SeedError as e:
                     errors.append(str(e))
+                except UnknownNodeTypeError as e:
+                    raise HTTPException(status_code=422, detail=f"Unknown node type: '{e}'")
 
     if errors:
         raise HTTPException(status_code=422, detail={"error": "Graph structure is invalid", "validation_errors": errors})
@@ -252,7 +256,7 @@ async def start_run(
     def_schemas: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
     
     for node_name in nodes_dict:
-        if node_name in _registry:
+        if node_name in registry:
             continue
         contract_name = node_dict[node_name]["contract"]
         def_nodes[node_name] = {
@@ -262,7 +266,7 @@ async def start_run(
             "binding_kinds": node_dict[node_name]["binding_kinds"]
         }
 
-        if contract_name in _contract_registry:
+        if contract_name in contract_registry:
             continue
         def_contract = get_contract_by_name(db=db, user_id=MOCK_USER_ID, name=contract_name)
         def_contracts[contract_name] = {"input_ports": def_contract.input_ports, "output_slots": def_contract.output_slots, "config_schema": def_contract.config_schema}

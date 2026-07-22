@@ -183,7 +183,7 @@ class NodeUserDefinition(Base):
     label: Mapped[str | None] = mapped_column(String)
     description: Mapped[str | None] = mapped_column(String)  # if user doesn't want to describe then don't
     config_labels: Mapped[dict | None] = mapped_column(JSON)  # nullable when there is no config field
-    bindings_kinds: Mapped[dict | None] = mapped_column(JSON)  # when no bindigns needed
+    binding_kinds: Mapped[dict | None] = mapped_column(JSON)  # when no bindings needed
     code_submission: Mapped[str | None] = mapped_column(String)  # user snippet; null for LLM nodes (requires_code=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

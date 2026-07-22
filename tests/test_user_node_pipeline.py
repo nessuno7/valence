@@ -212,7 +212,7 @@ def _build_branch_stack(c) -> tuple[str, str, str, str, str]:
     trg_n, llm_n, conv_n, dec_n, sink_n = _u("str_trigger"), _u("word_letter_llm"), _u("len_gt3"), _u("count_decision"), _u("count_sink")
     assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": LLM_TRIGGER_CODE})["valid"]
     # LLM family takes no code; it needs an "llm" binding to reach a provider.
-    assert _post(c, "/nodes/", {"name": llm_n,  "type": "Llm",       "contract": llm_c,  "bindings_kinds": {"llm": "llm"}})["valid"]
+    assert _post(c, "/nodes/", {"name": llm_n,  "type": "Llm",       "contract": llm_c,  "binding_kinds": {"llm": "llm"}})["valid"]
     assert _post(c, "/nodes/", {"name": conv_n, "type": "Processor", "contract": conv_c, "code_submission": LEN_GT3_CODE})["valid"]
     assert _post(c, "/nodes/", {"name": dec_n,  "type": "UserInput", "contract": dec_c,  "code_submission": DECISION_CODE})["valid"]
     assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": COUNT_SINK_CODE})["valid"]

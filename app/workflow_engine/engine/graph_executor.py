@@ -22,7 +22,7 @@ with workflow.unsafe.imports_passed_through():
     from .base_executor import BaseExecutor
     from .input_class.executor_input import BaseExecutorInput
     from ..activities.node_runner_input import RunnerInput
-    from ..nodes.registry import _registry
+    from ..nodes.registry import registry
     from ..nodes.materialize import build_node
 
 
@@ -77,7 +77,7 @@ class GraphExecutor(BaseExecutor):
         # contract/schemas are just names — materialize them the same way node_runner
         # does (build_node) so .contract.config_schema is a real, validatable model.
         node_spec, contract_slice, schema_slice = self._node_slice(node_def)
-        if node_def.type in _registry:
+        if node_def.type in registry:
             schema = self.resolve(node_def.type).contract.config_schema
         else:
             schema = build_node(node_def.type, node_spec, contract_slice, schema_slice).contract.config_schema
@@ -128,7 +128,7 @@ class GraphExecutor(BaseExecutor):
         # otherwise a subgraph input would allow MAX_ATTEMPTS² tries). Once a valid
         # config is collected we signal it back down to the child.
 
-        if node_def.type in _registry:
+        if node_def.type in registry:
             schema = self.resolve(node_def.type).contract.config_schema
         else:
             # User node: materialize the frozen spec (build_node, as in node_runner)
@@ -180,7 +180,7 @@ class GraphExecutor(BaseExecutor):
             elif issubclass(self.resolve(node_def.type), SubgraphReferenceNode):
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
-                if node_def.type in _registry:
+                if node_def.type in registry:
                     self._required_ports[node_id] = set(self.resolve(node_def.type).contract.input_ports.keys())
                 else:
                     self._required_ports[node_id] = set(self.contracts[self.nodes[node_def.type]["contract"]]["input_ports"].keys())

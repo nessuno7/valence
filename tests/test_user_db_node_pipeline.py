@@ -101,7 +101,7 @@ def test_user_db_node_pipeline_runs_to_completion(c):
                                 "code_submission": TRIGGER_CODE})["valid"]
     # Database node: one 'db' binding (alias "sales") + its query/mapping code.
     assert _post(c, "/nodes/", {"name": db_n, "type": "Database", "contract": db_c,
-                                "bindings_kinds": {"sales": "db"}, "code_submission": DB_CODE})["valid"]
+                                "binding_kinds": {"sales": "db"}, "code_submission": DB_CODE})["valid"]
     assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
                                 "code_submission": SINK_CODE})["valid"]
 

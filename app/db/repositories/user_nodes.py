@@ -38,7 +38,7 @@ def get_node_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name,
         "label": row.label,
         "description": row.description,
         "config_labels": row.config_labels,
-        "binding_kinds": row.bindings_kinds,
+        "binding_kinds": row.binding_kinds,
         "code_submission": row.code_submission,
     } for row in rows}
 

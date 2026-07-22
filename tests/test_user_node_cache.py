@@ -52,8 +52,8 @@ def test_user_nodes_cache_invalidation(monkeypatch):
     monkeypatch.setattr(mat, "build_nodes", spy_build)
 
     uid = "node_cache_test_user"
-    mat._user_node_cache.pop(uid, None)
-    mat._node_cache_version.pop(uid, None)
+    mat.user_node_cache.pop(uid, None)
+    mat.node_cache_version.pop(uid, None)
 
     first = mat.user_nodes(db, uid)
     assert builds == [uid]                       # built once

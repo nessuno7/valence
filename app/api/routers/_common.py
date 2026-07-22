@@ -4,7 +4,7 @@ from pydantic import BaseModel, field_validator
 
 from app.workflow_engine.core.node import NodeDef
 from app.workflow_engine.core.edge import EdgeDef
-from app.workflow_engine.nodes.materialize import resolve_user_node
+from app.workflow_engine.nodes.materialize import resolve_user_node, UnknownNodeTypeError
 from app.workflow_engine.core.binding import ResourceRef
 
 
@@ -41,4 +41,7 @@ def reject_dot(value: str, label: str) -> str:
 def validate_node_types(nodes: dict[str, NodeDef], user_nodes_dict: dict):
     """422 if any node references a type that isn't in the registry."""
     for node_def in nodes.values():
-        resolve_user_node(node_def.type, user_nodes_dict)
+        try:
+            resolve_user_node(node_def.type, user_nodes_dict)
+        except UnknownNodeTypeError:
+            raise HTTPException(status_code=422, detail=f"Unknown node type: '{node_def.type}'")

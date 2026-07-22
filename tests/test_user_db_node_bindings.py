@@ -135,7 +135,7 @@ def test_single_binding_alias_resolves(c, conn_ids):
     # class; if it dropped them, self.binding_kinds == {} and the alias check fails loudly.
     node = _post(c, "/nodes/", {"name": _u("inv_bind_query"), "type": "Database",
                                 "contract": common["db_c"],
-                                "bindings_kinds": {"inventory": "db"},
+                                "binding_kinds": {"inventory": "db"},
                                 "code_submission": DB_CODE_INVENTORY})
     assert node["valid"] is True
 

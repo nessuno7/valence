@@ -7,8 +7,8 @@ from functools import lru_cache
 import hashlib
 import json
 
+from sqlalchemy.orm import Session
 from .registry import all_schemas, SCALARS, CONTAINERS
-from app.db.session import SessionLocal
 from app.db.repositories.schemas import list_all_schemas, collection_schema_version
 from app.workflow_engine.nodes.catalog import _fields_of  # reuse: BaseModel -> [{name,type}]
 
@@ -54,11 +54,10 @@ def build_static_schema_catalog() -> dict:
     }
 
 
-def build_dynamic_schema_catalog(user_id: str) -> dict:
+def build_dynamic_schema_catalog(db: Session, user_id: str) -> dict:
     """The user's saved schemas — rebuilt every call so it reflects the current
     rows (additions, edits, deletes)."""
-    with SessionLocal() as db:
-        schemas = [_build_user_spec(r.name, r.fields) for r in list_all_schemas(db, user_id=user_id)]
+    schemas = [_build_user_spec(r.name, r.fields) for r in list_all_schemas(db, user_id=user_id)]
     return {"categories": ["user"] if schemas else [], "schemas": schemas}
 
 
@@ -70,10 +69,9 @@ def _static_schema_catalog_version() -> str:
     return hashlib.md5(blob.encode()).hexdigest()[:8]
 
 
-def schema_catalog_etag(user_id: str) -> str:
+def schema_catalog_etag(db: Session, user_id: str) -> str:
     """Fingerprint of what GET /schema-types would return for this user, computed
     WITHOUT rebuilding the dynamic catalog: static-code hash + the user's schema
     (count, last-modified). Lets the router 304 when nothing changed."""
-    with SessionLocal() as db:
-        count, last = collection_schema_version(db, user_id=user_id)
+    count, last = collection_schema_version(db, user_id=user_id)
     return f'"{_static_schema_catalog_version()}-{count}-{last.isoformat() if last else 0}"'

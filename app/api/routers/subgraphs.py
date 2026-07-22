@@ -15,7 +15,7 @@ from app.workflow_engine.builders.file_seeding import seed_graph
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
-from app.workflow_engine.nodes.materialize import build_nodes_dict
+from app.workflow_engine.nodes.materialize import build_nodes_dict, UnknownNodeTypeError
 from app.workflow_engine.nodes.catalog import _fields_of
 router = APIRouter(prefix="/subgraphs", tags=["graphs"])
 
@@ -50,14 +50,17 @@ def _file_warnings(graph_def: SubgraphDef, db: Session, *, graph_id: str, user_i
 
     # Check readiness against the graph's own store (default or the user's override).
     store = get_graph_store(graph_def.resources, MOCK_USER_ID)
-    warnings: list[str] = seed_graph(
-                            db=db,
-                            client=store,
-                            graph_def=graph_def,
-                            graph_id=graph_id,
-                            user_id=MOCK_USER_ID,   
-                            warning=True
-                        )
+    try:
+        warnings: list[str] = seed_graph(
+                                db=db,
+                                client=store,
+                                graph_def=graph_def,
+                                graph_id=graph_id,
+                                user_id=MOCK_USER_ID,
+                                warning=True
+                            )
+    except UnknownNodeTypeError as e:
+        raise HTTPException(status_code=422, detail=f"Unknown node type: '{e}'")
     return warnings
 
 

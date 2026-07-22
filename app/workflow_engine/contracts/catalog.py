@@ -2,9 +2,6 @@
 consumed by the frontend (GET /contract-types). Mirrors the schema catalog
 (schemas/catalog.py) and the node catalog (nodes/catalog/catalog.py): a cached
 static catalog of the dev-registered contracts plus a cheap ETag for conditional GETs.
-
-Dev contracts are fixed at import time (no per-user DB rows, unlike schemas/nodes),
-so there's no dynamic half — the static catalog is the whole payload.
 """
 from functools import lru_cache
 import hashlib
