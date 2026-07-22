@@ -65,7 +65,6 @@ class BaseExecutor(ABC):
         #SUBGRAPHS
         self._subgraph_node_ids: set[str] = set()
         self._required_ports: dict[str, set[str]] = {}
-        # self._previous_subgraphs: dict[str, SubgraphDef] = {} # now repalce with subgraph_dcit, fully populated before startup
         self._subgraphs_dict: dict[str, SubgraphDef] = {}
         self._child_handles: dict[str, ChildWorkflowHandle] = {}  # node_id -> child handle,
         self._child_tasks: set[asyncio.Task] = set()  # tasks that are children, not activities

@@ -139,19 +139,28 @@ class BaseNode(ABC):
         Base returns nothing; families override. Mirrors catalog_extra()."""
         return []
     
-    def collect_and_swap(self, v, files: list[str, FileRef]):
-    # returns a JSON-safe copy; FileRefs -> {"__feather__": name}, collecting (name, ref)
+    def collect_and_swap(self, v, files: list, *, as_feather: bool):
+        """JSON-safe copy of v with every FileRef swapped out, collecting the refs in `files`.
+
+        as_feather=True (sandbox): FileRef -> {"__feather__": name} marker; `files` gets
+            (name, ref) tuples so upload_user_code_resources writes each as a feather.
+        as_feather=False (llm): FileRef -> its filename (so the model sees which file is
+            which); `files` gets the bare FileRefs for separate byte download."""
         if isinstance(v, FileRef):
-            name = f"data_{len(files)}.feather"
-            files.append((name, v))
-            return {"__feather__": name}
+            if as_feather:
+                name = f"data_{len(files)}.feather"
+                files.append((name, v))
+                return {"__feather__": name}
+            files.append(v)
+            return v.filename
         if isinstance(v, BaseModel):                 # FolderRef (Collection[FileRef]) lands here → recurses .items
-            return {k: self.collect_and_swap(x, files) for k, x in v}   # pydantic v2 model iter yields (field, value)
+            return {k: self.collect_and_swap(x, files, as_feather=as_feather) for k, x in v}   # pydantic v2 model iter yields (field, value)
         if isinstance(v, list):
-            return [self.collect_and_swap(x, files) for x in v]
+            return [self.collect_and_swap(x, files, as_feather=as_feather) for x in v]
         if isinstance(v, dict):
-            return {k: self.collect_and_swap(x, files) for k, x in v.items()}
+            return {k: self.collect_and_swap(x, files, as_feather=as_feather) for k, x in v.items()}
         return v
+
 
     def swap_back(self, v, out_dir: Path, store, key_prefix: str):
         """Inverse of collect_and_swap, host-side: output feather markers
@@ -178,8 +187,8 @@ class BaseNode(ABC):
         return v
 
     def upload_user_code_resources(self,
-            files: list[str, FileRef], code_submission: str, payload: dict,
-            in_dir: str, out_dir:str, code_dir:str):
+            files: list[tuple[str, FileRef]], code_submission: str, payload: dict,
+            in_dir: Path, out_dir: Path, code_dir: Path):
         
         for d in (in_dir, out_dir, code_dir):
             d.mkdir(parents=True)
@@ -210,9 +219,9 @@ class BaseNode(ABC):
         in_dir, out_dir, code_dir = job / "input", job / "output", job / "code"
         
         files = []
-        sandbox_inputs = self.collect_and_swap(self.parse_inputs(inputs), files) if inputs else {}   # per port
+        sandbox_inputs = self.collect_and_swap(self.parse_inputs(inputs), files, as_feather=True) if inputs else {}   # per port
 
-        sandbox_configs = self.collect_and_swap(self.parse_config(configs), files) if configs else {}
+        sandbox_configs = self.collect_and_swap(self.parse_config(configs), files, as_feather=True) if configs else {}
         
         payload = {"inputs": sandbox_inputs, "configs": sandbox_configs}
         if run_count is not None:

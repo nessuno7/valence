@@ -1,16 +1,3 @@
-'''
-Final strucutre should loook like this
-
-@activity.defn
-async def run_node_activity(payload.node_def: NodeDef, input: dict) -> dict:
-    node_type = Nodedef.type
-    config    = node_def.config
-
-    node_class = resolve(node_type)       # look up from registry
-    node       = node_class()
-    return await node.execute(inputs, config)
-'''
-
 import asyncio
 import inspect
 

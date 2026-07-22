@@ -263,13 +263,11 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-# Ordered, 1-indexed list of test files. `sort` gives stable alphabetical numbering
-# (1=test_bindings, 2=test_cloud_bindings, 3=test_contracts_api, …) and auto-picks up
-# new tests/test_*.py files, so the numbering never needs hand-maintaining.
+# List of test files, auto-picked up from tests/test_*.py so new files just work.
 VENV_TESTS := $(sort $(wildcard tests/test_*.py))
 
-# Let `venv-test` take a positional numeric arg (single `4` or range `1-4`) without Make
-# treating it as an unknown target: register the extra goal as a no-op rule.
+# Let `venv-test` take one or more test file names (e.g. `venv-test test_user_map_pipeline`)
+# without Make treating them as unknown targets: register the extra goals as no-op rules.
 ifeq (venv-test,$(firstword $(MAKECMDGOALS)))
   VENV_TEST_ARG := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   ifneq ($(VENV_TEST_ARG),)
@@ -277,27 +275,28 @@ ifeq (venv-test,$(firstword $(MAKECMDGOALS)))
   endif
 endif
 
-venv-test-ls: ## List the numbered test files (indexes usable with `venv-test N` / `venv-test A-B`)
-	@i=1; for f in $(VENV_TESTS); do printf "  %2d  %s\n" $$i "$$f"; i=$$((i+1)); done
+venv-test-ls: ## List the available test files (names usable with `venv-test <name>`)
+	@for f in $(VENV_TESTS); do b=$${f##*/}; printf "  %s\n" "$${b%.py}"; done
 
-venv-test: ## Run pytest inside .venv. Args: none=all, N=just test N, A-B=tests A..B (see venv-test-ls)
+venv-test: ## Run pytest inside .venv. Args: none=all, or one or more test file names (e.g. `venv-test test_user_map_pipeline`)
 	@echo "→ resetting app DB before tests (wipes graphs, schemas, contracts… but KEEPS seeded bindings)"
 	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database(preserve=('database_connections', 'cloud_service', 'langfuse_project'))"
 	@files="$(VENV_TESTS)"; \
-	arg="$(strip $(VENV_TEST_ARG))"; \
-	if [ -z "$$arg" ]; then \
+	args="$(strip $(VENV_TEST_ARG))"; \
+	if [ -z "$$args" ]; then \
 	  sel="$$files"; \
 	else \
-	  case "$$arg" in \
-	    *-*) lo=$${arg%-*}; hi=$${arg#*-} ;; \
-	    *)   lo=$$arg; hi=$$arg ;; \
-	  esac; \
-	  sel=""; i=1; \
-	  for f in $$files; do \
-	    if [ $$i -ge $$lo ] && [ $$i -le $$hi ]; then sel="$$sel $$f"; fi; \
-	    i=$$((i+1)); \
+	  sel=""; \
+	  for a in $$args; do \
+	    a=$${a##*/}; a=$${a%.py}; \
+	    match=""; \
+	    for f in $$files; do \
+	      b=$${f##*/}; b=$${b%.py}; \
+	      if [ "$$b" = "$$a" ]; then match="$$f"; break; fi; \
+	    done; \
+	    [ -n "$$match" ] || { echo "No test file matches '$$a' (see: make venv-test-ls)"; exit 1; }; \
+	    sel="$$sel $$match"; \
 	  done; \
-	  [ -n "$$sel" ] || { echo "No tests match '$$arg' (see: make venv-test-ls)"; exit 1; }; \
 	fi; \
 	echo "→ running:$$sel"; \
 	$(VENV_PYTEST) $$sel -v

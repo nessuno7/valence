@@ -76,21 +76,20 @@ def _humanize(field_name: str) -> str:
     return field_name.replace("_", " ").capitalize()
 
 
-def _config_fields(cls) -> list[dict]:
+def _config_fields(schema, labels = None) -> list[dict]:
     """Default config form fields, derived from the contract's config_schema.
     Families that take no user config (file upload, server-seeded sinks) blank
     this out via their catalog_extra() override."""
-    schema = cls.contract.config_schema
+    
     if schema is None:
         return []
-    labels = getattr(cls, "config_labels", {}) or {}
     fields: list[dict] = []
     for fname, info in schema.model_fields.items():
         ann = info.annotation
         field = {
             "kind": _config_kind(ann),
             "name": fname,
-            "label": labels.get(fname, _humanize(fname)),
+            "label": labels.get(fname, _humanize(fname)) if labels is not None else _humanize(fname),
         }
         # Enum-typed fields render as a dropdown: emit kind "select" + the choices.
         if isinstance(ann, type) and issubclass(ann, enum.Enum):
@@ -117,6 +116,9 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         for slot, model in contract.output_slots.items()
     ]
 
+    schema = cls.contract.config_schema
+    labels = getattr(cls, "config_labels", {}) or {}
+    
     spec = {
         "type": type_name,
         "category": getattr(cls, "category", "other"),
@@ -125,7 +127,7 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         "description": getattr(cls, "description", ""),
         "inputs": inputs,
         "outputs": outputs,
-        "configFields": _config_fields(cls),
+        "configFields": _config_fields(schema, labels),
         # Named binding slots (alias -> kind) the node accepts; {} ⇒ no binding picker.
         "bindings": dict(getattr(cls, "binding_kinds", {})),
     }

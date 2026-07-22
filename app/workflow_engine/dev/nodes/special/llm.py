@@ -3,8 +3,6 @@ from ....nodes.registry import register_node, register_type
 from ...common_contracts import v1_llm_cntr
 from ....core.contract import NodeContract
 from ....core.binding import DEFAULT_LANGFUSE_REF
-from ....dev.file_schema import FileRef
-from pydantic import BaseModel
 
 @register_type("Llm")
 class BaseLlmNode(BaseProcessorNode):
@@ -26,21 +24,7 @@ class BaseLlmNode(BaseProcessorNode):
             errors.append(f"LLM node must declare a '{DEFAULT_LANGFUSE_REF.kind}' binding to reach a provider")
 
         return errors
-    
-    def collect_files(self, v, files: list):
-        """JSON-safe copy with each FileRef replaced by its filename (so the model sees
-        which file is which), collecting the refs for separate byte download."""
-        if isinstance(v, FileRef):
-            files.append(v)
-            return v.filename                     # ← seeded with the file name
-        if isinstance(v, BaseModel):
-            return {k: self.collect_files(x, files) for k, x in v}
-        if isinstance(v, list):
-            return [self.collect_files(x, files) for x in v]
-        if isinstance(v, dict):
-            return {k: self.collect_files(x, files) for k, x in v.items()}
-        return v
-    
+
     async def _run_agent(self, agent, content):
         from temporalio.exceptions import ApplicationError
         from pydantic_ai.exceptions import ModelHTTPError
@@ -64,8 +48,7 @@ class BaseLlmNode(BaseProcessorNode):
                 ) from e
             raise
 
-    async def execute(self, inputs: dict, configs: dict, code_submission:str = None):
-        # code_output = self.user_node_helper(inputs, configs, code_submission)
+    async def execute(self, inputs: dict, configs: dict, code_submission: str | None = None):  # code_submission unused; present only to absorb node_runner's kwarg
         from pydantic_ai import BinaryContent
         import asyncio
         import json
@@ -80,14 +63,13 @@ class BaseLlmNode(BaseProcessorNode):
         store = self.get_resources("store")
 
         files = []
-        dicts = {port: self.collect_files(m, files) for port, m in parsed_inputs.items()}
+        dicts = {port: self.collect_and_swap(m, files, as_feather=False) for port, m in parsed_inputs.items()}
         content = [json.dumps(dicts)]
         for ref in files:
             content.append(f"{ref.filename}:")
             raw = await asyncio.to_thread(store.download, ref.key)   # blocking boto3 off the event loop
             content.append(BinaryContent(data=raw, media_type=ref.content_type))
 
-        # save all the files modified by code to 
         result = await self._run_agent(agent=agent, content=content)
 
         out = {}
@@ -103,7 +85,7 @@ class v1LlmProcessor1(BaseLlmNode):
     description = "Fixes grammar mistakes"
 
     async def execute(self, inputs, configs):
-        parsed_configs = self.parse_config(configs)      # LllmModelConfig(model, prompt)
+        parsed_configs = self.parse_config(configs)      # LlmModelConfig(model, prompt)
         model_id = parsed_configs.model
         prompt = parsed_configs.prompt                   # system prompt now lives in config
 

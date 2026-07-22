@@ -11,8 +11,6 @@ from app.workflow_engine.dev.nodes.base import BaseNode
 class OkGraph(Ok):
     subgraphs: dict[str, SubgraphDef]
     all_nodes: dict[str, type[BaseNode]]
-    # contracts_def: dict[str, dict[str, ]] # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
-    # schema_def: dict[str, dict] 
 
 class GraphBuilder(BaseBuilder):
     def __init__(self, func, ref_check_func, user_nodes_dict):

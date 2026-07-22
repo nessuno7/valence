@@ -1,4 +1,3 @@
-# TODO: might delete file later
 from ..schemas.registry import SCALARS, CONTAINERS
 import networkx as nx
 from .graphs.base_builder import Ok, Err
@@ -69,7 +68,6 @@ class SchemaBuilder():
             for schema_name, fields_list in missing_ref_dict.items():
                 if schema_name in ancestors:
                     errors.append(f"schema '{schema_name}' references unknown type(s): {', '.join(fields_list)}")
-
             for schema_name, msgs in spec_errors.items():
                 if schema_name in ancestors:
                     errors.extend(msgs)
@@ -78,19 +76,6 @@ class SchemaBuilder():
                 errors.extend(msgs)
         return errors
 
-    def validate_schemas(self):
-        errors = self.populate_digraph()
-        cycles = [list(c) for c in nx.simple_cycles(self.G)] # expontential soonly sue whenuser wants to check ALL errors
-        
-        if not cycles:
-            if errors:
-                return Err(errors=errors)
-            else:
-                return Ok()
-        else:
-            errors.extend(f"circular reference: {' → '.join(cycle + cycle[:1])}" for cycle in cycles)
-            return Err(errors=errors)
-        
     def cycle_through(self, name) -> str | None:
         if self.G.has_edge(name, name):           # self-reference
             return f"schema '{name}' references itself"
@@ -172,9 +157,4 @@ class SchemaBuilder():
         broken = self.collect_broken()
         valid = {k for k in self.schemas_dict if k not in broken}
         return list(nx.topological_sort(self.G.subgraph(valid))), list(broken)
-
-
-    def get_declaration_order(self) -> list[str]: # Raises NetworkXUnfeasible if the graph has cycles.
-        return list(nx.topological_sort(self.G))
-        
 

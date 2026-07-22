@@ -7,36 +7,13 @@ Dev contracts are fixed at import time (no per-user DB rows, unlike schemas/node
 so there's no dynamic half — the static catalog is the whole payload.
 """
 from functools import lru_cache
-import enum
 import hashlib
 import json
-
-from pydantic_core import PydanticUndefined
 
 from .registry import all_contracts
 # reuse the node catalog's renderers: a NodeContract carries the same
 # input_ports/output_slots/config_schema shape a node's cls.contract does.
-from ..nodes.catalog import _fields_of, _config_kind, _humanize
-
-
-def _config_fields_of(schema) -> list[dict]:
-    """Config form fields from a contract's config_schema. Mirrors
-    nodes/catalog/catalog.py::_config_fields but takes the schema directly — a
-    standalone dev contract has no owning node class / config_labels."""
-    if schema is None:
-        return []
-    fields: list[dict] = []
-    for fname, info in schema.model_fields.items():
-        ann = info.annotation
-        field = {"kind": _config_kind(ann), "name": fname, "label": _humanize(fname)}
-        # Enum-typed fields render as a dropdown: emit kind "select" + the choices.
-        if isinstance(ann, type) and issubclass(ann, enum.Enum):
-            field["kind"] = "select"
-            field["options"] = [e.value for e in ann]
-        if info.default is not PydanticUndefined:
-            field["default"] = info.default.value if isinstance(info.default, enum.Enum) else info.default
-        fields.append(field)
-    return fields
+from ..nodes.catalog import _fields_of, _config_fields
 
 
 def _build_spec(name: str, contract) -> dict:
@@ -49,7 +26,7 @@ def _build_spec(name: str, contract) -> dict:
         "inputs": [{"name": port, "schema": model.__name__, "fields": _fields_of(model)} for port, model in contract.input_ports.items()],
         "outputs": [{"name": slot, "schema": model.__name__, "fields": _fields_of(model)} for slot, model in contract.output_slots.items()],
         "config_schema": contract.config_schema.__name__ if contract.config_schema else None,
-        "configFields": _config_fields_of(contract.config_schema),
+        "configFields": _config_fields(contract.config_schema),
     }
 
 

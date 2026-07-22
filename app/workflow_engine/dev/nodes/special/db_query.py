@@ -38,6 +38,23 @@ class BaseDbQueryNode(BaseNode):
     means adding "sales" in ALL FOUR places above; renaming one without the others
     silently resolves the wrong binding or raises KeyError at run time. Nothing
     enforces the lockstep — it's a convention the node author must keep.
+
+    PARAM-CODE CONTRACT (`execute`). The user snippet returns a dict:
+      - "alias": the db binding alias to run against; must match the single declared
+        'db' binding (check_structure enforces exactly one).
+      - "params": {bindparam_name: "port.nested.field"} — a dotted path into the
+        inputs for each `:bindparam` in the query; every path must resolve.
+      - "output": {"type": one of base | list[base] | BaseModel | Collection,
+        "field": <name>}. `field` is REQUIRED for base/list[base] (names the emitted
+        field) and ignored for BaseModel/Collection (the row(s) ARE the schema;
+        Collection is emitted under "items").
+
+    OPEN QUESTION: behaviour when the query returns no value is only partly defined
+    (BaseModel raises on no rows; base/list[base] pass through scalar()/scalars()).
+
+    TODO(frontend): surface/enforce these constraints in the editor so a user can't
+    build a node that only fails at run time — everything above is validated
+    server-side, but the UI should guide before submission.
     """
     category = "db"
     color = "#0d9488"
@@ -91,53 +108,6 @@ class BaseDbQueryNode(BaseNode):
         import asyncio
         from sqlalchemy import text
 
-        # TODO(frontend): surface/enforce these constraints in the UI so users can't
-        # build a node that only fails at run time. Everything below is validated
-        # server-side; the editor should guide the user *before* submission.
-        #
-        #   1. Exactly one 'db' binding per Database node (check_structure). The UI
-        #      must not let the user attach zero or multiple 'db' slots.
-        #   2. Exactly one output slot (check_structure).
-        #   3. The param code must return {"alias", "params", "output"}:
-        #        - "alias": must match the single declared 'db' binding alias.
-        #        - "params": {bindparam_name: "port.nested.field"} — dotted path into
-        #          inputs; every path must resolve against the node's input schema.
-        #        - "output": {"field": <name|None>, "type": <one of below>}.
-        #   4. output "type" must be one of: base, list[base], BaseModel, Collection.
-        #      - base / list[base]  → "field" REQUIRED (names the emitted field).
-        #      - BaseModel / Collection → "field" is ignored (the row(s) ARE the schema;
-        #        Collection is emitted under "items").
-        #   5. Only one input port is expected by the param mapping.
-        #   6. OPEN QUESTION (docstring rule 4): behaviour when the query returns no
-        #      value is undefined — decide + surface (error vs. null/empty).
-
-        """
-        rules for the query user node:
-        1- what the user has to do:
-            - write the query to the config 
-                text("SELECT * FROM customers WHERE name = :name AND id = :id"),
-                {"name": "Alice", "id": 1} # bindparams
-            - write the map from query name to port.fields -> fields can have nested values
-                e.g "name": "query_data.person.name"
-            - populate the bindparams dict
-                e.g : {"name": inputs["query_data"]["person"]["name"]}
-        
-        2- map the output:
-            the output can either be :
-            single value: .scalar() -> value
-            list of values: .scalar().all() -> list[value]
-            single row dict: .mappings().first() -> BaseModel
-            collection (list of row dcit): Collection (items = .mapping.all()) -> Collection
-
-        3- the user code also returns a dict mapping the output -> field name, if it is a value or a list[Value]
-            in the case it is a BaseModel or Cllection that is going to be the schema itself, no need for field name
-            the port is also given, but thre should be onyl 1 port
-        
-        4- extra: what if it returns no value?
-
-
-        """
-
         cfg = self.parse_config(configs)
         helper = await self.user_node_helper(inputs, configs, code_submission)
         if helper["status"] != "ok":
@@ -149,13 +119,6 @@ class BaseDbQueryNode(BaseNode):
         params_mapping = code_output_dict["params"]
         db_alias = code_output_dict["alias"]
         output_map = code_output_dict["output"] # {"field": None, "type": ...}
-        """
-        the types can be:
-        - base
-        - list[base]
-        - BaseModel
-        - Collection
-        """
 
         if self.binding_kinds.get(db_alias) != "db":
             raise ApplicationError(

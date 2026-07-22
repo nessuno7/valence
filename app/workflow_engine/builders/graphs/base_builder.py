@@ -53,10 +53,7 @@ class BaseBuilder(ABC):
         self._nodes_dict: dict[str, type[BaseNode]] = user_nodes_dict
 
         # STATIC resources dicts for executor
-        self._all_subgraph_defs: dict[str, SubgraphDef] = {} # 
-        # self._nodes_def_dict: dict[str, dict[str, str]] = {} # dict[name, {"type":str, "contract":str}]
-        # self._contracts_def_dict: dict[str, dict[str, ]] = {} # dict[name, {"input_ports": dict[port, schema], "output_slots": dict[slot,schema], "config_schema": schema}]
-        # self._schema_def_dict: dict[str, dict] = {} # dict[name, fields], where fields dict[field, type], adn type can be a nested schema
+        self._all_subgraph_defs: dict[str, SubgraphDef] = {}
     
 
     def add_node(self, id: str, type: str, config: dict = {}) -> "BaseBuilder":
@@ -319,7 +316,7 @@ class BaseBuilder(ABC):
             case Err(err):
                 return Err([f"Subgraph reference node '{node_id}', pointing to subgraph '{node_def.config['subgraph_id']}': {m}" for m in err])
 
-    def validate_with_errors(self, _seen: tuple[str, ...] = ()) -> tuple[str, str]:
+    def validate_with_errors(self, _seen: tuple[str, ...] = ()) -> "Err | Ok":
         """
         Full scan — collects every problem. The concrete builder's return_error()
         shapes the result: GraphBuilder returns a plain list[str] (empty == valid),
