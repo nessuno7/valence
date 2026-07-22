@@ -6,17 +6,6 @@ from temporalio.exceptions import ApplicationError
 from pydantic import ValidationError
 
 
-'''
-This is the @acitvity.defn function that walks through all nodes of the graph:
-in v1 only linear graphs are used (no branches)
-1- find trigger
-2- excute trigger and call to next node
-3- loop until reach a sink
-
-(int the end v1 already implemented gates and mergers)
-'''
-
-
 with workflow.unsafe.imports_passed_through():
     from botocore.exceptions import ClientError
     from ..core.node import NodeDef

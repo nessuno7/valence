@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from ..models import SchemaDefinition
 
@@ -18,22 +18,20 @@ def save_schema(db: Session, * , user_id: str, name: str, fields: dict):
 
 
 def get_schema_by_id(db: Session, *, user_id: str, id: str):
-    return (
-        db.query(SchemaDefinition)
-        .filter_by(id=id, user_id=user_id)
-        .first()
-    )
+    return db.execute(
+        select(SchemaDefinition).filter_by(id=id, user_id=user_id)
+    ).scalar_one_or_none()
 
 def get_schema_by_name(db: Session, *, user_id: str, name: str):
-    return (
-        db.query(SchemaDefinition)
-        .filter_by(name=name, user_id=user_id)
-        .first()
-    ) 
+    return db.execute(
+        select(SchemaDefinition).filter_by(name=name, user_id=user_id)
+    ).scalar_one_or_none()
 
 
 def list_all_schemas(db: Session, *, user_id: str):
-    return db.query(SchemaDefinition).filter_by(user_id=user_id).all()
+    return db.execute(
+        select(SchemaDefinition).filter_by(user_id=user_id)
+    ).scalars().all()
 
 
 def get_schemas_dict(db: Session, *, user_id: str) -> dict[str, dict]:
@@ -44,11 +42,10 @@ def collection_schema_version(db: Session, *, user_id: str) -> tuple[int, object
     """Cheap (count, max(updated_at)) for a user's rows — a fingerprint that
     changes on any insert/update/delete, without loading the rows. Used to build
     a catalog ETag so unchanged palettes skip the full rebuild (HTTP 304)."""
-    return (
-        db.query(func.count(SchemaDefinition.id), func.max(SchemaDefinition.updated_at))
+    return db.execute(
+        select(func.count(SchemaDefinition.id), func.max(SchemaDefinition.updated_at))
         .filter_by(user_id=user_id)
-        .one()
-    )
+    ).one()
 
 
 def update_schema(db: Session, *, user_id: str, id: str, fields: dict):

@@ -433,7 +433,6 @@ class BaseExecutor(ABC):
         # this allows loop to hot restart from the beginning of the loop
 
     def _handle_subgraph_output(self, output: dict[str, dict], node_id:str, task) -> dict[str, dict]:
-        # self._previous_subgraphs = self._previous_subgraphs | output["updated_subgraph_list"] it is not neede anymore, as now I have all the graphs at the beginning
         # Surface the child's sink outputs, prefixed by this subgraph
         # node id so internal sinks still show (and stay distinct)
         # rather than nesting the child's whole message dict.

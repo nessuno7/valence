@@ -178,7 +178,6 @@ class GraphExecutor(BaseExecutor):
             if node_id in self._subgraph_node_ids:
                 self._required_ports[node_id] = set(self._subgraphs_dict[graph_def.nodes[node_id].config["subgraph_id"]].mapping.internal_input_mapping.keys())
             elif issubclass(self.resolve(node_def.type), SubgraphReferenceNode):
-                # prefetch the referenced subgraph into _previous_subgraphs
                 self._required_ports[node_id] = set()  # the ref node is a trigger (no input ports); without this _populate_triggers KeyErrors
             else:
                 if node_def.type in _registry:

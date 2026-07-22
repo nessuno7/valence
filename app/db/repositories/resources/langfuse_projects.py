@@ -1,6 +1,7 @@
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...models import LangfuseProject
@@ -32,15 +33,15 @@ def save_langproj_conn(
 
 
 def get_langproj_conn(db: Session, *, id: str, user_id: str) -> LangfuseProject | None:
-    return (
-        db.query(LangfuseProject)
-        .filter_by(id=id, user_id=user_id)
-        .first()
-    )
+    return db.execute(
+        select(LangfuseProject).filter_by(id=id, user_id=user_id)
+    ).scalar_one_or_none()
 
 
 def list_langproj_conns(db: Session, *, user_id: str) -> list[LangfuseProject]:
-    return db.query(LangfuseProject).filter_by(user_id=user_id).all()
+    return db.execute(
+        select(LangfuseProject).filter_by(user_id=user_id)
+    ).scalars().all()
 
 
 def delete_langproj_conn(db: Session, *, id: str, user_id: str) -> bool:

@@ -7,7 +7,7 @@ So each helper takes the ORM model plus the JSON-dumped definition, and writes
 """
 import uuid
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 
@@ -34,26 +34,25 @@ def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
 
 
 def get(db: Session, model: type, *, user_id: str, graph_id: str):
-    return (
-        db.query(model)
-        .filter_by(id=graph_id, user_id=user_id)
-        .first()
-    )
+    return db.execute(
+        select(model).filter_by(id=graph_id, user_id=user_id)
+    ).scalar_one_or_none()
 
 
 def list_all(db: Session, model: type, *, user_id: str):
-    return db.query(model).filter_by(user_id=user_id).all()
+    return db.execute(
+        select(model).filter_by(user_id=user_id)
+    ).scalars().all()
 
 
 def collection_version(db: Session, model: type, *, user_id: str) -> tuple[int, object]:
     """Cheap (count, max(updated_at)) for a user's rows — a fingerprint that
     changes on any insert/update/delete, without loading the rows. Used to build
     a catalog ETag so unchanged palettes skip the full rebuild (HTTP 304)."""
-    return (
-        db.query(func.count(model.id), func.max(model.updated_at))
+    return db.execute(
+        select(func.count(model.id), func.max(model.updated_at))
         .filter_by(user_id=user_id)
-        .one()
-    )
+    ).one()
 
 
 def update(db: Session, model: type, *, user_id: str, graph_id: str, name: str, dumped: dict):

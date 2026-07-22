@@ -8,6 +8,7 @@ Mirrors db_connections.py — the two credential tables are deliberately paralle
 """
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...models import CloudService
@@ -44,15 +45,15 @@ def save_cloud_service(
 
 
 def get_cloud_service(db: Session, *, id: str, user_id: str) -> CloudService | None:
-    return (
-        db.query(CloudService)
-        .filter_by(id=id, user_id=user_id)
-        .first()
-    )
+    return db.execute(
+        select(CloudService).filter_by(id=id, user_id=user_id)
+    ).scalar_one_or_none()
 
 
 def list_cloud_services(db: Session, *, user_id: str) -> list[CloudService]:
-    return db.query(CloudService).filter_by(user_id=user_id).all()
+    return db.execute(
+        select(CloudService).filter_by(user_id=user_id)
+    ).scalars().all()
 
 
 def delete_cloud_service(db: Session, *, id: str, user_id: str) -> bool:

@@ -1,7 +1,9 @@
 # GraphDefinition, GraphLayout ORM models
 
-from sqlalchemy import Column, String, JSON, DateTime, Integer, func, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase
+from datetime import datetime
+
+from sqlalchemy import String, JSON, DateTime, Integer, func, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from ..core.config import settings
 
 class Base(DeclarativeBase):
@@ -10,46 +12,46 @@ class Base(DeclarativeBase):
 class GraphDefinition(Base):
     __tablename__ = "graph_definitions"
 
-    id          = Column(String, primary_key=True)
-    user_id     = Column(String, nullable=False, index=True)
-    name        = Column(String, nullable=False)
-    nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
-    edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
-    resources   = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
-    created_at  = Column(DateTime, server_default=func.now())
-    updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    id: Mapped[str]          = mapped_column(String, primary_key=True)
+    user_id: Mapped[str]     = mapped_column(String, index=True)
+    name: Mapped[str]        = mapped_column(String)
+    nodes: Mapped[dict]      = mapped_column(JSON)  # serialized dict of NodeDef
+    edges: Mapped[list]      = mapped_column(JSON)  # serialized list of EdgeDef
+    resources: Mapped[dict]  = mapped_column(JSON, default=dict)  # injected resources for the whole graph; {} when none
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class SubgraphDefinition(Base):
     __tablename__ = "subgraph_definitions"
 
-    id          = Column(String, primary_key=True)
-    user_id     = Column(String, nullable=False, index=True)
-    name        = Column(String, nullable=False)
-    nodes       = Column(JSON, nullable=False)  # serialized dict of NodeDef
-    edges       = Column(JSON, nullable=False)  # serialized list of EdgeDef
-    resources   = Column(JSON, nullable=False, default=dict) # injected resources for the whole graph; {} when none
-    created_at  = Column(DateTime, server_default=func.now())
-    updated_at  = Column(DateTime, server_default=func.now(), onupdate=func.now())
-    mapping     = Column(JSON, nullable=True) # when null it means that it validated with errors
-    frontend_fields = Column(JSON, nullable=True)
+    id: Mapped[str]          = mapped_column(String, primary_key=True)
+    user_id: Mapped[str]     = mapped_column(String, index=True)
+    name: Mapped[str]        = mapped_column(String)
+    nodes: Mapped[dict]      = mapped_column(JSON)  # serialized dict of NodeDef
+    edges: Mapped[list]      = mapped_column(JSON)  # serialized list of EdgeDef
+    resources: Mapped[dict]  = mapped_column(JSON, default=dict)  # injected resources for the whole graph; {} when none
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    mapping: Mapped[dict | None] = mapped_column(JSON)  # when null it means that it validated with errors
+    frontend_fields: Mapped[dict | None] = mapped_column(JSON)
 
 
 class WorkflowRun(Base):
     __tablename__ = "workflow_runs"
 
-    workflow_id = Column(String, primary_key=True)  # Temporal workflow id
-    user_id     = Column(String, nullable=False, index=True)
-    graph_id    = Column(String, nullable=False, index=True)
-    created_at  = Column(DateTime, server_default=func.now())
+    workflow_id: Mapped[str] = mapped_column(String, primary_key=True)  # Temporal workflow id
+    user_id: Mapped[str]     = mapped_column(String, index=True)
+    graph_id: Mapped[str]    = mapped_column(String, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     # Terminal outcome, cached from Temporal the first time the router observes
     # a closed workflow. NULL while the run is still live. Once set, status
     # reads serve from here and never touch Temporal again.
-    status        = Column(String, nullable=True)   # completed/failed/cancelled/terminated/timed_out
-    failed_node   = Column(String, nullable=True)   # node id, for "failed" runs
-    error_message = Column(String, nullable=True)   # human-readable failure/terminal message
-    finished_at   = Column(DateTime, nullable=True)
-    result        = Column(JSON, nullable=True) # workflow return value, keyed by sink node id, with string output message
+    status: Mapped[str | None]        = mapped_column(String)   # completed/failed/cancelled/terminated/timed_out
+    failed_node: Mapped[str | None]   = mapped_column(String)   # node id, for "failed" runs
+    error_message: Mapped[str | None] = mapped_column(String)   # human-readable failure/terminal message
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    result: Mapped[dict | None]       = mapped_column(JSON)  # workflow return value, keyed by sink node id, with string output message
 
 # This sotres metadata regardin the files stored in the cloud (not the actual bytes)
 # id (uuid pk), user_id, graph_id?, workflow_id?, node_id?,
@@ -57,21 +59,21 @@ class WorkflowRun(Base):
 class CloudFile(Base):
     __tablename__ = "cloud_files"
 
-    id = Column(String, primary_key=True) # file id made using uuid
-    user_id     = Column(String, nullable=False, index=True)
-    graph_id    = Column(String, nullable=False, index=True)
-    node_id     = Column(String, nullable=False, index=True)
-    status      = Column(String, nullable=False, default="pending")
-    bucket      = Column(String, nullable=False, default=settings.s3_bucket)
-    key         = Column(String, nullable=False) # The object's full path/identifier within the bucket
-    filename    = Column(String, nullable=False)
-    content_type = Column(String, nullable=False)
-    size_bytes  = Column(Integer, nullable=False)
-    etag        = Column(String, nullable=True)
-    uploaded_at  = Column(DateTime, nullable=True)
-    batch_id = Column(String, index=True, nullable=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # file id made using uuid
+    user_id: Mapped[str]     = mapped_column(String, index=True)
+    graph_id: Mapped[str]    = mapped_column(String, index=True)
+    node_id: Mapped[str]     = mapped_column(String, index=True)
+    status: Mapped[str]      = mapped_column(String, default="pending")
+    bucket: Mapped[str]      = mapped_column(String, default=settings.s3_bucket)
+    key: Mapped[str]         = mapped_column(String)  # The object's full path/identifier within the bucket
+    filename: Mapped[str]    = mapped_column(String)
+    content_type: Mapped[str] = mapped_column(String)
+    size_bytes: Mapped[int]  = mapped_column(Integer)
+    etag: Mapped[str | None] = mapped_column(String)
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    batch_id: Mapped[str | None] = mapped_column(String, index=True)
 
-# 
+#
 class DatabaseConnection(Base):
     """A user-registered database the workflow engine can bind to a node.
     Only `id` ever travels through a GraphDef / workflow arg (as ResourceRef.id);
@@ -82,28 +84,28 @@ class DatabaseConnection(Base):
         UniqueConstraint("user_id", "name", name="uq_dbconn_user_name"),
     )
 
-    id       = Column(String, primary_key=True)          # uuid; the ResourceRef target
-    user_id  = Column(String, nullable=False, index=True)
-    name     = Column(String, nullable=False)            # human label ("Sales Prod")
+    id: Mapped[str]      = mapped_column(String, primary_key=True)  # uuid; the ResourceRef target
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)                    # human label ("Sales Prod")
 
     # ── non-secret connection metadata (safe to show read-only in the UI) ──
-    dialect_driver = Column(String, nullable=False)      # "postgresql+asyncpg", "mysql+pymysql", ...
-    host     = Column(String, nullable=False)
-    port     = Column(Integer, nullable=True)            # None -> driver default
-    database = Column(String, nullable=False)
-    username = Column(String, nullable=False)
+    dialect_driver: Mapped[str] = mapped_column(String)            # "postgresql+asyncpg", "mysql+pymysql", ...
+    host: Mapped[str]     = mapped_column(String)
+    port: Mapped[int | None] = mapped_column(Integer)              # None -> driver default
+    database: Mapped[str] = mapped_column(String)
+    username: Mapped[str] = mapped_column(String)
 
     # ── secret ──
     # Ciphertext only. Encrypt/decrypt in the repo/service layer with a key from
     # settings (e.g. Fernet); the model just stores opaque bytes-as-text.
-    password_encrypted = Column(String, nullable=False)
+    password_encrypted: Mapped[str] = mapped_column(String)
 
     # SSL/connect args, schema, timeouts, etc. Encrypt at the service layer if it
     # ever carries cert/key material.
-    options  = Column(JSON, nullable=True)
+    options: Mapped[dict | None] = mapped_column(JSON)
 
-    created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class CloudService(Base):
@@ -113,46 +115,46 @@ class CloudService(Base):
     kind="s3" binding."""
     __tablename__ = "cloud_service"
 
-    id       = Column(String, primary_key=True)          # uuid; the ResourceRef target
-    user_id  = Column(String, nullable=False, index=True)
-    name     = Column(String, nullable=False)            # human label ("My AWS")
+    id: Mapped[str]      = mapped_column(String, primary_key=True)  # uuid; the ResourceRef target
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)                    # human label ("My AWS")
 
     # ── non-secret metadata (safe to show read-only in the UI) ──
-    aws_access_key_id = Column(String, nullable=False)   # public identifier, like a username
-    bucket            = Column(String, nullable=False)   # target bucket — S3 analog of DatabaseConnection.database
-    endpoint_url      = Column(String, nullable=True)    # None → real AWS; set for MinIO/S3-compatible
-    region_name       = Column(String, nullable=True)    # None → boto3 default
-    public_endpoint_url = Column(String, nullable=True)    # browser-facing presign endpoint; None → falls back to endpoint_url
-    
+    aws_access_key_id: Mapped[str] = mapped_column(String)         # public identifier, like a username
+    bucket: Mapped[str]            = mapped_column(String)         # target bucket — S3 analog of DatabaseConnection.database
+    endpoint_url: Mapped[str | None] = mapped_column(String)       # None → real AWS; set for MinIO/S3-compatible
+    region_name: Mapped[str | None]  = mapped_column(String)       # None → boto3 default
+    public_endpoint_url: Mapped[str | None] = mapped_column(String)  # browser-facing presign endpoint; None → falls back to endpoint_url
+
     # ── secret ──
     # Ciphertext only. Encrypt on write, decrypt only in the runtime resolver.
-    aws_secret_access_key_encrypted = Column(String, nullable=False)
+    aws_secret_access_key_encrypted: Mapped[str] = mapped_column(String)
 
-    created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 class LangfuseProject(Base):
     __tablename__ = "langfuse_project"
 
-    id       = Column(String, primary_key=True)         
-    user_id  = Column(String, nullable=False, index=True)
-    name     = Column(String, nullable=False)
+    id: Mapped[str]      = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)
 
-    public_key  = Column(String, nullable=False)   
-    host        = Column(String, nullable=True)  
-    secret_key_encrypted    = Column(String, nullable=False)  # encrypted
+    public_key: Mapped[str] = mapped_column(String)
+    host: Mapped[str | None] = mapped_column(String)
+    secret_key_encrypted: Mapped[str] = mapped_column(String)  # encrypted
 
-    open_router_key_encrypted         = Column(String, nullable=False)
+    open_router_key_encrypted: Mapped[str] = mapped_column(String)
 
 
 class SchemaDefinition(Base):
     __tablename__ = "schema_definition"
 
-    id         = Column(String, primary_key=True)
-    user_id    = Column(String, nullable=False, index=True)
-    name       = Column(String, nullable=False)
-    fields     = Column(JSON, nullable=False)
-    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    id: Mapped[str]      = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)
+    fields: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_schema_user_name"),)
 
@@ -160,30 +162,30 @@ class SchemaDefinition(Base):
 class ContractDefinition(Base):
     __tablename__ = "contract_definition"
 
-    id         = Column(String, primary_key=True)
-    user_id    = Column(String, nullable=False, index=True)
-    name       = Column(String, nullable=False)
-    input_ports     = Column(JSON, nullable=False)
-    output_slots    = Column(JSON, nullable=False) 
-    config_schema   = Column(String, nullable=True)    # single BaseModel name, or None when the contract takes no config
-    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    id: Mapped[str]      = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)
+    input_ports: Mapped[dict]  = mapped_column(JSON)
+    output_slots: Mapped[dict] = mapped_column(JSON)
+    config_schema: Mapped[str | None] = mapped_column(String)    # single BaseModel name, or None when the contract takes no config
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_contract_user_name"),)
 
 class NodeUserDefinition(Base):
     __tablename__ = "node_definition"
 
 
-    id         = Column(String, primary_key=True)
-    user_id    = Column(String, nullable=False, index=True)
-    name       = Column(String, nullable=False)
-    type       = Column(String, nullable=False) # selecetd from the base node classes (will need anotehr registry for that)
-    contract   = Column(String, nullable=False) # contract name from contract db table
-    label      = Column(String, nullable=True) 
-    description = Column(String, nullable=True) # if user doesn't want to describe then don't
-    config_labels = Column(JSON, nullable=True) # nullable when there is no config field
-    bindings_kinds = Column(JSON, nullable=True) # when no bindigns needed
-    code_submission = Column(String, nullable=True) # user snippet; null for LLM nodes (requires_code=False)
-    updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    id: Mapped[str]      = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)
+    type: Mapped[str]    = mapped_column(String)  # selecetd from the base node classes (will need anotehr registry for that)
+    contract: Mapped[str] = mapped_column(String)  # contract name from contract db table
+    label: Mapped[str | None] = mapped_column(String)
+    description: Mapped[str | None] = mapped_column(String)  # if user doesn't want to describe then don't
+    config_labels: Mapped[dict | None] = mapped_column(JSON)  # nullable when there is no config field
+    bindings_kinds: Mapped[dict | None] = mapped_column(JSON)  # when no bindigns needed
+    code_submission: Mapped[str | None] = mapped_column(String)  # user snippet; null for LLM nodes (requires_code=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_node_user_name"),)
 
@@ -191,8 +193,5 @@ class NodeUserDefinition(Base):
     category: str = "other"            # inherited by type
     color: str | None = None           # inherited
     validate_config_at_build: inherted by type
-    """ 
+    """
     # all crud will check that ype is in the register_type registry that contains al BaseTypes
-
-
-
