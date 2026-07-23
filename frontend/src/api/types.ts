@@ -358,6 +358,9 @@ export type RunPhaseBackend =
 // subgraph-internal node that's the INNER user node, not the subgraph wrapper.
 export type AwaitingEntry = {
   incoming: Record<string, unknown>;
+  // The last submission that was refused, echoed back so the modal can show the
+  // user what they got wrong. Absent until a submission is rejected.
+  rejected?: Record<string, unknown>;
   node_type: string;
 };
 

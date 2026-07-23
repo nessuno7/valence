@@ -163,7 +163,7 @@ async def _resolve_status(handle, client, db, *, workflow_id: str, user_id: str)
     return outcome
 
         
-def recursive_schema(db, user_id, schema_name, def_schemas, schemas_dict):
+def recursive_schema(db, schema_name, def_schemas, schemas_dict):
     # schema_name may be a bare name OR a container spec (e.g. Collection[IntBox]);
     # normalise to the leaf model name (dev/user contracts feed us either shape).
     is_model, schema_name = Sb.is_base_model(spec=schema_name, errors=[])
@@ -181,7 +181,7 @@ def recursive_schema(db, user_id, schema_name, def_schemas, schemas_dict):
     
     def_schemas[schema_name] = schema
     for field in schema.values():
-        recursive_schema(db, user_id, field, def_schemas, schemas_dict) # raw spec; normalised on re-entry
+        recursive_schema(db, field, def_schemas, schemas_dict) # raw spec; normalised on re-entry
 
 
 # --- trigger a run ---
@@ -292,11 +292,11 @@ async def start_run(
         def_contracts[contract_name] = {"input_ports": def_contract["input_ports"], "output_slots": def_contract["output_slots"], "config_schema": def_contract["config_schema"]}
         
         for schema_name in def_contract["input_ports"].values():
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
+            recursive_schema(db, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
         for schema_name in def_contract["output_slots"].values():
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
+            recursive_schema(db, schema_name=schema_name, def_schemas=def_schemas, schemas_dict=db_schemas_dict)
         if def_contract["config_schema"]:
-            recursive_schema(db, user_id=MOCK_USER_ID, schema_name=def_contract["config_schema"], def_schemas=def_schemas, schemas_dict=db_schemas_dict)
+            recursive_schema(db, schema_name=def_contract["config_schema"], def_schemas=def_schemas, schemas_dict=db_schemas_dict)
     
     workflow_id = f"run-{graph_id}-{uuid.uuid4()}"
 

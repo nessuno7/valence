@@ -18,6 +18,9 @@ export default function InputModal() {
 
   // The upstream payload to display (empty for triggers).
   const incoming = entry?.incoming;
+  // The last submission the backend refused, echoed back so the user can see what
+  // they got wrong. Absent until a submission is rejected.
+  const rejected = entry?.rejected;
   // Build the form from the AWAITING node's type, not the canvas node's: when the
   // node lives inside a subgraph the clicked (grey) node is the subgraph wrapper —
   // which has no config fields — while entry.node_type is the inner user node.
@@ -101,6 +104,14 @@ export default function InputModal() {
             <pre className="modal-incoming-body">{JSON.stringify(incoming, null, 2)}</pre>
           )}
         </div>
+
+        {/* The last submission the backend refused (shown only after a rejection). */}
+        {rejected && (
+          <div className="modal-incoming">
+            <div className="modal-incoming-title">Last rejected input</div>
+            <pre className="modal-incoming-body">{JSON.stringify(rejected, null, 2)}</pre>
+          </div>
+        )}
 
         <p className="small muted">Fill the fields and submit.</p>
 

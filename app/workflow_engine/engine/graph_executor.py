@@ -34,8 +34,11 @@ class GraphExecutor(BaseExecutor):
         super().__init__()
     
     def _set_awaiting_input(self) -> dict:
+        # `rejected` is only present after a submission was refused; include it so the
+        # UI can show what was wrong without clobbering the real upstream `incoming`.
         return {
-            node_id: {"incoming": queue[0]["incoming"], "node_type": queue[0]["node_type"]}
+            node_id: {"incoming": queue[0]["incoming"], "node_type": queue[0]["node_type"],
+                      **({"rejected": queue[0]["rejected"]} if "rejected" in queue[0] else {})}
             for node_id, queue in self._awaiting.items()
         }
 
@@ -60,8 +63,9 @@ class GraphExecutor(BaseExecutor):
                         type="UserInputInvalid",
                         non_retryable=True,
                     ) from e
-                # Keep asking: surface the rejected value, wait for a new submission.
-                self._awaiting[key][0]["incoming"] = config
+                # Keep asking: surface the refused value separately (never clobber
+                # `incoming`, which holds the real upstream payload), wait for a new submission.
+                self._awaiting[key][0]["rejected"] = config
 
         return config
 

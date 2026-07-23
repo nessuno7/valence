@@ -304,7 +304,7 @@ def test_user_llm_branch_subgraph_runs_to_completion(c):
     provided, last_incoming = 0, None
     while time.time() < deadline and provided < 2:
         status = live.get_status(workflow_id)
-        if status.get("phase") == "completed":
+        if status.get("phase") in live.TERMINAL_PHASES:  # completed OR failed/cancelled/… → stop feeding, don't spin to the deadline
             break
         env = (status.get("awaiting_input") or {}).get("sg")
         if env is not None and env.get("incoming") != last_incoming:

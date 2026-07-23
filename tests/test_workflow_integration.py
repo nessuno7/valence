@@ -198,8 +198,9 @@ def test_user_input_invalid_fails_workflow():
 
     # First two submissions are missing the required `name` field → rejected.
     # Distinct `number`s let us confirm each was consumed (the node echoes the
-    # last rejected value back into awaiting_input) before sending the next, so
-    # the three attempts can't collapse into one.
+    # last rejected value into awaiting_input's `rejected` field — `incoming`
+    # keeps the real upstream payload) before sending the next, so the three
+    # attempts can't collapse into one.
     for number in (7, 8):
         r = _provide_input(workflow_id, "u1", {"number": number})
         assert r.status_code == 200, r.text

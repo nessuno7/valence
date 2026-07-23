@@ -163,12 +163,13 @@ def poll_for_awaiting(workflow_id: str, node_id: str, timeout: int = POLL_TIMEOU
 
 def poll_for_awaiting_value(workflow_id: str, node_id: str, expected: dict,
                             timeout: int = POLL_TIMEOUT) -> dict:
-    # awaiting_input[node_id] is an envelope {"incoming", "node_type"}; the rejected
-    # value lands in `incoming`, so compare against that (not the whole envelope).
+    # awaiting_input[node_id] is an envelope {"incoming", "rejected", "node_type"}; a
+    # refused submission is echoed into `rejected` (not `incoming`, which keeps the
+    # real upstream payload), so compare against that (not the whole envelope).
     deadline = time.time() + timeout
     while time.time() < deadline:
         status = get_status(workflow_id)
-        if (status.get("awaiting_input") or {}).get(node_id, {}).get("incoming") == expected:
+        if (status.get("awaiting_input") or {}).get(node_id, {}).get("rejected") == expected:
             return status
         time.sleep(POLL_INTERVAL)
     pytest.fail(

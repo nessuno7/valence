@@ -20,6 +20,7 @@ with workflow.unsafe.imports_passed_through():
     from ..dev.nodes.special.user_input import BaseUserInputNode
     from ..dev.nodes.core.sink import BaseSinkNode
     from ..dev.nodes.special.subgraph import BaseSubgraphNode
+    from ..dev.nodes.map.reference import SubgraphReferenceNode
     from ..dev.nodes.map.map import MapNode
     from ..core.graphs.subgraph_def import SubgraphDef
     from .input_class.executor_input import BaseExecutorInput, SubgraphExecutorInput
@@ -116,16 +117,21 @@ class BaseExecutor(ABC):
             walk(s)
         return out
 
-    def _node_slice(self, node_def: NodeDef) -> tuple[dict, dict | None, dict]:
+    def _node_slice(self, node_def: NodeDef, prev_contracts: dict | None = None) -> tuple[dict, dict | None, dict]:
         # (node spec, contract def, schema closure) for RunnerInput. Dev nodes and dev
         # contracts ship nothing — node_runner rebuilds them from the static registries.
         if node_def.type in registry:
             return {}, None, {}
-        node = self.nodes[node_def.type]
-        if node["contract"] in contract_registry:
-            return node, None, {}
-        contract_def = self.contracts[node["contract"]]
-        return node, contract_def, self._schema_closure(contract_def)
+        if node_def.type in self.nodes:
+            node = self.nodes[node_def.type]
+            if node["contract"] in contract_registry:
+                return node, None, {}
+            if prev_contracts is not None and node["contract"] in prev_contracts:
+                return node, None, {}
+            contract_def = self.contracts[node["contract"]]
+            return node, contract_def, self._schema_closure(contract_def)
+        else:
+            return {}, None, {}
 
     @workflow.query
     def completed_tasks(self):
@@ -290,12 +296,14 @@ class BaseExecutor(ABC):
         # Lazy import to break the base ↔ subgraph_executor import cycle
         # (subgraph_executor subclasses BaseExecutor).
         from . import subgraph_executor
+        node_subset, contract_subset, schema_subset = self.subsets_registering(self._subgraphs_dict[node_def.config["subgraph_id"]])
+
         child_workflow_input = SubgraphExecutorInput(
             graph_def = self._subgraphs_dict[node_def.config["subgraph_id"]],
             user_id=self._user_id,
-            nodes_dict=self.nodes,
-            contracts_dict=self.contracts,
-            schemas_dict=self.schemas,
+            nodes_dict=node_subset,
+            contracts_dict=contract_subset,
+            schemas_dict=schema_subset,
             subgraph_inputs=inputs[node_def.id],
             subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
@@ -316,8 +324,39 @@ class BaseExecutor(ABC):
         return task
     
     @abstractmethod
-    async def _start_input_node(self, inputs: dict, node_def:NodeDef):
+    async def _start_input_node(self, node_def:NodeDef):
         ...
+
+    def subsets_registering(self, subgraph_def, node_s:dict | None= None, contract_s:dict | None= None, schema_s:dict | None=None):
+        node_subset = node_s if node_s is not None else {}
+        contract_subset = contract_s if contract_s is not None else {}
+        schema_subset = schema_s if schema_s is not None else {}
+
+        for node_id, node_def in subgraph_def.nodes.items():
+            # Only USER nodes (exactly the keys of self.nodes) carry a shippable
+            # spec/contract/schema. Dev nodes AND subgraph/map/reference wrappers ship
+            # nothing (node_runner rebuilds them / they never run as leaves) — their
+            # types aren't in self.nodes, so they're skipped here and only recursed into.
+            if node_def.type in self.nodes and node_def.type not in node_subset:
+                node, contracts, schemas = self._node_slice(node_def, contract_subset)
+                node_subset[node_def.type] = node
+                if contracts is not None:
+                    # _node_slice returns the bare contract_def; key it by name so
+                    # contract_subset mirrors self.contracts ({contract_name: def}).
+                    contract_subset[node["contract"]] = contracts
+                schema_subset |= schemas
+
+            # Descend statically: subgraph & reference nodes both hold their target in
+            # config["subgraph_id"]. A MapNode's target is runtime-selected but always
+            # comes from a SubgraphReferenceNode sibling in this same def, so walking
+            # that sibling already slices the map's subgraph — no map handling needed.
+            if issubclass(self.resolve(node_def.type), (BaseSubgraphNode, SubgraphReferenceNode)):
+                sid = node_def.config["subgraph_id"]
+                nested_sub_def = self._subgraphs_dict[sid]
+                _, _, _ = self.subsets_registering(nested_sub_def, node_subset, contract_subset, schema_subset)
+
+
+        return node_subset, contract_subset, schema_subset
     
     async def _start_map_node(self, inputs: dict, node_def: NodeDef): 
         from . import subgraph_executor
@@ -334,15 +373,17 @@ class BaseExecutor(ABC):
         # bindings win, overriding defaults for the whole expanded processor.
         bindings = self._graph_global_resources | sub_def.resources | node_def.bindings
 
+        node_subset, contract_subset, schema_subset = self.subsets_registering(sub_def)
+
         for i, item in enumerate(coll["items"]):
             handle = await workflow.start_child_workflow( # start all the handles
                 subgraph_executor.SubgraphExecutor.run,
                 arg=SubgraphExecutorInput(
                     graph_def=sub_def,
                     user_id=self._user_id,
-                    nodes_dict= self.nodes,
-                    contracts_dict=self.contracts,
-                    schemas_dict=self.schemas,
+                    nodes_dict= node_subset,
+                    contracts_dict=contract_subset,
+                    schemas_dict=schema_subset,
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
                     subgraph_dict=self._subgraphs_dict,
                     graph_root_node_id=node_def.id,
