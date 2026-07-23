@@ -47,6 +47,8 @@ class BaseExecutor(ABC):
         self.schemas: dict= {}
         self.contracts:dict = {}
 
+        self._schema_cache: dict = {}
+
         # QUERIES
         self._soft_paused = False
         self._force_paused = False
@@ -129,7 +131,10 @@ class BaseExecutor(ABC):
             if prev_contracts is not None and node["contract"] in prev_contracts:
                 return node, None, {}
             contract_def = self.contracts[node["contract"]]
-            return node, contract_def, self._schema_closure(contract_def)
+            closure = self._schema_cache.get(node["contract"])
+            if closure is None:
+                closure = self._schema_cache[node["contract"]] = self._schema_closure(contract_def)
+            return node, contract_def, closure
         else:
             return {}, None, {}
 
@@ -215,30 +220,25 @@ class BaseExecutor(ABC):
         return node_id in self._map_node_ids
 
     def _initialize_all_dicts(self, graph_def: GraphDef):
-        self._loop_node_ids : set[str] = {
-            l_node_id for l_node_id, l_node_def in graph_def.nodes.items()
-            if issubclass(self.resolve(l_node_def.type), BaseLoopNode)
-        }
-
-        self._user_input_ids : set[str] = {
-            u_node_id for u_node_id, u_node_def in graph_def.nodes.items()
-            if issubclass(self.resolve(u_node_def.type), BaseUserInputNode)
-        }
-
-        self._sink_node_ids : set[str] = {
-            s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
-            if issubclass(self.resolve(s_node_def.type), BaseSinkNode)
-        }
-
-        self._subgraph_node_ids: set[str] = {
-            s_node_id for s_node_id, s_node_def in graph_def.nodes.items()
-            if issubclass(self.resolve(s_node_def.type), BaseSubgraphNode)
-        }
-
-        self._map_node_ids: set[str] = {
-            m_node_id for m_node_id, m_node_def in graph_def.nodes.items()
-            if issubclass(self.resolve(m_node_def.type), MapNode)
-        }
+        # Single pass: resolve each node's type once, then classify against every
+        # base class (independent checks — a type may match more than one).
+        self._loop_node_ids: set[str] = set()
+        self._user_input_ids: set[str] = set()
+        self._sink_node_ids: set[str] = set()
+        self._subgraph_node_ids: set[str] = set()
+        self._map_node_ids: set[str] = set()
+        for node_id, node_def in graph_def.nodes.items():
+            cls = self.resolve(node_def.type)
+            if issubclass(cls, BaseLoopNode):
+                self._loop_node_ids.add(node_id)
+            if issubclass(cls, BaseUserInputNode):
+                self._user_input_ids.add(node_id)
+            if issubclass(cls, BaseSinkNode):
+                self._sink_node_ids.add(node_id)
+            if issubclass(cls, BaseSubgraphNode):
+                self._subgraph_node_ids.add(node_id)
+            if issubclass(cls, MapNode):
+                self._map_node_ids.add(node_id)
 
         for id in self._loop_node_ids:
             self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
@@ -526,6 +526,7 @@ class BaseExecutor(ABC):
         inputs: dict[str, dict] = {}
         
         _def =  workflow_input.graph_def
+
         self._subgraphs_dict = workflow_input.subgraph_dict
         self.nodes = workflow_input.nodes_dict
         self.contracts = workflow_input.contracts_dict
@@ -541,6 +542,9 @@ class BaseExecutor(ABC):
             inputs=inputs,
             graph_def=_def
         )
+
+        slot_port_mapping = _def.next_node_ids() # slot name is first key of output, then get to_port,
+
 
         # async task execution (no need for topological search of DAG):
         # 1- each node_runner wrapped in asyncio task
@@ -591,7 +595,6 @@ class BaseExecutor(ABC):
                     self._completed_tasks += 1
                     self._completed_node_ids.add(node_def.id)
 
-                    next_node_ids = _def.next_node_ids(node_id=node_def.id) # slot name is first key of output, then get to_port,
                     
                     # current node defintion: node_def
                     # loop through the slots of subgraph_def
@@ -599,9 +602,9 @@ class BaseExecutor(ABC):
                     # double check that node_id = outpu_key.node_di, same with slot
                     # add wrkflow_output[f"node_id.slot"] = 
                     self._set_subgraph_output(output, node_def, _def)
-                    for to_node_id in next_node_ids: # list of nodes that use output from the current node, need to map output
-                        key_map = _def.slot_port_map(from_node_id=node_def.id, to_node_id=to_node_id)
-                        input_ = {key_map.get(k, k): v for k, v in output.items() if k in key_map} # this utmatically filter for only the output that is input od the to_node
+                    for to_node_id, key_map in slot_port_mapping.get(node_def.id, {}).items(): # list of nodes that use output from the current node, need to map output
+
+                        input_ = {to_port: output[from_slot] for from_slot, to_port in key_map if from_slot in output} # this utmatically filter for only the output that is input od the to_node
                         
                         if not input_: # prevents concurrent loops
                             continue

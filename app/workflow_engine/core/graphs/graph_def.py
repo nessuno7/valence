@@ -27,20 +27,14 @@ class GraphDef(BaseModel):
         return triggers
 
     # unique list that returns all the nodes that exit the current node (with id==node_id)
-    def next_node_ids(self, node_id: str) -> list[str]:
-        return list(set(edge_def.to_node_id for edge_def in self.edges
-                if edge_def.from_node_id == node_id))
-
-
-    # return list of all outgoing edges from node with id==from_node_id (used to map output to inputs of next node)
-    # and to node with id== to_node_id
-    # used to map output to inputs of node pairs, even if a node has multiple output nodes
-    def slot_port_map(self, from_node_id:str, to_node_id: str) -> dict:
-        r_ = {} # setting up the key map
+    def next_node_ids(self) -> dict[str, dict[str, list[tuple[str, str]]]]: # {from_node_id: {to_node_id: [(from_slot, to_port)]}}
+        nni_dict = {}
         for edge_def in self.edges:
-            if edge_def.from_node_id == from_node_id and edge_def.to_node_id == to_node_id:
-                r_[edge_def.from_slot] = edge_def.to_port 
-        return r_ 
+            nni_dict.setdefault(edge_def.from_node_id, {}).setdefault(edge_def.to_node_id, []).append(
+                (edge_def.from_slot, edge_def.to_port)
+            )
+        return nni_dict
+
 
 
 
