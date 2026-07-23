@@ -17,6 +17,7 @@ from functools import partial
 from typing import Any, get_origin, get_args
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from ...dev.nodes.base import BaseNode
+from ...dev.nodes.map.reference import SubgraphReferenceNode
 
 
 def _ann_name(t: "type[Any] | Any") -> str:
@@ -78,7 +79,7 @@ class BaseBuilder(ABC):
             resources={},  # builder does structural/topo analysis only; resources play no part
         )
     
-    def build_subgraph(self, node_def: NodeDef, subgraphs_dict: dict[str, SubgraphDef], _seen):
+    def build_subgraph(self, node_def: NodeDef, _seen) -> tuple:
         # Lazy import: BaseBuilder is the base class of SubgraphBuilder, so importing
         # it at module top-level creates a base↔subclass import cycle.
         from .subgraph_builder import SubgraphBuilder
@@ -88,27 +89,26 @@ class BaseBuilder(ABC):
             # occurrence of sid to get the exact loop (excludes ancestors
             # that aren't part of the cycle).
             raise SubgraphCycleError(list(_seen[_seen.index(sid):]) + [sid])
-        
-        if sid in subgraphs_dict:
-            subgraph_def = subgraphs_dict[sid]
+
+        if sid in self._all_subgraph_defs:
+            subgraph_def = self._all_subgraph_defs[sid]
             sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
             sub_builder._edges = subgraph_def.edges
             sub_builder._nodes = subgraph_def.nodes
-            sub_builder._all_subgraph_defs = subgraphs_dict
-            subgraph_def.resources # TODO: make this into the crrect dict
-            subgraph_extra_bindings = subgraph_def.resources | node_def.bindings
+            sub_builder._all_subgraph_defs = self._all_subgraph_defs
+            own_resources = subgraph_def.resources  # the subgraph's OWN bindings (cache already holds own-only)
+            subgraph_extra_bindings = own_resources | node_def.bindings
         else:
-                
             nested_sub = self._get_subgraph_def(sid)
-
             if nested_sub is None:
                 raise SubgraphNotFoundError(sid)
 
             sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
             sub_builder._edges = nested_sub.edges
             sub_builder._nodes = nested_sub.nodes
-            sub_builder._all_subgraph_defs = subgraphs_dict
-            subgraph_extra_bindings = nested_sub.resources | node_def.bindings
+            sub_builder._all_subgraph_defs = self._all_subgraph_defs
+            own_resources = nested_sub.resources
+            subgraph_extra_bindings = own_resources | node_def.bindings
 
         for alias in subgraph_extra_bindings:
             if alias in self._bindings and alias in GRAPH_DEFAULT_BINDINGS:
@@ -121,7 +121,7 @@ class BaseBuilder(ABC):
         
         sub_builder._bindings = self._bindings | subgraph_extra_bindings
 
-        return sub_builder
+        return sub_builder, own_resources
 
     def _base_model_validation(self, a: type[BaseModel], b: type[BaseModel], path: list[str], _seen: frozenset[type[Any]]) -> bool:
         if a in _seen:            # cyclic model reference: consistent so far, stop descending
@@ -271,7 +271,39 @@ class BaseBuilder(ABC):
                         errors.append(f"No resource saved of kind {resource_ref.kind} and alias {alias}")
                 except KeyError as e:
                     errors.append(str(e))
-            
+
+    def validate_recursive_node_bindings(self, node_def: NodeDef, _seen):
+        sub_builder, _ = self.build_subgraph(node_def, _seen)
+        self._warnings.extend(sub_builder._warnings)
+
+        # We've descended into this subgraph; its id joins the ancestor path so the
+        # cycle guard in build_subgraph keeps firing as the binding walk goes deeper.
+        inner_seen = _seen + (node_def.config["subgraph_id"],)
+
+        for nested_def in sub_builder._nodes.values():
+            binding_error_list = []
+            sub_builder.validate_node_bindings(nested_def, binding_error_list)
+            node_cls = sub_builder.resolve_node(nested_def.type)
+            if issubclass(node_cls, (BaseSubgraphNode, SubgraphReferenceNode)):
+                if nested_def.config["subgraph_id"] not in sub_builder._all_subgraph_defs:
+                    # Invariant: every descendant of a cached subgraph is itself cached
+                    # (define_internal_mapping validates depth-first before caching a parent).
+                    # Reaching here means that invariant broke — fail loud, don't return silently.
+                    return Err([
+                        f"builder invariant violation: nested subgraph "
+                        f"'{nested_def.config['subgraph_id']}' (node '{nested_def.id}') was reached "
+                        f"during binding validation but is not in _all_subgraph_defs — its parent "
+                        f"was cached before this descendant was validated"
+                    ])
+                errs = sub_builder.validate_recursive_node_bindings(nested_def, inner_seen)
+                match errs:
+                    case Err(errors):
+                        return Err(errors)
+            if binding_error_list:
+                return Err(binding_error_list)
+
+        return None
+    
     def resolve_node(self, type_name: str) -> type[BaseNode]:
         # Exact match, else the "base_subgraph.{id}" convention resolves to its base
         # class (mirrors registry.resolve). Looks up the frozen per-build catalog.
@@ -299,12 +331,12 @@ class BaseBuilder(ABC):
     def _handle_subgraph_ref_node(self, node_id, node_def, _seen, node_type) -> "Err | None":
         self._all_input_schemas[node_id] = node_type.contract.input_ports
         self._all_output_schemas[node_id] = node_type.contract.output_slots
-        sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
+        sub_builder, subgraph_def_bindings = self.build_subgraph(node_def,_seen)
         result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
         self._warnings.extend(sub_builder._warnings)
         match result:
             case OkSubgraph(schema, mapping):
-                subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
+                subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=subgraph_def_bindings, mapping=mapping, sub_schema=schema)
                 self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
 
                 if len(schema.external_output_slots) != 1:

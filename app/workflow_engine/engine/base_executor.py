@@ -299,7 +299,7 @@ class BaseExecutor(ABC):
             subgraph_inputs=inputs[node_def.id],
             subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
-            all_bindings = self._subgraphs_dict[node_def.config["subgraph_id"]].resources  # root | subgraph | sub node — all baked into resources at build time (build_subgraph)
+            all_bindings = self._graph_global_resources | self._subgraphs_dict[node_def.config["subgraph_id"]].resources | node_def.bindings # dominance (low→high): global | subgraph-own | this node. .resources is own-only (build_subgraph), so the global layer is rebuilt here
         )
 
         handle = await workflow.start_child_workflow(
@@ -329,8 +329,10 @@ class BaseExecutor(ABC):
 
         handles: list[ChildWorkflowHandle] = []
         
-        # NOTE: in map node the order of binding dominance is map node bindings -> subgraph ref bindings -> parebnt workflow bindings
-        bindings = sub_def.resources | node_def.bindings  # sub_def.resources = root | subgraph reference; map node bindings layer on top
+        # dominance (low→high): global | subgraph-own | map node. sub_def.resources is
+        # own-only (build_subgraph), so the global layer is rebuilt here; map node
+        # bindings win, overriding defaults for the whole expanded processor.
+        bindings = self._graph_global_resources | sub_def.resources | node_def.bindings
 
         for i, item in enumerate(coll["items"]):
             handle = await workflow.start_child_workflow( # start all the handles

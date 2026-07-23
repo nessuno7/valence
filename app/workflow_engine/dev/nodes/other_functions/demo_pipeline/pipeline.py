@@ -50,7 +50,7 @@ NEAR_MAX_EDITS = 1  # word pair within this many char edits is "NEAR" (-> ask)
 ASK_MAX_EXTRA = 2   # subset: at most this many extra words on one side -> ask
 LONG_AUTO_SIM = 0.90  # names with >2 words and >= this similarity auto-merge (no flag)
 TINY_BUCKET = 2     # form buckets with <= this many rows are probable misparses,
-                    # audited like nulls.  TODO: tune / make corpus-relative.
+                    # audited like nulls.
 AUTO_BACKEND_CUTOFF = 5000   # unique names above which TF-IDF replaces rapidfuzz
 
 # config ships inside this package (special_function/config/*.json) and is loaded

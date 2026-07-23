@@ -23,39 +23,61 @@ class SubgraphBuilder(BaseBuilder):
 
     def define_internal_mapping(self, _seen: tuple[str, ...]) -> None | Err: # this function runs at the beginning of each validate_runs and it find the internal mapping for the first time
         for node_id, node_def in self._nodes.items():
-            node_type = self.resolve_node(node_def.type)
-            if issubclass(node_type, BaseSubgraphNode):
-                sub_builder = self.build_subgraph(node_def, self._all_subgraph_defs,_seen)
-                result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
-                self._warnings.extend(sub_builder._warnings)
-                match result:
-                    case OkSubgraph(schema, mapping):
-                        self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
-                        self._all_output_schemas[node_id] = schema.external_output_slots
+            node_cls = self.resolve_node(node_def.type)
+            if issubclass(node_cls, BaseSubgraphNode):
+                if node_def.config["subgraph_id"] not in self._all_subgraph_defs:
+                    sub_builder,subgraph_def_bindings = self.build_subgraph(node_def,_seen)
+                    result = sub_builder.validate_with_errors(_seen + (node_def.config["subgraph_id"],))
+                    self._warnings.extend(sub_builder._warnings)
+                    match result:
+                        case OkSubgraph(schema, mapping):
+                            self._all_input_schemas[node_id] = schema.external_input_ports # node_id.port is the name of the port
+                            self._all_output_schemas[node_id] = schema.external_output_slots
 
-                        subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=sub_builder._bindings, mapping=mapping)
-                        self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
+                            subgraph_def = SubgraphDef(nodes=sub_builder._nodes, edges=sub_builder._edges, resources=subgraph_def_bindings, mapping=mapping, sub_schema=schema)
+                            self._all_subgraph_defs[node_def.config["subgraph_id"]] = subgraph_def
 
-                        input_ports = {port: False for port in schema.external_input_ports.keys()}
-                        output_slots = {slot: False for slot in schema.external_output_slots.keys()}
+                            input_ports = {port: False for port in schema.external_input_ports.keys()}
+                            output_slots = {slot: False for slot in schema.external_output_slots.keys()}
 
-                    case Err(err):
-                        return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])
-            
-            elif issubclass(node_type, SubgraphReferenceNode):
+                        case Err(err):
+                            return Err([f"subgraph node '{node_id}' (subgraph '{node_def.config['subgraph_id']}'): {m}" for m in err])
+                else:
+                    subgraph_def = self._all_subgraph_defs[node_def.config["subgraph_id"]]
+                    input_ports = {port: False for port in subgraph_def.sub_schema.external_input_ports.keys()}
+                    output_slots = {slot: False for slot in subgraph_def.sub_schema.external_output_slots.keys()}
+                    self._all_input_schemas[node_def.id] = subgraph_def.sub_schema.external_input_ports
+                    self._all_output_schemas[node_def.id] = subgraph_def.sub_schema.external_output_slots
+
+                    errs = self.validate_recursive_node_bindings(node_def, _seen)
+                    match errs:
+                        case Err(errors):
+                            return Err(errors)
+            elif issubclass(node_cls, SubgraphReferenceNode):
                 # the ref node has its own (static) contract — register its ports + connectivity
                 # so the shared validate loop and the boundary detection below see it
-                input_ports = {port: False for port in node_type.contract.input_ports}
-                output_slots = {slot: False for slot in node_type.contract.output_slots}
-                match self._handle_subgraph_ref_node(node_id=node_id, node_def=node_def, node_type=node_type, _seen=_seen):
-                    case Err(err):
-                        return Err(err)
-                
+                input_ports = {port: False for port in node_cls.contract.input_ports}
+                output_slots = {slot: False for slot in node_cls.contract.output_slots}
+                if node_def.config["subgraph_id"] not in self._all_subgraph_defs:
+                    match self._handle_subgraph_ref_node(node_id=node_id, node_def=node_def, node_type=node_cls, _seen=_seen):
+                        case Err(err):
+                            return Err(err)
+                else:
+                    subgraph_def = self._all_subgraph_defs[node_def.config["subgraph_id"]]
+                    # re-register the map element type: map_contract is Collection[T] (raw
+                    # TypeVar); _handle_map_schema parametrises the driven map node from this.
+                    self._map_type_dict[node_id] = next(iter(subgraph_def.sub_schema.external_output_slots.values()))
+                    self._all_input_schemas[node_id] = node_cls.contract.input_ports
+                    self._all_output_schemas[node_id] = node_cls.contract.output_slots
+                    errs = self.validate_recursive_node_bindings(node_def, _seen)
+                    match errs:
+                        case Err(errors):
+                            return Err(errors)
             else:
-                input_ports = {port: False for port in node_type.contract.input_ports.keys()}
-                output_slots = {port: False for port in node_type.contract.output_slots.keys()}
-                self._all_input_schemas[node_id] = node_type.contract.input_ports # consider savng the types of subgrphs edge on db or under dict for nodes UX
-                self._all_output_schemas[node_id] = node_type.contract.output_slots
+                input_ports = {port: False for port in node_cls.contract.input_ports.keys()}
+                output_slots = {port: False for port in node_cls.contract.output_slots.keys()}
+                self._all_input_schemas[node_id] = node_cls.contract.input_ports # consider savng the types of subgrphs edge on db or under dict for nodes UX
+                self._all_output_schemas[node_id] = node_cls.contract.output_slots
 
 
             if node_id in self._to_node_edges:
@@ -97,13 +119,13 @@ class SubgraphBuilder(BaseBuilder):
     def _input_satisfied(self, node_id: str, node_def: NodeDef, input_satisfied: dict[str, bool], output_satisfied: dict[str, bool], errors: list[str]):
         for port, ok in input_satisfied.items():
             if not ok:
-                if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys(): # TODO: change this to resovle the nodes schema?
+                if f"{node_id}.{port}" not in self._subgraph_schema.external_input_ports.keys():
                     msg = f"Node: {node_id}, Input Port: {port} in subgraph is not satisfied"
                     errors.append(msg)
         
         for slot, ok in output_satisfied.items():
             if not ok:
-                if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys(): # TODO:
+                if f"{node_id}.{slot}" not in self._subgraph_schema.external_output_slots.keys():
                     msg = f"Node: {node_id}, Output Slot: {slot} in subgraph is not satisfied"
                     errors.append(msg)
     

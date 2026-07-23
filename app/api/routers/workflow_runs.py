@@ -300,10 +300,9 @@ async def start_run(
     
     workflow_id = f"run-{graph_id}-{uuid.uuid4()}"
 
-    # TODO: must set up own serializer to store the classes
     handle = await _get_client(request).start_workflow(
         GraphExecutor.run,
-        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict, nodes_dict=def_nodes, contracts_dict=def_contracts, schemas_dict=def_schemas), # TODO: add this to executor 
+        BaseExecutorInput(graph_def=graph_def, user_id=MOCK_USER_ID, subgraph_dict=subgraph_dict, nodes_dict=def_nodes, contracts_dict=def_contracts, schemas_dict=def_schemas),
         id=workflow_id,
         task_queue=TASK_QUEUE,
         execution_timeout=timedelta(hours=1),

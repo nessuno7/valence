@@ -25,7 +25,6 @@ def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
     if "frontend_fields" in dumped:
          cols["frontend_fields"] = dumped["frontend_fields"]
 
-        # TODO: add another coloum called fields that is JSON dict
     row = model(**cols)
     db.add(row)
     db.commit()

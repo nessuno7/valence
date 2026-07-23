@@ -201,7 +201,6 @@ def _upload_helper(meta, db, file_id) -> FileRef:
     )
     
 
-# TODO: long func split, and see if code is repated
 @router.post("/{file_id}:complete", response_model=FileRef | FolderRef)
 def complete_upload(
     graph_id: str,

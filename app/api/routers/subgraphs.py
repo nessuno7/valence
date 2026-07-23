@@ -81,7 +81,6 @@ def _apply_validation(graph_def: SubgraphDef, validation: OkSubgraph | Err) -> l
                 frontend_dict["output_slots"][slot] = _fields_of(model)
             graph_def.frontend_fields = frontend_dict
 
-            # TODO: add here the graph_def.sub_schema, which now will have the name of the schemas used (not the singular fields) 
             return []
         case Err(errors):
             graph_def.mapping = None

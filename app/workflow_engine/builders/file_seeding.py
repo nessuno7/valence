@@ -6,7 +6,6 @@ from app.workflow_engine.dev.nodes.file.file import BaseFileNode
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from sqlalchemy.orm import Session
 from app.workflow_engine.bindings.cloud_store import ObjectStore
-from app.workflow_engine.nodes.materialize import UnknownNodeTypeError
 from app.workflow_engine.dev.nodes.base import BaseNode
 import os
 from app.workflow_engine.nodes.materialize import resolve_user_node
@@ -28,8 +27,9 @@ def seed_file_ref(db: Session, client:ObjectStore, supported: list[str],graph_id
         delete_file_by_id(db, user_id=user_id, file_id=row.id)
         raise SeedError(f"Node '{node_id}' (file input): uploaded file has expired — please re-upload")
 
+    allowed = {fmt.lower() for fmt in supported}
     ext = os.path.splitext(row.filename)[1].lower()
-    if ext not in [fmt.lower() for fmt in supported]:
+    if ext not in allowed:
         raise SeedError(
             f"Node '{node_id}' (file input): '{row.filename}' has unsupported "
             f"extension '{ext or '(none)'}' (allowed: {supported})"
@@ -57,6 +57,7 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
     if not batch_ids:
         raise SeedError(f"Node '{node_id}' (file input): no folder has been uploaded")
     
+    allowed = {fmt.lower() for fmt in supported}
     for batch_id in batch_ids:
         rows = is_folder_uploaded(db, user_id=user_id, node_id=node_id, graph_id=graph_id, batch_id=batch_id)
 
@@ -69,7 +70,7 @@ def seed_folder_ref(db: Session, client:ObjectStore, supported: list[str],graph_
         bad = [
             row.filename
             for row in rows
-            if os.path.splitext(row.filename)[1].lower() not in [fmt.lower() for fmt in supported]
+            if os.path.splitext(row.filename)[1].lower() not in allowed
         ]
         if bad:
             raise SeedError(

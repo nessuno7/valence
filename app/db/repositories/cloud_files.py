@@ -95,7 +95,7 @@ def delete_file_by_id(db: Session, *, user_id: str, file_id: str) -> None:
 
 
 def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, size_bytes: int) -> CloudFile | None: # validate in the Endpoint function, also check with direct clint call to MinIO
-    updated = db.execute(
+    row = db.execute(
         update(CloudFile)
         .filter_by(id=file_id, user_id=user_id, status="pending")
         .values(
@@ -104,13 +104,10 @@ def validate_file_req(db: Session, *, file_id: str, user_id: str, etag: str, siz
             etag=etag,
             uploaded_at=func.now(),
         )
-    ).rowcount  # updates return the number of rows that ahve bee changes (in theory only 1)
-    db.commit()
-    if updated == 0:
-        return None                      # no pending row, or lost the race → endpoint 409
-    return db.execute(
-        select(CloudFile).filter_by(id=file_id, user_id=user_id)
+        .returning(CloudFile)  # no matching pending row → RETURNING yields nothing → None → endpoint 409
     ).scalar_one_or_none()
+    db.commit()
+    return row
 
 def delete_completed_for_node(
     db: Session,
@@ -126,8 +123,8 @@ def delete_completed_for_node(
     Returns the storage keys of the deleted rows so the caller can remove the
     objects from MinIO. The DB rows are committed here; the object deletes are
     the endpoint's job."""
-    rows = db.execute(
-        select(CloudFile)
+    keys = db.execute(
+        delete(CloudFile)
         .filter(
             CloudFile.user_id == user_id,
             CloudFile.graph_id == graph_id,
@@ -135,12 +132,10 @@ def delete_completed_for_node(
             CloudFile.status == "uploaded",
             CloudFile.id != exclude_file_id,
         )
+        .returning(CloudFile.key)
     ).scalars().all()
-    keys = [r.key for r in rows]
-    for r in rows:
-        db.delete(r)
     db.commit()
-    return keys
+    return list(keys)
 
 def delete_batch(
     db: Session,
@@ -153,20 +148,18 @@ def delete_batch(
     """Delete every row of `batch_id` for this (user, graph, node), whatever its
     status — used to roll back a folder upload whose :complete failed partway.
     Returns the storage keys so the caller can delete the objects from MinIO."""
-    rows = db.execute(
-        select(CloudFile)
+    keys = db.execute(
+        delete(CloudFile)
         .filter(
             CloudFile.user_id == user_id,
             CloudFile.graph_id == graph_id,
             CloudFile.node_id == node_id,
             CloudFile.batch_id == batch_id,
         )
+        .returning(CloudFile.key)
     ).scalars().all()
-    keys = [r.key for r in rows]
-    for r in rows:
-        db.delete(r)
     db.commit()
-    return keys
+    return list(keys)
 
 def delete_completed_for_batch(
     db: Session,
@@ -183,8 +176,8 @@ def delete_completed_for_batch(
     Returns the storage keys of the deleted rows so the caller can remove the
     objects from MinIO. The DB rows are committed here; the object deletes are
     the endpoint's job."""
-    rows = db.execute(
-        select(CloudFile)
+    keys = db.execute(
+        delete(CloudFile)
         .filter(
             CloudFile.user_id == user_id,
             CloudFile.graph_id == graph_id,
@@ -192,12 +185,10 @@ def delete_completed_for_batch(
             CloudFile.status == "uploaded",
             CloudFile.batch_id != exclude_batch_id,
         )
+        .returning(CloudFile.key)
     ).scalars().all()
-    keys = [r.key for r in rows]
-    for r in rows:
-        db.delete(r)
     db.commit()
-    return keys
+    return list(keys)
 
 def delete_pending_for_batch(
     db: Session,
@@ -207,8 +198,8 @@ def delete_pending_for_batch(
     node_id: str,
     exclude_batch_id: str, 
 ):
-    rows = db.execute(
-        select(CloudFile)
+    keys = db.execute(
+        delete(CloudFile)
         .filter(
             CloudFile.user_id == user_id,
             CloudFile.graph_id == graph_id,
@@ -216,12 +207,10 @@ def delete_pending_for_batch(
             CloudFile.status == "pending",
             CloudFile.batch_id != exclude_batch_id,
         )
+        .returning(CloudFile.key)
     ).scalars().all()
-    keys = [r.key for r in rows]
-    for r in rows:
-        db.delete(r)
     db.commit()
-    return keys
+    return list(keys)
 
 def delete_pending_for_node(
     db: Session,
@@ -231,8 +220,8 @@ def delete_pending_for_node(
     node_id: str,
     exclude_file_id: str, 
 ):
-    rows = db.execute(
-        select(CloudFile)
+    keys = db.execute(
+        delete(CloudFile)
         .filter(
             CloudFile.user_id == user_id,
             CloudFile.graph_id == graph_id,
@@ -240,10 +229,8 @@ def delete_pending_for_node(
             CloudFile.status == "pending",
             CloudFile.id != exclude_file_id,
         )
+        .returning(CloudFile.key)
     ).scalars().all()
-    keys = [r.key for r in rows]
-    for r in rows:
-        db.delete(r)
     db.commit()
-    return keys
+    return list(keys)
 

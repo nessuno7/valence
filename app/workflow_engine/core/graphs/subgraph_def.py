@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from dataclasses import dataclass, field
 from .graph_def import GraphDef
 
@@ -38,7 +38,7 @@ class InternalMapping(BaseModel): # this will be saved to db
     internal_output_mapping: dict[str, OutputKey] = {} # {f"node_id.slot" : OutputKey}
 
 class SubgraphDef(GraphDef):
-    sub_schema: SubgraphSchema | None = None # None default until the builder resolves external ports/slots
+    sub_schema: SubgraphSchema | None = Field(default=None, exclude=True) # builder-only cache (holds live model classes); never serialize into the Temporal payload
     mapping: InternalMapping | None = None # none by deafult, saved to db
     frontend_fields: dict = {}
     

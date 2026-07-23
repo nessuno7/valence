@@ -35,3 +35,28 @@ Goal: the least new code that does the job. Work down this ladder *internally* a
 **Report format:** name the rung you landed on and why, in a sentence or two. Only expand if the choice is non-obvious or you're rejecting a rung I'd expect you to take. Add a *new* dep only when 1–4 fail — flag it explicitly and say why the cheaper rungs don't work.
 
 **Caveat — it cuts both ways.** Don't force-fit existing code or the stdlib into an awkward shape just to dodge a clean abstraction that's genuinely warranted. Flag the tradeoff and let me decide. Push back when *I'm* the one over-engineering.
+
+## Tests
+
+A failing test is a bug report, not a spec change. Default assumption: the test is right and the code is wrong.
+
+When a test fails:
+1. Read the actual failure output. Quote the assertion, expected vs actual.
+2. State the hypothesis for WHY it fails before touching anything.
+3. Trace the failure to the source line in the implementation.
+4. Only then decide: is the bug in the code or in the test's expectation?
+
+Never do the following without explicit approval from me:
+- Change an assertion to match observed output
+- Loosen an assertion (exact equality → `pytest.approx`, `in`, `assertTrue`, regex, `is not None`)
+- Add `@pytest.mark.xfail`, `skip`, or `try/except` around the failing call
+- Delete or comment out a test
+- Widen a type or add a fallback/default just to make the test pass
+
+If you believe the test expectation is wrong, STOP and tell me:
+- what the test asserts
+- what the code actually does
+- why you think the expectation, not the code, is incorrect
+Then wait. Do not edit either file.
+
+Never report "tests pass" unless you ran them and the output shows it. Paste the summary line.

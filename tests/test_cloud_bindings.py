@@ -22,7 +22,8 @@ from app.core.security import decrypt
 from app.db.repositories.resources import cloud_services as repo
 from app.workflow_engine.bindings import cloud_store          # imported → registers the s3 checks
 from app.workflow_engine.bindings.registry import ref_exists
-from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder
+from app.workflow_engine.builders.graphs.base_builder import Err
+from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, OkGraph
 from app.workflow_engine.nodes.registry import registry
 from app.workflow_engine.core.binding import (
     DEFAULT_S3_ID,
@@ -194,6 +195,112 @@ def test_subgraph_inheriting_custom_parent_store_does_not_warn():
         parent_bindings=default_binding_pool({"store": _BUCKET_A}),
     )
     assert not any("overrides inherited 'store'" in w for w in warnings), warnings
+
+
+def test_two_subgraph_nodes_reusing_one_subgraph_keep_independent_bindings(client, db):
+    # Two base_subgraph nodes (SAME node type) reuse the SAME subgraph, each NODE
+    # binding a DIFFERENT store. Each node's binding must be honoured independently.
+    # Driven through the real /subgraphs + /graphs API; the observable per-binding
+    # signal is the builder's "overrides inherited 'store'" warning — one per node,
+    # each naming that node's own bucket.
+    #
+    # Currently broken: the subgraph-def cache is keyed by subgraph_id, not node id
+    # (subgraph_builder.py define_internal_mapping), so the second node is skipped —
+    # its schema is never set (KeyError at base_builder.py:364) and its binding is
+    # dropped. This test asserts the intended, fixed behaviour.
+    bucket_a = _save_cloud(db, name="A", bucket="bucket-a").id
+    bucket_b = _save_cloud(db, name="B", bucket="bucket-b").id
+
+    sid = client.post(
+        "/subgraphs/",
+        json={"name": "leaf", "nodes": {"p1": {"id": "p1", "type": "v1_proc_1"}}, "edges": []},
+    ).json()["id"]
+
+    def _sg_node(node_id: str, store_id: str) -> dict:
+        return {
+            "id": node_id,
+            "type": "base_subgraph",
+            "config": {"subgraph_id": sid},
+            "bindings": {"store": {"kind": "s3", "alias": "store", "id": store_id}},
+        }
+
+    r = client.post(
+        "/graphs/",
+        json={
+            "name": "two-instances",
+            "nodes": {"sg_a": _sg_node("sg_a", bucket_a), "sg_b": _sg_node("sg_b", bucket_b)},
+            "edges": [],
+        },
+    )
+    assert r.status_code == 201, r.text
+    warnings = " ".join(r.json()["warnings"])
+    assert bucket_a in warnings, warnings   # sg_a's binding honoured
+    assert bucket_b in warnings, warnings   # sg_b's binding honoured — the one currently dropped
+
+
+# ── two nodes, one subgraph, a REQUIRED (non-defaulted) binding ──────────────
+# The tests above prove per-node bindings surface as warnings. These prove the
+# harder case: a binding the inner node *requires*. 'db' has no graph default
+# (unlike 's3'/'llm'), so a subgraph instance that fails to supply it is a hard
+# validation ERROR — and each of the two nodes reusing the subgraph must be
+# checked against ITS OWN bindings. The first node fully validates + caches the
+# subgraph def; the second hits the cached else-branch, where the schema is
+# reused but validate_recursive_node_bindings re-checks bindings per instance.
+
+_DB_SALES_A = ResourceRef(kind="db", alias="sales", id="db-a")
+_DB_SALES_B = ResourceRef(kind="db", alias="sales", id="db-b")
+
+
+def _db_subgraph() -> SubgraphDef:
+    """Self-contained trigger→sink subgraph (no external boundary, so a base_subgraph
+    node reusing it is both trigger and sink) whose trigger REQUIRES a 'db' binding
+    (alias 'sales', declared by trigger_db_query)."""
+    return SubgraphDef(
+        nodes={
+            "q": NodeDef(id="q", type="trigger_db_query", config={"query": "SELECT 1"}),
+            "s": NodeDef(id="s", type="v1_sink"),
+        },
+        edges=[EdgeDef(from_node_id="q", from_slot="default", to_node_id="s", to_port="default")],
+        resources={},
+    )
+
+
+def _two_db_nodes_result(bindings_a, bindings_b, *, sid="leaf-db"):
+    """Validate a parent graph with two base_subgraph nodes pointing at the SAME
+    db subgraph, each carrying its own bindings. Returns the builder result."""
+    child = _db_subgraph()
+    lookup = lambda s: child if s == sid else None                       # noqa: E731
+    b = GraphBuilder(lookup, all_refs_valid, registry)
+    b.add_node("sg_a", "base_subgraph", config={"subgraph_id": sid})
+    b.add_node("sg_b", "base_subgraph", config={"subgraph_id": sid})
+    b._nodes["sg_a"].bindings = bindings_a
+    b._nodes["sg_b"].bindings = bindings_b
+    b._bindings = default_binding_pool({})
+    return b.validate_with_errors()
+
+
+def test_two_subgraph_nodes_each_supply_required_db_binding_validates():
+    # Both nodes supply their own (different) 'db' binding → both instances satisfy
+    # the inner node's requirement → the graph validates.
+    result = _two_db_nodes_result(
+        bindings_a={"sales": _DB_SALES_A},
+        bindings_b={"sales": _DB_SALES_B},
+    )
+    assert isinstance(result, OkGraph), result
+
+
+def test_second_subgraph_node_missing_required_db_binding_fails():
+    # sg_a supplies the binding (validates + caches the subgraph); sg_b supplies
+    # NOTHING. Per-node isolation: the subgraph def caches only its OWN resources
+    # (build_subgraph returns them alongside the builder), so sg_a's 'sales' does
+    # not leak to sg_b — sg_b's cached-else-branch binding check finds the inner
+    # node's 'sales' requirement unsatisfied and errors.
+    result = _two_db_nodes_result(
+        bindings_a={"sales": _DB_SALES_A},
+        bindings_b={},
+    )
+    assert isinstance(result, Err), result
+    assert any("missing required binding for slot 'sales'" in e for e in result.errors), result.errors
 
 
 def test_nested_subgraph_store_conflict_propagates_to_top():

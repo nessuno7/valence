@@ -26,8 +26,6 @@ from functools import lru_cache
 import hashlib
 import json
 
-# TODO: handle missing schema in subgraph (mus fecth from db)
-
 def _type_name(annotation) -> str:
     """Render a Python/Pydantic annotation as a display string (e.g. "list[int]")."""
     origin = typing.get_origin(annotation)
@@ -183,7 +181,7 @@ def _build_spec_subgraph(subgraph_def: SubgraphDef, subgraph_id: str, name: str)
         "outputs": outputs,
         "configFields": [],
         "subgraph_id": subgraph_id,
-        "bindings": dict(subgraph_def.resources), # TODO: check correct way to output this, must update frontend to show ONLY  (if you want to modify the sugrahs bingind must do so from the subgraph editro)
+        "bindings": dict(subgraph_def.resources),
         # this is a dict of str -> resource ref
         # mapping is None ⇒ the subgraph was last saved invalid; the palette flags it.
         "valid": subgraph_def.mapping is not None,
