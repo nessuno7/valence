@@ -189,7 +189,18 @@ export default function GraphActions() {
       setValidationErrors(g.validation_errors ?? []);
       setWarnings(g.warnings ?? []);
     } catch (err) {
-      setApiError(toApiError(err).message);
+      const e = toApiError(err);
+      // A 404 means the dropdown is a stale snapshot: the selected id no longer
+      // exists on the backend (e.g. the graph's id changed after a db reset or a
+      // delete+recreate). Re-list so the picker shows current ids, drop the dead
+      // selection, and say so — rather than a bare "Graph not found".
+      if (e.status === 404) {
+        await refreshLists();
+        setSelectedToLoad("");
+        setApiError("That graph no longer exists — the list was out of date and has been refreshed. Pick it again.");
+      } else {
+        setApiError(e.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -206,7 +217,16 @@ export default function GraphActions() {
       setValidationErrors(g.validation_errors ?? []);
       setWarnings(g.warnings ?? []);
     } catch (err) {
-      setApiError(toApiError(err).message);
+      const e = toApiError(err);
+      // Same stale-snapshot fix as handleLoadGraph: a 404 means the picker's id is
+      // gone on the backend, so re-list, clear the dead pick, and explain.
+      if (e.status === 404) {
+        await refreshLists();
+        setSelectedSubToLoad("");
+        setApiError("That subgraph no longer exists — the list was out of date and has been refreshed. Pick it again.");
+      } else {
+        setApiError(e.message);
+      }
     } finally {
       setLoading(false);
     }

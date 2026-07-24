@@ -697,6 +697,24 @@ def _summarize(ev, scheduled, client) -> str:
             return f"{base} failed: {a.failure.message or 'unknown error'}"
         return f"{base} {status}"
 
+    elif et == EventType.EVENT_TYPE_SIGNAL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED:
+        a = ev.signal_external_workflow_execution_initiated_event_attributes
+        # Stash the name so the delivery event (SIGNALED) can echo it — that event
+        # carries only the initiated_event_id, not the signal name itself.
+        scheduled[ev.event_id] = {"signal_name": a.signal_name}
+        return f"Signal '{a.signal_name}' → '{a.workflow_execution.workflow_id}'"
+
+    elif et == EventType.EVENT_TYPE_EXTERNAL_WORKFLOW_EXECUTION_SIGNALED:
+        a = ev.external_workflow_execution_signaled_event_attributes
+        name = scheduled.get(a.initiated_event_id, {}).get("signal_name")
+        tgt = a.workflow_execution.workflow_id
+        return f"Signal '{name}' delivered → '{tgt}'" if name else f"Signal delivered → '{tgt}'"
+
+    elif et == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
+        # Receiving side: this workflow got a signal. The name is carried directly.
+        a = ev.workflow_execution_signaled_event_attributes
+        return f"Received signal '{a.signal_name}'"
+
     kind = EventType.Name(ev.event_type).removeprefix("EVENT_TYPE_").replace("_", " ").lower()
     act = ev.activity_task_scheduled_event_attributes.activity_type.name
     return f"{kind} — {act}" if act else kind
