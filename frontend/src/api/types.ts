@@ -397,3 +397,20 @@ export type RunSummary = {
   finished_at?: string | null;
   result?: Record<string, SinkOutput> | null;
 };
+
+// One child workflow (subgraphRef fan-in / map fan-out element) spawned by a run,
+// as recorded in the child_runs cache. Its child_workflow_id streams from the
+// same /runs/{id}/events/stream endpoint as a top-level run.
+export type ChildRunSummary = {
+  child_workflow_id: string;
+  subgraph_id: string;
+  root_workflow_id: string;
+  parent_workflow_id: string;
+  node_id: string;                          // the subgraphRef/map node that spawned it
+  item_index?: number | null;               // map fan-out index; null for a plain subgraphRef child
+  run_id?: string | null;
+  status?: string | null;                   // completed/failed/cancelled/terminated/timed_out; null while live
+  error_message?: string | null;
+  created_at: string;
+  finished_at?: string | null;
+};

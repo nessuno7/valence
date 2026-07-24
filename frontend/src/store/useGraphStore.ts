@@ -22,7 +22,7 @@ export type PipelineRFEdge = Edge<{ from_slot: string; to_port: string }>;
 // around loops). Shared by new (onConnect) and loaded (deserializeGraph) edges.
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
-type RunPhase = "idle" | "running" | "completed" | "failed" | "paused" | "cancelled";
+export type RunPhase = "idle" | "running" | "completed" | "failed" | "paused" | "cancelled";
 
 export type RunState = {
   workflowId: string | null;

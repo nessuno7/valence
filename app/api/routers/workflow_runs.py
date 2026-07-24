@@ -9,9 +9,14 @@ from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from functools import partial
+import json
+from fastapi.responses import StreamingResponse
+from temporalio.api.enums.v1 import EventType
+from app.db.session import SessionLocal
 
 from app.db.session import get_db
 from app.db.repositories import workflow_runs
+from app.db.repositories import child_runs
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
@@ -31,8 +36,8 @@ from app.workflow_engine.builders.schema_builder import SchemaBuilder as Sb
 from app.workflow_engine.schemas.registry import schema_registry
 from app.workflow_engine.contracts.registry import contract_registry
 from app.workflow_engine.nodes.registry import registry
-
-
+from app.workflow_engine.activities.node_runner_input import RunnerInput
+from app.workflow_engine.engine.input_class.executor_input import SubgraphExecutorInput
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -521,3 +526,225 @@ async def provide_input(
     # 3. deliver the value to the workflow — same signal mechanism as pause/resume
     await handle.signal(GraphExecutor.provide_input, args=[body.node_id, body.value])
     return {"provided": True, "node_id": body.node_id}
+
+
+_NOISE_EVENTS = frozenset({
+    EventType.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED,
+    EventType.EVENT_TYPE_WORKFLOW_TASK_STARTED,
+    EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED,
+})
+
+# Child-workflow terminal events → the status vocabulary shared with WorkflowRun,
+# plus the snake_case attribute container each one carries (all expose
+# .workflow_execution and .initiated_event_id).
+_CHILD_TERMINAL = {
+    EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_COMPLETED:  ("completed",  "child_workflow_execution_completed_event_attributes"),
+    EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_FAILED:     ("failed",     "child_workflow_execution_failed_event_attributes"),
+    EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_TIMED_OUT:  ("timed_out",  "child_workflow_execution_timed_out_event_attributes"),
+    EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_CANCELED:   ("cancelled",  "child_workflow_execution_canceled_event_attributes"),
+    EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_TERMINATED: ("terminated", "child_workflow_execution_terminated_event_attributes"),
+}
+
+# Every event type that touches a ChildRun row — the loop opens a DB session only
+# for these.
+_CHILD_EVENTS = frozenset(
+    {EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED,
+     EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED}
+    | set(_CHILD_TERMINAL)
+)
+
+
+def _backfill_child(ev, scheduled, db, *, user_id, parent_id, root_id) -> None:
+    """Populate/advance the ChildRun row for one child-workflow event, exactly as
+    WorkflowRun caches terminal status. Idempotent — the stream replays history,
+    so every event is observed at least once. The child_workflow_id (the PK) is
+    carried directly on STARTED/terminal events, so those are plain updates; only
+    INITIATED needs the decoded metadata _summarize stashed in `scheduled`."""
+    et = ev.event_type
+    if et == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED:
+        info = scheduled.get(ev.event_id)
+        if not info or not info.get("subgraph_id"):
+            return  # input didn't decode → don't write a half row
+        child_runs.save_child_run(
+            db,
+            child_workflow_id=info["child_workflow_id"],
+            user_id=user_id,
+            subgraph_id=info["subgraph_id"],
+            root_workflow_id=root_id,
+            parent_workflow_id=parent_id,
+            node_id=info["node_id"],
+            item_index=info["item_index"],
+        )
+    elif et == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED:
+        a = ev.child_workflow_execution_started_event_attributes
+        child_runs.set_child_run_id(
+            db,
+            child_workflow_id=a.workflow_execution.workflow_id,
+            run_id=a.workflow_execution.run_id,
+        )
+    elif et in _CHILD_TERMINAL:
+        status, attr = _CHILD_TERMINAL[et]
+        a = getattr(ev, attr)
+        msg = a.failure.message if et == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_FAILED else None
+        child_runs.set_child_status(
+            db,
+            child_workflow_id=a.workflow_execution.workflow_id,
+            status=status,
+            error_message=msg or None,
+        )
+
+
+# ----LOGGING (made by claude code)
+def _summarize(ev, scheduled, client) -> str:
+    # Friendly one-liner. Accessing a wrong-type attribute container returns an
+    # empty proto (not an error), so the activity-type probe is safe on any event
+    # and only fills in on the *scheduled* event that actually carries it.
+    et = ev.event_type
+
+    if et in _NOISE_EVENTS:
+        return ""
+    if et == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
+        attrs = ev.activity_task_scheduled_event_attributes
+        if attrs.activity_type.name == "cleanup_run_files":
+            payloads_seq = attrs.input.payloads
+
+            # Pass type hints matching the positional arguments of your activity
+            decoded_values = client.data_converter.payload_converter.from_payloads(
+                payloads_seq,
+                type_hints=[str, str, str]  # workflow_id, store_id, user_id
+            )
+
+            # Unpack the list directly into named variables
+            workflow_id, store_id, user_id = decoded_values
+
+            scheduled[ev.event_id] = {"type": attrs.activity_type.name, "store_id": store_id}
+            return f"Cleanup queued (store '{store_id}')"
+
+        if attrs.input and attrs.input.payloads:
+            payload = attrs.input.payloads[0]
+
+            # 2. Decode the payload directly into your RunnerInput model type
+            runner_input: RunnerInput = client.data_converter.payload_converter.from_payload(
+                payload,
+                type_hint=RunnerInput
+            )
+            scheduled[ev.event_id] = {"type":attrs.activity_type.name, "node_id": runner_input.node_def.id, "node_type": runner_input.node_def.type}
+        else:
+            scheduled[ev.event_id] = {"type":attrs.activity_type.name, "node_id": attrs.activity_id, "node_type": "not found"}
+        return f"Node '{scheduled[ev.event_id]['node_id']}' ({scheduled[ev.event_id]['node_type']}) queued"
+
+    elif et == EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED:
+        a = ev.activity_task_started_event_attributes
+        info = scheduled.get(a.scheduled_event_id, {})
+        if info.get("type") == "cleanup_run_files":
+            return f"Cleanup running (store '{info.get('store_id')}')"
+        return f"Node '{info.get('node_id')}' ({info.get('node_type')}) running (attempt {a.attempt})"
+
+    elif et == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+        a = ev.activity_task_completed_event_attributes
+        info = scheduled.get(a.scheduled_event_id, {})
+        if info.get("type") == "cleanup_run_files":
+            return f"Cleanup done (store '{info.get('store_id')}')"
+        return f"Node '{info.get('node_id')}' ({info.get('node_type')}) done"
+
+    elif et == EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED:
+        a = ev.activity_task_failed_event_attributes
+        info = scheduled.get(a.scheduled_event_id, {})
+        if info.get("type") == "cleanup_run_files":
+            return f"Cleanup failed (store '{info.get('store_id')}'): {a.failure.message or 'unknown error'}"
+        return f"Node '{info.get('node_id')}' ({info.get('node_type')}) failed: {a.failure.message or 'unknown error'}"
+
+    elif et == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED:
+        a = ev.start_child_workflow_execution_initiated_event_attributes
+        child_id = a.workflow_id
+        node_id = subgraph_id = None
+        if a.input and a.input.payloads:
+            try:
+                si: SubgraphExecutorInput = client.data_converter.payload_converter.from_payload(
+                    a.input.payloads[0], type_hint=SubgraphExecutorInput
+                )
+                node_id, subgraph_id = si.graph_root_node_id, si.subgraph_id
+            except Exception:
+                pass
+        # The fan-out index lives only in a map child's id ("map-<node>-<i>-<uuid>").
+        # node_id may itself contain '-', so strip the known prefix before reading i.
+        item_index = None
+        if node_id and child_id.startswith("map-"):
+            tail = child_id.removeprefix(f"map-{node_id}-").split("-", 1)[0]
+            item_index = int(tail) if tail.isdigit() else None
+        # Keyed by this event's own id — STARTED/terminal events reference it as
+        # their initiated_event_id.
+        scheduled[ev.event_id] = {
+            "child_workflow_id": child_id, "subgraph_id": subgraph_id,
+            "node_id": node_id, "item_index": item_index,
+        }
+        where = f"node '{node_id}'" if node_id else "subgraph"
+        return f"Subgraph '{child_id}' queued ({where})"
+
+    elif et == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED:
+        a = ev.child_workflow_execution_started_event_attributes
+        info = scheduled.get(a.initiated_event_id, {})
+        node = f" (node '{info['node_id']}')" if info.get("node_id") else ""
+        return f"Subgraph '{a.workflow_execution.workflow_id}' running{node}"
+
+    elif et in _CHILD_TERMINAL:
+        status, attr = _CHILD_TERMINAL[et]
+        a = getattr(ev, attr)
+        info = scheduled.get(a.initiated_event_id, {})
+        node = f" (node '{info['node_id']}')" if info.get("node_id") else ""
+        base = f"Subgraph '{a.workflow_execution.workflow_id}'{node}"
+        if et == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_FAILED:
+            return f"{base} failed: {a.failure.message or 'unknown error'}"
+        return f"{base} {status}"
+
+    kind = EventType.Name(ev.event_type).removeprefix("EVENT_TYPE_").replace("_", " ").lower()
+    act = ev.activity_task_scheduled_event_attributes.activity_type.name
+    return f"{kind} — {act}" if act else kind
+
+
+# --- stream Temporal event history live (SSE) ---
+@router.get("/{workflow_id}/events/stream")
+async def stream_run_events(workflow_id: str, request: Request):
+    # Ownership + root resolution with a short-lived session, then release it — do
+    # NOT hold a Depends(get_db) connection for the whole (possibly long) stream.
+    # The streamed id is either a top-level run OR a known child (drill-down into a
+    # nested subgraph); anything else is 404. A child row already carries the true
+    # root, so grandchildren backfilled below inherit the correct root_workflow_id.
+    with SessionLocal() as db:
+        if workflow_runs.get_run(db, user_id=MOCK_USER_ID, workflow_id=workflow_id) is not None:
+            root_id = workflow_id
+        else:
+            child = child_runs.get_child_run(db, user_id=MOCK_USER_ID, child_workflow_id=workflow_id)
+            if child is None:
+                raise HTTPException(status_code=404, detail="Run not found")
+            root_id = child.root_workflow_id
+    client = _get_client(request)
+    handle = client.get_workflow_handle(workflow_id)
+    async def gen():
+        scheduled: dict[int, dict] = {}
+        try:
+            # wait_new_event=True follows a live run and yields new events as they
+            # occur; once the workflow closes the server returns the final events
+            # and the iterator ends. An already-terminal run just replays + ends.
+            async for ev in handle.fetch_history_events(wait_new_event=True):
+                summary = _summarize(ev, scheduled, client)   # if summary == "" the frontend hides the log in simple view
+                # Backfill the ChildRun cache for child-workflow events. Short-lived
+                # session per event — never hold a connection across the stream.
+                if ev.event_type in _CHILD_EVENTS:
+                    with SessionLocal() as db:
+                        _backfill_child(ev, scheduled, db, user_id=MOCK_USER_ID,
+                                        parent_id=workflow_id, root_id=root_id)
+                payload = {
+                    "event_id": ev.event_id,
+                    "event_time": ev.event_time.ToDatetime().isoformat() if ev.event_time else None,
+                    "event_type": EventType.Name(ev.event_type),
+                    "summary": summary,
+                    "raw": str(ev),              # Raw view (full proto dump)
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
+        except Exception as e:  # worker gone / terminated mid-stream — don't 500
+            yield f"event: error\ndata: {json.dumps({'message': str(e)})}\n\n"
+        finally:
+            yield "event: done\ndata: {}\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")

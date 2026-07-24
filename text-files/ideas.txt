@@ -131,7 +131,6 @@ xx - make the file folder format selection non hardcoded
 xx- web scraping with SearXNG (connect MCP with openclaw)
 
 
-
 extra: implement logs through langfuse / connessioni tramite websocket 
 (UNIVERSAL LOG) Opentelemtry: natively supported by temporal
 Langfuse: to use if LLM API calls

@@ -1163,6 +1163,121 @@ button.link-button {
 }
 /* ── end user-input modal ──────────────────────────────────────── */
 
+/* ── logs window (draggable, NON-modal Temporal event stream) ───── */
+/* No backdrop on purpose: the page stays interactive (Terminate, canvas, …)
+   while this floats above it. Positioned via inline left/top from drag state. */
+.logs-window {
+  position: fixed;
+  width: 680px;
+  height: 560px;
+  min-width: 320px;
+  min-height: 220px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  z-index: 9998;
+  overflow: hidden;
+  /* Drag the bottom-right grip to resize freely (wider / taller / whatever);
+     the header still moves the window. */
+  resize: both;
+}
+.logs-window-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  background: #f3f4f6;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.logs-window-header:active { cursor: grabbing; }
+.logs-window-title { font-weight: 700; font-size: 13px; }
+.logs-window-modes { display: flex; gap: 4px; margin-left: auto; }
+.logs-window-modes button {
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: white;
+  color: var(--text);
+  cursor: pointer;
+}
+.logs-window-modes button.active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: white;
+}
+.logs-window-close {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  color: var(--muted);
+}
+.logs-window-children {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  background: #eef2f7;
+  border-bottom: 1px solid var(--border);
+}
+.logs-children-label { font-size: 11px; color: var(--muted); margin-right: 2px; }
+.logs-children-hint { font-size: 11px; color: var(--muted); cursor: help; margin-right: 4px; }
+.logs-child-chip {
+  font-size: 11px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: white;
+  color: var(--text);
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.logs-child-chip.active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: white;
+}
+.logs-window-body {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  background: #0b1020;
+  color: #d1d5db;
+}
+.logs-line { display: flex; gap: 8px; padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+.logs-time { color: #6b7280; flex: none; }
+.logs-id { color: #60a5fa; flex: none; }
+.logs-icon { flex: none; width: 1.2em; text-align: center; }
+.logs-raw {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #cbd5e1;
+}
+.logs-window-note { color: #9ca3af; padding: 4px 0; font-style: italic; }
+.logs-window-note.error { color: #f87171; font-style: normal; }
+/* ── end logs window ───────────────────────────────────────────── */
+
 /* ── node picker (opened from the header "Add node" button) ─────── */
 .np-overlay {
   position: fixed;

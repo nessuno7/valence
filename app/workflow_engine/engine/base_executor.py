@@ -79,6 +79,10 @@ class BaseExecutor(ABC):
         self._run_id: str = ""  # root run id; passed to node_runner so file_keygen scopes intermediates to the whole run
         self._user_id: str = ""
         self.IS_SUBGRAPH = False
+        # Every distinct object store the run could have written intermediates to
+        # (graph default + any node/subgraph 'store' override, whole tree). Root-only;
+        # computed once in _initialize_all_dicts and swept by _cleanup_files.
+        self._store_ids: list[str] = []
 
         # MAP NODE
         self._map_node_ids: set[str] = set()
@@ -243,23 +247,52 @@ class BaseExecutor(ABC):
         for id in self._loop_node_ids:
             self._loop_run_count[id] = 0 # new loop count is returned by the node loop execute tuple
 
-    async def _cleanup_files(self):
         if not self.IS_SUBGRAPH:
+            self._store_ids = self._collect_store_ids(graph_def)
+
+    def _collect_store_ids(self, graph_def: GraphDef) -> list[str]:
+        # Union of every 'store' resource the run could resolve to: the graph default
+        # (or graph-level override) plus any per-node or per-subgraph override, across
+        # the WHOLE tree (self._subgraphs_dict is the fully-transitive set). A node's
+        # effective store is always one of {node binding, subgraph resource, graph
+        # global}, so this union is a superset — deleting a run-prefix in a store that
+        # was never written to is a cheap no-op LIST. sorted(): the set iteration order
+        # must be deterministic for Temporal replay (see _cleanup_files).
+        alias = DEFAULT_S3_REF.alias
+        ids = {self._graph_global_resources.get(alias, DEFAULT_S3_REF).id}
+        def add_node_overrides(nodes: dict):
+            for nd in nodes.values():
+                ref = nd.bindings.get(alias)
+                if ref is not None:
+                    ids.add(ref.id)
+        add_node_overrides(graph_def.nodes)
+        for sub in self._subgraphs_dict.values():
+            ref = sub.resources.get(alias)
+            if ref is not None:
+                ids.add(ref.id)
+            add_node_overrides(sub.nodes)
+        return sorted(ids)
+
+    async def _cleanup_files(self):
+        # Reap this run's intermediates from EVERY store it could have written to, not
+        # just the graph default — a node or subgraph that overrides 'store' scatters
+        # scratch files into other buckets that the single-store sweep used to leak
+        # (the builder still WARNS on such overrides; this makes cleanup match reality).
+        if self.IS_SUBGRAPH:
+            return  # child executors never clean up: the root sweep covers the whole tree (shared run-id prefix)
+        for store_id in self._store_ids:
             try:
-                # Delete intermediates from THIS graph's store (default or the user's
-                # override), not a hardcoded default — otherwise a non-default graph's
-                # scratch files never get reaped.
-                store_ref = self._graph_global_resources.get(DEFAULT_S3_REF.alias, DEFAULT_S3_REF)
                 await workflow.execute_activity(
                     cleanup_run_files,
-                    args=[workflow.info().workflow_id, store_ref.id, self._user_id],
+                    args=[workflow.info().workflow_id, store_id, self._user_id],
                     start_to_close_timeout=timedelta(seconds=30),
                     retry_policy=RetryPolicy(maximum_attempts=1),
                 )
             except Exception:
-                # Best-effort: leftover intermediates are reaped by the 2-day ILM rule.
-                # Never flip a run's outcome or mask the real error on cleanup failure.
-                workflow.logger.warning("run-file cleanup failed; relying on bucket expiry")
+                # Best-effort, per store: a dead credential row or one unreachable bucket
+                # must not stop the sweep of the others. Leftovers are reaped by the 2-day
+                # ILM rule. Never flip a run's outcome or mask the real error on cleanup.
+                workflow.logger.warning(f"run-file cleanup failed for store '{store_id}'; relying on bucket expiry")
 
     @abstractmethod
     async def _await_input(self, node_def, inputs):
@@ -307,7 +340,8 @@ class BaseExecutor(ABC):
             subgraph_inputs=inputs[node_def.id],
             subgraph_dict=self._subgraphs_dict,
             graph_root_node_id=node_def.id,
-            all_bindings = self._graph_global_resources | self._subgraphs_dict[node_def.config["subgraph_id"]].resources | node_def.bindings # dominance (low→high): global | subgraph-own | this node. .resources is own-only (build_subgraph), so the global layer is rebuilt here
+            all_bindings = self._graph_global_resources | self._subgraphs_dict[node_def.config["subgraph_id"]].resources | node_def.bindings, # dominance (low→high): global | subgraph-own | this node. .resources is own-only (build_subgraph), so the global layer is rebuilt here
+            subgraph_id = node_def.config["subgraph_id"]
         )
 
         handle = await workflow.start_child_workflow(
@@ -387,7 +421,8 @@ class BaseExecutor(ABC):
                     subgraph_inputs={in_key: item},     # feed ONE element (keyed by the boundary name)
                     subgraph_dict=self._subgraphs_dict,
                     graph_root_node_id=node_def.id,
-                    all_bindings = bindings
+                    all_bindings = bindings,
+                    subgraph_id = subgraph_id
                 ),
                 id=f"map-{node_def.id}-{i}-{workflow.uuid4()}",
                 parent_close_policy=ParentClosePolicy.REQUEST_CANCEL,

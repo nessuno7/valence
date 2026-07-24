@@ -11,6 +11,7 @@ Runs inside the app container (`make test`) or on the host with the stack up
 (`make up`); either way localhost:8000 reaches the API. The single place any endpoint
 interaction lives — add new helpers here, not in individual test modules.
 """
+import json
 import time
 
 import httpx
@@ -146,6 +147,67 @@ def poll_for_phase(workflow_id: str, phase: str, timeout: int = POLL_TIMEOUT) ->
             pytest.fail(f"run reached terminal phase '{last['phase']}' while waiting for '{phase}': {last}")
         time.sleep(POLL_INTERVAL)
     pytest.fail(f"Timed out waiting for phase '{phase}', last status: {last}")
+
+
+# ── run logs: SSE event stream + child-run cache ─────────────────────────────
+def stream_events(workflow_id: str, timeout: int = POLL_TIMEOUT) -> list[dict]:
+    """Consume the run's Server-Sent-Events history stream to completion and return
+    the parsed per-event `data:` payloads (event_id/event_type/summary/raw/…).
+
+    Consuming the stream is ALSO what triggers the ChildRun backfill for that run's
+    child-workflow events, so a test must let this finish before asserting on
+    /child-runs. Only safe on a settled run — a live run's stream never ends.
+    """
+    events: list[dict] = []
+    url = f"{BASE_URL}/runs/{workflow_id}/events/stream"
+    with httpx.stream("GET", url, timeout=timeout) as r:
+        r.raise_for_status()
+        event_name = None  # SSE `event:` line for the message currently being read
+        for line in r.iter_lines():
+            if not line:                       # blank line terminates one SSE message
+                event_name = None
+                continue
+            if line.startswith("event:"):
+                event_name = line.partition(":")[2].strip()
+            elif line.startswith("data:"):
+                data = line.partition(":")[2].strip()
+                if event_name == "done":       # trailer that closes the stream
+                    break
+                if event_name == "error":      # worker gone / mid-stream failure
+                    continue
+                events.append(json.loads(data))
+    return events
+
+
+def list_child_runs(parent_workflow_id: str) -> list[dict]:
+    """Immediate child workflows of a run (root or a nested child), as backfilled by
+    stream_events. Ordered by map index then start time."""
+    r = httpx.get(f"{BASE_URL}/child-runs/parent/{parent_workflow_id}", timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def list_subgraph_runs(subgraph_id: str) -> list[dict]:
+    """Every recorded run of a subgraph across all parents (library view), most
+    recent first."""
+    r = httpx.get(f"{BASE_URL}/child-runs/subgraph/{subgraph_id}", timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def get_child_run(child_workflow_id: str) -> httpx.Response:
+    """Raw response so callers can assert on 404 as well as the row."""
+    return httpx.get(f"{BASE_URL}/child-runs/{child_workflow_id}", timeout=10)
+
+
+def delete_child_run(child_workflow_id: str) -> httpx.Response:
+    return httpx.delete(f"{BASE_URL}/child-runs/{child_workflow_id}", timeout=10)
+
+
+def delete_child_subtree(root_workflow_id: str) -> dict:
+    r = httpx.delete(f"{BASE_URL}/child-runs/root/{root_workflow_id}", timeout=10)
+    r.raise_for_status()
+    return r.json()
 
 
 def poll_for_awaiting(workflow_id: str, node_id: str, timeout: int = POLL_TIMEOUT) -> dict:

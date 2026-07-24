@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import type { FileRef, OutputValue, RunSummary } from "../api/types";
 import { useGraphStore } from "../store/useGraphStore";
+import LogsWindow from "./LogsWindow";
 
 export default function RunControls() {
   const loadedGraphId = useGraphStore((s) => s.loadedGraphId);
@@ -41,6 +42,8 @@ export default function RunControls() {
   // Past runs of the loaded graph, most recent first (backend-ordered).
   const [runHistory, setRunHistory] = useState<RunSummary[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string>("");
+  // Floating, non-modal Temporal event-log window (live SSE stream).
+  const [logsOpen, setLogsOpen] = useState(false);
 
   const refreshHistory = async (graphId: string) => {
     try {
@@ -283,6 +286,11 @@ export default function RunControls() {
           <button className="danger" onClick={handleTerminate}>
             ⨯ Terminate
           </button>
+          {/* Live Temporal event log — opens a draggable, non-modal window that
+              keeps streaming (and stays visible) even after the run finishes. */}
+          <button className="secondary" onClick={() => setLogsOpen(true)} disabled={!run.workflowId}>
+            ▤ Logs
+          </button>
         </div>
       )}
 
@@ -380,6 +388,14 @@ export default function RunControls() {
             </button>
           </div>
         </>
+      )}
+
+      {logsOpen && run.workflowId && (
+        <LogsWindow
+          workflowId={run.workflowId}
+          phase={run.phase}
+          onClose={() => setLogsOpen(false)}
+        />
       )}
     </div>
   );

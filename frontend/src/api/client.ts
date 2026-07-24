@@ -18,6 +18,7 @@ import type {
   RunStartResponse,
   RunStatus,
   RunSummary,
+  ChildRunSummary,
   SchemaCatalog,
   SchemaDetail,
   SchemaListItem,
@@ -331,9 +332,30 @@ export async function getDownloadUrl(
   return r.data;
 }
 
+// Absolute URL for the run's Temporal event stream (SSE). EventSource needs a
+// full URL — it can't ride the axios `http` instance / relative baseURL.
+export function runEventsStreamUrl(workflowId: string): string {
+  return `${baseURL}/runs/${workflowId}/events/stream`;
+}
+
 // Past runs of a graph, most recently started first (backend orders by created_at desc).
 export async function listRuns(graphId: string): Promise<RunSummary[]> {
   const r = await http.get<RunSummary[]>(`/runs/graph/${graphId}`);
+  return r.data;
+}
+
+// Immediate child workflows of a run (one drill-down level). Populated by the
+// backfill as the parent's event stream is consumed, so the list grows while a
+// run is live. Ordered by map index then start time.
+export async function listChildRuns(parentWorkflowId: string): Promise<ChildRunSummary[]> {
+  const r = await http.get<ChildRunSummary[]>(`/child-runs/parent/${parentWorkflowId}`);
+  return r.data;
+}
+
+// Every recorded run of a subgraph across all parents — the "open subgraph → past
+// runs" library view.
+export async function listSubgraphRuns(subgraphId: string): Promise<ChildRunSummary[]> {
+  const r = await http.get<ChildRunSummary[]>(`/child-runs/subgraph/${subgraphId}`);
   return r.data;
 }
 

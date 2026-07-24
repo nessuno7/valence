@@ -3,7 +3,6 @@ Main workflow
 '''
 
 from temporalio import workflow
-from datetime import timedelta
 import asyncio
 from temporalio.common import RetryPolicy
 from temporalio.workflow import RootInfo

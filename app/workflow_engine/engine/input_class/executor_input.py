@@ -16,3 +16,4 @@ class SubgraphExecutorInput(BaseExecutorInput):
     user_id: str
     graph_root_node_id:str
     all_bindings: dict[str, ResourceRef]
+    subgraph_id: str

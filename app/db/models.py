@@ -53,6 +53,25 @@ class WorkflowRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
     result: Mapped[dict | None]       = mapped_column(JSON)  # workflow return value, keyed by sink node id, with string output message
 
+class ChildRun(Base):
+    __tablename__ = "child_runs"
+
+    child_workflow_id: Mapped[str] = mapped_column(String, primary_key=True)  # sub-<uuid> / map-<nodeid>-<i>-<uuid>
+    user_id: Mapped[str]           = mapped_column(String, index=True)
+    subgraph_id: Mapped[str]       = mapped_column(String, index=True)  # design-time SubgraphDefinition.id — what the library browses by
+    root_workflow_id: Mapped[str]  = mapped_column(String, index=True)  # top-level WorkflowRun.workflow_id this descends from
+    parent_workflow_id: Mapped[str] = mapped_column(String, index=True)  # immediate parent (== root for depth-1 children)
+    node_id: Mapped[str]           = mapped_column(String)  # the subgraphRef/map node in the parent that spawned it
+    item_index: Mapped[int | None] = mapped_column(Integer)  # map fan-out index; NULL for a plain subgraphRef child
+    # run_id lands one event after the id (STARTED, not INITIATED); NULL until then.
+    run_id: Mapped[str | None]     = mapped_column(String)
+    # Terminal outcome, cached the first time the child is observed closed. NULL while live.
+    status: Mapped[str | None]        = mapped_column(String)   # completed/failed/cancelled/terminated/timed_out
+    error_message: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime]   = mapped_column(DateTime, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 # This sotres metadata regardin the files stored in the cloud (not the actual bytes)
 # id (uuid pk), user_id, graph_id?, workflow_id?, node_id?,
 # bucket, key, filename, content_type, size_bytes, etag, created_at
