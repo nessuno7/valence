@@ -12,11 +12,11 @@ Heavy work happens in the container; the host side is stdlib + asyncio only.
 # TODO(frontend): surface these as help/rules next to the Monaco editor so the
 # user knows the contract before running:
 #   - Define one top-level function named exactly `run`.
-#   - Its parameters are your input PORT NAMES plus `configs`, e.g.
-#       def run(default, configs): ...
+#   - Signature is always `def run(configs=None, **ports): ...` — your input
+#     ports arrive as keyword args by port name, in `ports`.
 #     (port names must be valid Python identifiers — enforce at node creation).
 #   - Read inputs through those params following your input schema, e.g.
-#       default["money"]["cents"]; list/collection fields live under ["items"].
+#       ports["default"]["money"]["cents"]; list/collection fields live under ["items"].
 #   - File inputs arrive already loaded as pandas DataFrames at their field position.
 #   - Return a dict matching the output schema. For a file output, just return a
 #     DataFrame — it's saved and turned into a file automatically.

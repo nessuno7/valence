@@ -318,13 +318,13 @@ class BaseExecutor(ABC):
         )
         self._child_handles[node_def.id] = handle
         task = asyncio.create_task(self._await_child(handle))
-        self._child_tasks.add(task) 
+        self._child_tasks.add(task)
         self._pending[task] = node_def
 
         return task
     
     @abstractmethod
-    async def _start_input_node(self, node_def:NodeDef):
+    async def _start_input_node(self, inputs: dict, node_def:NodeDef):
         ...
 
     def subsets_registering(self, subgraph_def, node_s:dict | None= None, contract_s:dict | None= None, schema_s:dict | None=None):

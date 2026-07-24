@@ -58,6 +58,9 @@ export default function NodeCodeEditor() {
   // Help panel is a plain toggle — only the Help button changes it, so typing or
   // clicking anywhere in the editor never dismisses it (stays open while coding).
   const [helpOpen, setHelpOpen] = useState(false);
+  // Separate toggle for the run() contract rules, pinned top-right of the params
+  // section (same plain-toggle behaviour as the editor's Help).
+  const [rulesOpen, setRulesOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   // Drag the handle to resize: dragging UP grows the editor. Clamp so both the
@@ -90,11 +93,57 @@ export default function NodeCodeEditor() {
   return (
     <div className="nce-pane" ref={wrapRef}>
       <div className="nce-top">
+        <button
+          type="button"
+          className="nce-help-btn nce-rules-btn"
+          onClick={() => setRulesOpen((v) => !v)}
+          title="How to write this node's run() function"
+        >
+          {rulesOpen ? "✕ Help" : "? Help"}
+        </button>
+        {rulesOpen && (
+          <aside className="nce-rules-panel">
+            <div className="nce-rules-title">
+              Writing <code>run()</code>
+            </div>
+            <ul className="nce-rules-list">
+              <li>
+                Define one top-level function named exactly <code>run</code>.
+              </li>
+              <li>
+                Signature is always <code>def run(configs=None, **ports): ...</code> — your input ports arrive
+                as keyword args by port name, in <code>ports</code>.
+              </li>
+              <li>
+                Read inputs through those keyword args following the input schema, e.g.{" "}
+                <code>ports["default"]["money"]["cents"]</code>; list/collection fields live under{" "}
+                <code>["items"]</code>.
+              </li>
+              <li>File inputs arrive already loaded as pandas DataFrames at their field position.</li>
+              <li>
+                Return a dict matching the output schema. For a file output, just return a DataFrame — it's
+                saved and turned into a file automatically.
+              </li>
+              <li>You may define any classes, helpers, constants, imports at top level.</li>
+              <li>
+                No extra imports beyond the sandbox image (pandas, pyarrow, stdlib). No network / no pip at run
+                time.
+              </li>
+              <li>Errors are reported back structurally — nothing passes silently.</li>
+            </ul>
+          </aside>
+        )}
         <div className="nce-mapping-scroll">
           {ready ? (
             <>
               <section className="nce-section">
-                <div className="nce-section-title">run() params → input ports + configs</div>
+                <div className="nce-section-title">
+                  <div className="nce-lc nce-code">
+                    <span className="tok-kw">def</span> <span className="tok-fn">run</span>
+                    <span className="tok-paren">()</span>
+                  </div>
+                  <div>params → input ports + configs</div>
+                </div>
                 {structure.inputs.length === 0 ? (
                   <div className="muted small">No input ports.</div>
                 ) : (

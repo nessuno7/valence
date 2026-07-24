@@ -226,6 +226,7 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   min-height: 0;
 }
 .nce-top {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -311,6 +312,53 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   color: var(--muted);
   margin-bottom: 4px;
 }
+/* run() contract rules: Help button pinned top-right of the params section, with an
+   overlay panel below it (same toggle behaviour as the editor's Help). */
+.nce-rules-btn { top: 8px; right: 12px; }
+.nce-rules-panel {
+  position: absolute;
+  top: 40px;
+  right: 12px;
+  z-index: 6;
+  width: 320px;
+  max-height: calc(100% - 52px);
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+/* Title keeps run() lowercase (no uppercase transform). */
+.nce-rules-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.nce-rules-list {
+  list-style: disc;
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.nce-rules-list li { margin-bottom: 4px; }
+.nce-rules-title code,
+.nce-rules-list code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text);
+}
+
+/* Opt out of the section title's uppercase transform (keep run() lowercase). */
+.nce-lc { text-transform: none; }
+/* Monaco vs-dark syntax colours for the inline `def run()` in the title. */
+.nce-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tok-kw { color: #0000ff; }    /* keyword: def — pure blue */
+.tok-fn { color: #795e26; }    /* function name: run — olive brown */
+.tok-paren { color: #000000; } /* parentheses — black */
 .nce-block { font-size: 12px; line-height: 1.5; margin-bottom: 6px; }
 .nce-field-name { font-weight: 600; color: var(--text); }
 .nce-field-type { color: var(--muted); }
@@ -1260,6 +1308,21 @@ button.link-button {
 }
 .pn-slot-pick:hover { background: #f3f4f6; }
 .pn-slot-pick-meta { color: #9ca3af; }
+
+/* Ad-hoc "add any binding" affordance: a bare "+" plus its alias/kind form. */
+.pn-slot-add { font-weight: 700; padding: 1px 7px; }
+.pn-slot-add-alias {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.pn-slot-add-kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.pn-slot-add-kind { border: none; cursor: pointer; }
+.pn-slot-add-kind:disabled { cursor: not-allowed; opacity: 0.4; }
 
 /* ── Bindings menu (modal overlay, distinct from the node Palette) ── */
 .bindings-overlay {

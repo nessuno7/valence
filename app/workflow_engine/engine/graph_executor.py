@@ -18,7 +18,6 @@ with workflow.unsafe.imports_passed_through():
     from ..dev.nodes.map.reference import SubgraphReferenceNode
     from ..activities.node_runner import node_runner
     from . import subgraph_executor
-    from ..core.graphs.subgraph_def import SubgraphDef
     from .base_executor import BaseExecutor
     from .input_class.executor_input import BaseExecutorInput
     from ..activities.node_runner_input import RunnerInput

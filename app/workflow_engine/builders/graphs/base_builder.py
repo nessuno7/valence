@@ -79,6 +79,15 @@ class BaseBuilder(ABC):
             resources={},  # builder does structural/topo analysis only; resources play no part
         )
     
+    def _map_instance(self, ref_id: str) -> tuple[str, dict[str, ResourceRef]]:
+        """(id, bindings) of the map node a subgraph_reference feeds — the runtime
+        binding carrier (_start_map_node). A ref wires its single 'default' slot into
+        exactly one map node's 'subgraph' port. A ref not yet wired to a map yields no
+        bindings (the dangling edge is reported elsewhere)."""
+        for edge in self._from_node_edges.get(ref_id, []):
+            return edge.to_node_id, self._nodes[edge.to_node_id].bindings
+        return ref_id, {}
+
     def build_subgraph(self, node_def: NodeDef, _seen) -> tuple:
         # Lazy import: BaseBuilder is the base class of SubgraphBuilder, so importing
         # it at module top-level creates a base↔subclass import cycle.
@@ -90,6 +99,16 @@ class BaseBuilder(ABC):
             # that aren't part of the cycle).
             raise SubgraphCycleError(list(_seen[_seen.index(sid):]) + [sid])
 
+        # A subgraph_reference node carries no runtime bindings of its own — at runtime
+        # _start_map_node layers the MAP node's bindings, never the ref's. Mirror that
+        # here so validation matches the executor: for a ref node the per-instance layer
+        # is the map node it feeds (the ref's own bindings are ignored). A base_subgraph
+        # node is its own runtime carrier, so it keeps using its own bindings.
+        if issubclass(self.resolve_node(node_def.type), SubgraphReferenceNode):
+            instance_id, instance_bindings = self._map_instance(node_def.id)
+        else:
+            instance_id, instance_bindings = node_def.id, node_def.bindings
+
         if sid in self._all_subgraph_defs:
             subgraph_def = self._all_subgraph_defs[sid]
             sub_builder = SubgraphBuilder(func=self._get_subgraph_def, ref_check_func=self._check_binding, user_nodes_dict=self._nodes_dict) # recursing now to find the actual mapping
@@ -97,7 +116,7 @@ class BaseBuilder(ABC):
             sub_builder._nodes = subgraph_def.nodes
             sub_builder._all_subgraph_defs = self._all_subgraph_defs
             own_resources = subgraph_def.resources  # the subgraph's OWN bindings (cache already holds own-only)
-            subgraph_extra_bindings = own_resources | node_def.bindings
+            subgraph_extra_bindings = own_resources | instance_bindings
         else:
             nested_sub = self._get_subgraph_def(sid)
             if nested_sub is None:
@@ -108,13 +127,13 @@ class BaseBuilder(ABC):
             sub_builder._nodes = nested_sub.nodes
             sub_builder._all_subgraph_defs = self._all_subgraph_defs
             own_resources = nested_sub.resources
-            subgraph_extra_bindings = own_resources | node_def.bindings
+            subgraph_extra_bindings = own_resources | instance_bindings
 
         for alias in subgraph_extra_bindings:
             if alias in self._bindings and alias in GRAPH_DEFAULT_BINDINGS:
                 if subgraph_extra_bindings[alias] != self._bindings[alias]:
                     self._warnings.append(
-                        f"subgraph node '{node_def.id}': overrides inherited '{alias}' binding "
+                        f"subgraph node '{instance_id}': overrides inherited '{alias}' binding "
                         f"('{self._bindings[alias].id}' → '{subgraph_extra_bindings[alias].id}') — "
                         f"its nodes will use a different object store than the parent graph"
                     )

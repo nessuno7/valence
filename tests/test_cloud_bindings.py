@@ -375,3 +375,52 @@ def test_node_inheriting_graph_store_does_not_warn():
         graph_bindings=default_binding_pool({"store": _BUCKET_A}),
     )
     assert not any("overrides the graph 'store'" in w for w in warnings), warnings
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. subgraph_reference nodes carry NO bindings — the map path relies on this
+#    (see SubgraphReferenceNode's class note). A base_subgraph node binding a
+#    divergent store warns ('overrides inherited store'); a subgraph_reference
+#    node given the SAME divergent store must NOT warn, because its NodeDef.bindings
+#    is not part of any binding layer. If it DID warn, its bindings would be honoured
+#    at validation time but dropped at runtime (_start_map_node layers the MAP node's
+#    bindings, never the ref's) — the exact validate-vs-runtime gap the note rules out.
+#    Driven through the real /subgraphs API; the observable is the response warnings.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_reference_node_bindings_do_not_affect_validation(client, db):
+    bucket = _save_cloud(db, name="RefBucket", bucket="ref-bucket").id
+
+    # INNER: lone IntBox->IntBox doubler — the per-element body of a map.
+    inner = client.post("/subgraphs/", json={
+        "name": "ref-inner",
+        "nodes": {"d": {"id": "d", "type": "v1_int_double"}},
+        "edges": [],
+    }).json()
+    assert inner["valid"] is True, inner
+
+    # OUTER: Collection[IntBox] passthrough ─► map ◄─ subgraph_reference(INNER).
+    # The reference node pins a store binding at a NON-default bucket.
+    r = client.post("/subgraphs/", json={
+        "name": "ref-outer",
+        "nodes": {
+            "idn": {"id": "idn", "type": "v1_proc_2"},
+            "sr":  {"id": "sr", "type": "subgraph_reference",
+                    "config": {"subgraph_id": inner["id"]},
+                    "bindings": {"store": {"kind": "s3", "alias": "store", "id": bucket}}},
+            "m":   {"id": "m", "type": "map_node"},
+        },
+        "edges": [
+            {"from_node_id": "idn", "from_slot": "default", "to_node_id": "m", "to_port": "collection"},
+            {"from_node_id": "sr",  "from_slot": "default", "to_node_id": "m", "to_port": "subgraph"},
+        ],
+    })
+    assert r.status_code == 201, r.text
+    outer = r.json()
+    assert outer["valid"] is True, outer
+
+    # A base_subgraph node with this same binding would warn (proven above); the
+    # reference node must not — its bindings never enter the validation binding pool.
+    warnings = " ".join(outer.get("warnings", []))
+    assert bucket not in warnings, f"reference-node bindings leaked into validation: {warnings}"
+    assert "'sr'" not in warnings, warnings
