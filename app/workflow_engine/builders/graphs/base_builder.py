@@ -254,16 +254,21 @@ class BaseBuilder(ABC):
 
     def validate_node_bindings(self, node_def: NodeDef, errors: list[str]):
         node_type = self.resolve_node(node_def.type)
-        declared = node_type.binding_kinds # these are the bindings that must be there
+        declared = node_type.binding_kinds          # required: must be present
+        optional = node_type.optional_binding_kinds # allowed to be absent; validated if present
         effective_bindings = self._bindings | node_def.bindings
-        for alias in declared: # looping through declared ensure that all bindings are there
-            resource_ref = effective_bindings.get(alias, None) 
+        # Iterate required + optional. A missing required slot errors; a missing
+        # optional slot is fine. When present, both are validated identically.
+        for alias, kind in {**declared, **optional}.items():
+            resource_ref = effective_bindings.get(alias, None)
             if resource_ref is None:
-                errors.append(f"node '{node_def.id}' is missing required binding for slot '{alias}' (kind '{declared[alias]}')")
+                if alias in optional:
+                    continue                        # optional & absent → fine
+                errors.append(f"node '{node_def.id}' is missing required binding for slot '{alias}' (kind '{kind}')")
             else:
-                if resource_ref.kind != declared[alias]:
+                if resource_ref.kind != kind:
                     errors.append(
-                        f"node '{node_def.id}' slot '{alias}' expects kind '{declared[alias]}', "
+                        f"node '{node_def.id}' slot '{alias}' expects kind '{kind}', "
                         f"got '{resource_ref.kind}'"
                     )
                     continue

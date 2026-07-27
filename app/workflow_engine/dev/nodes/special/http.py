@@ -48,7 +48,7 @@ from ...http_schemas import HttpRequestOutput
 class BaseHttpNode(BaseProcessorNode):
     category = "http"
     color = "#0ea5e9"
-    binding_kinds = {"auth": "http_auth"}
+    optional_binding_kinds = {"auth": "http_auth"}   # unauthenticated requests are valid; attach auth only when needed
     requires_code = False                     # execute is fixed; no user snippet
     code_instructions = ""
 

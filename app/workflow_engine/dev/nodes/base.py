@@ -35,6 +35,13 @@ class BaseNode(ABC):
     
     binding_kinds: dict[str, str] = {}
 
+    # Optional binding slots: same alias->kind shape as binding_kinds, but NOT
+    # required. Absent ⇒ the node builds/runs unbound (execute must guard with
+    # `if alias in self._bindings`). Present ⇒ validated exactly like a required
+    # slot (kind + ownership). Surfaced separately in the catalog as
+    # "optionalBindings" so the frontend can label the picker optional.
+    optional_binding_kinds: dict[str, str] = {}
+
     # Whether the builder validates this node's `config` against its contract at
     # build/validate time. False ⇒ config is provided at runtime (user node),
     # server-seeded (file / cloud sink), or there's no contract to check

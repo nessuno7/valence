@@ -239,3 +239,28 @@ def test_subgraph_overriding_store_warns():
     b._bindings = default_binding_pool({})                 # parent store = platform default
     b.validate_with_errors()
     assert any("overrides inherited 'store'" in w for w in b._warnings), b._warnings
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. optional bindings — the HTTP node's 'auth' slot is optional: absent is fine,
+#    but a present ref is still kind-validated like a required slot.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _http_binding_errors(bindings=None) -> list[str]:
+    """Run validate_node_bindings on a single v1_http_node carrying `bindings`."""
+    b = GraphBuilder(no_subgraph_lookup, all_refs_valid, registry)
+    errors: list[str] = []
+    b.validate_node_bindings(NodeDef(id="http", type="v1_http_node", bindings=bindings or {}), errors)
+    return errors
+
+
+def test_http_optional_auth_absent_is_ok():
+    # No auth attached → the optional slot must NOT produce a missing-binding error.
+    assert _http_binding_errors() == []
+
+
+def test_http_optional_auth_present_is_kind_validated():
+    # Attach a db ref under the optional 'auth' slot → still rejected on kind
+    # (optional ≠ unvalidated).
+    errors = _http_binding_errors({"auth": ResourceRef(kind="db", alias="auth", id="whatever")})
+    assert any("expects kind 'http_auth'" in e and "got 'db'" in e for e in errors), errors

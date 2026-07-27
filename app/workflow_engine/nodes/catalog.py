@@ -128,6 +128,9 @@ def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node 
         "configFields": _config_fields(schema, labels),
         # Named binding slots (alias -> kind) the node accepts; {} ⇒ no binding picker.
         "bindings": dict(getattr(cls, "binding_kinds", {})),
+        # Optional slots: same shape, but the picker may be left empty (frontend
+        # should label these optional). {} ⇒ none.
+        "optionalBindings": dict(getattr(cls, "optional_binding_kinds", {})),
     }
     # Family-specific catalog fields (file upload, server-seeded sinks, …) come
     # from the node class itself — no issubclass branching here. See
