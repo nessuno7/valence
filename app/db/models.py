@@ -5,6 +5,8 @@ from datetime import datetime
 from sqlalchemy import String, JSON, DateTime, Integer, func, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from ..core.config import settings
+from app.workflow_engine.dev.http_schemas import AuthConfig, AuthConfigType
+
 
 class Base(DeclarativeBase):
     pass
@@ -157,13 +159,35 @@ class LangfuseProject(Base):
 
     id: Mapped[str]      = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, index=True)
-    name: Mapped[str]    = mapped_column(String)
+    name: Mapped[str]    = mapped_column(String) # alias
 
     public_key: Mapped[str] = mapped_column(String)
     host: Mapped[str | None] = mapped_column(String)
     secret_key_encrypted: Mapped[str] = mapped_column(String)  # encrypted
 
     open_router_key_encrypted: Mapped[str] = mapped_column(String)
+
+class HttpRequestAuth(Base):
+    """A user's HTTP auth credential — the ResourceRef target for a kind="http_auth"
+    binding. `configs` is the discriminated AuthConfig blob; its type-specific secret
+    field is ciphertext at rest (encrypted in the repo layer, decrypted only in the
+    runtime resolver). Mirrors the other credential tables."""
+    __tablename__ = "http_request_auth"
+    __table_args__ = (
+        # names populate the injection dropdown — keep them unique per user
+        UniqueConstraint("user_id", "name", name="uq_http_auth_user_name"),
+    )
+
+    id: Mapped[str]      = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str]    = mapped_column(String)          # human label / injection alias
+    type: Mapped[str] = mapped_column(String)             # set from config.type; can't drift
+    configs: Mapped[AuthConfig] = mapped_column(AuthConfigType)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 
 
 class SchemaDefinition(Base):

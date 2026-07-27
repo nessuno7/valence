@@ -6,7 +6,7 @@ from ..base import BaseNode
 from ..core.trigger import BaseTriggerNode
 from ..core.processor import BaseProcessorNode
 from ....nodes.registry import register_node, register_type
-from ...file_schema import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
+from ...file_schemas import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 
 
 class BaseFileNode(BaseNode):

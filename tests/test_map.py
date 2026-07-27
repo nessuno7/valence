@@ -13,7 +13,7 @@ subgraph and applied by the map over a Collection[IntBox].
 from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder
 from app.workflow_engine.nodes.registry import registry
 from app.workflow_engine.builders.graphs.subgraph_builder import SubgraphBuilder, Ok, Err
-from app.workflow_engine.dev.map_schema import Collection
+from app.workflow_engine.dev.map_schemas import Collection
 from app.workflow_engine.dev.common_contracts import IntBox
 from tests.helpers import no_subgraph_lookup, all_refs_valid
 

@@ -10,7 +10,7 @@ output schema: none, no zlots (output_slots = [])
 from ..base import BaseNode
 from ....nodes.registry import register_node, register_type
 from ...common_contracts import v1_sink_cntr, v1_sentence_sink_cntr, int_collection_sink_cntr, v1_int_sink_cntr
-from ...file_schema import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
+from ...file_schemas import v1_file_head_sink_cntr, v1_file_download_sink_cntr, v1_folder_download_sink_cntr, FileRef, FolderRef
 from ....core.contract import NodeContract
 
 

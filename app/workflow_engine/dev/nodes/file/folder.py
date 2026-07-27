@@ -1,6 +1,6 @@
 from .file import BaseFileNode
 from ..core.trigger import BaseTriggerNode
-from ...file_schema import v1_folder_trigger_cntr
+from ...file_schemas import v1_folder_trigger_cntr
 from ....nodes.registry import register_node
 
 

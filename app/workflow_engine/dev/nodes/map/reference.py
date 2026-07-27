@@ -1,4 +1,4 @@
-from ...map_schema import subgraph_ref_cntr
+from ...map_schemas import subgraph_ref_cntr
 from ..base import BaseNode
 from ....nodes.registry import register_node
 

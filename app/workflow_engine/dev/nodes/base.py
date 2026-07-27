@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 import asyncio
-from ...dev.file_schema import FileRef
+from ..file_schemas import FileRef
 
 class BaseNode(ABC):
     contract: NodeContract

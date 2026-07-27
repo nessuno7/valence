@@ -2,7 +2,7 @@ from pydantic import BaseModel
 from app.core.config import settings
 from ..core.contract import NodeContract
 from .common_contracts import TriggerOutput
-from .map_schema import Collection
+from .map_schemas import Collection
 from ..schemas.registry import register_schema
 from ..contracts.registry import register_contract
 

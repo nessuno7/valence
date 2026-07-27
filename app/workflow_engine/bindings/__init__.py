@@ -3,4 +3,4 @@
 # that touches this package (e.g. nodes/base.py doing `from ..bindings.registry
 # import resolve_binding`) imports this __init__ first, so registration is automatic.
 # Same "import for side effects" pattern the node catalog uses.
-from . import db, llm, cloud_store  # noqa: F401
+from . import db, llm, cloud_store, http_auth  # noqa: F401

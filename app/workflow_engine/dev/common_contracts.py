@@ -1,6 +1,7 @@
 from ..core.contract import NodeContract
 from pydantic import BaseModel
-from .map_schema import Collection
+from .map_schemas import Collection
+from .http_schemas import HttpRequestInput, HttpRequestOutput
 from ..schemas.registry import register_schema
 from ..contracts.registry import register_contract
 
@@ -148,4 +149,12 @@ int_double_cntr = register_contract("int_double_cntr", NodeContract(
 int_collection_sink_cntr = register_contract("int_collection_sink_cntr", NodeContract(
     input_ports={"default": Collection[IntBox]},
     output_slots={},
+))
+
+# HTTP node: a fully described request in -> the response out. Both shapes are fixed
+# (special/nodes/special/http.py), so the node is not user-configured — it reads the
+# request off the "default" input port and emits HttpRequestOutput.
+v1_http_cntr = register_contract("v1_http_cntr", NodeContract(
+    input_ports={"default": HttpRequestInput},
+    output_slots={"default": HttpRequestOutput},
 ))

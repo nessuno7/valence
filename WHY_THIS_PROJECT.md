@@ -74,6 +74,42 @@ they compose with loops, maps, subgraphs, and human review like any other node.
 | Built-in integrations | ~none (a few demo nodes) | 400+ | Many (data-focused) | 1000s |
 | Maturity / ecosystem | Early / bespoke | Mature | Very mature | Mature |
 
+## Positioning vs. code-first durable engines (Trigger.dev, Inngest, Restate)
+
+Market research (mid-2026): the durable-execution space has converged on **code-first**
+SDKs — Trigger.dev and Inngest are the developer defaults for web apps, Temporal for
+enterprise, Restate the lightweight newcomer. None of them won with a canvas, and
+developer criticism of visual builders is consistent: giant JSON flows that can't be
+diffed in a PR or unit-tested, "spaghetti workflows" as logic grows. Windmill, the
+closest hybrid, succeeds by keeping *code as the primitive* with the UI as a view.
+
+**Honest verdict:** for a developer automating *their own* backend — even with webhook
+and HTTP nodes in the palette — writing typed code in those SDKs is better, and it's
+not close. They already get compile-time type-checking from TypeScript/mypy, keep git,
+tests, and their IDE, and don't learn a graph vocabulary. "Dev authors workflows, then
+embeds them in his app" is precisely Trigger.dev's product when the workflows are
+static, dev-authored code.
+
+What code-first engines fundamentally *cannot* do is **workflows as data**: every
+workflow change is a redeploy. That is the gap this project fits:
+
+1. **Embedded workflow engine.** A developer embeds the *engine* in their product so
+   workflows can be created and modified at runtime without redeploys — by the dev via
+   the UI, by ops, or by end users (the "embedded Zapier" category). Trigger.dev
+   embeds *jobs*; this embeds a *workflow capability*.
+2. **LLM-generated workflows.** An agent emits a graph definition; the builder
+   type-checks every edge *before* execution. Machine-authored n8n flows or scripts
+   fail at runtime, mid-run; here they fail at build with a readable message. A typed,
+   cycle-validated, durable substrate is close to the ideal target for LLM-composed
+   pipelines, and none of the code-first players offer this today.
+3. **Durable human-in-the-loop pipelines** — buildable on raw Temporal but genuinely
+   painful; the validated-input-with-retry-budget model (§4 above) is real
+   differentiation.
+
+Pitch accordingly: not "instead of writing code" — that fight is lost — but *an
+embeddable engine for workflows defined at runtime by non-deployers (users, ops, or
+LLMs), with pre-run type-checking as the safety contract.*
+
 ## Why not just use Prefect / Airflow / raw Temporal?
 
 - **Prefect** was evaluated and dropped (see `text-files/ideas.txt`): it doesn't support
@@ -102,4 +138,7 @@ Pick this over n8n when the workflow is **long-running, stateful, branching, and
 lose progress** — especially AI pipelines that mix LLM steps, loops/maps over data, and
 human approval — and when **catching type/shape errors before the run** matters more than
 having a pre-built connector for every SaaS app. Pick n8n when you mainly need to glue
-many third-party services together quickly with a mature UI.
+many third-party services together quickly with a mature UI. And when the workflow
+author *is* the developer deploying the code, pick a code-first SDK (Trigger.dev,
+Inngest) instead — this project earns its keep when workflows are data defined at
+runtime, not code defined at deploy time.

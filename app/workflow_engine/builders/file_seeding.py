@@ -1,5 +1,5 @@
 from app.db.repositories.cloud_files import is_file_uploaded, delete_file_by_id, list_uploaded_batches, is_folder_uploaded,delete_batch, delete_completed_for_batch
-from app.workflow_engine.dev.file_schema import FileRef, FolderRef
+from app.workflow_engine.dev.file_schemas import FileRef, FolderRef
 from app.workflow_engine.dev.nodes.core.sink import BaseCloudSinkNode
 from app.workflow_engine.dev.nodes.file.folder import BaseFolderNode
 from app.workflow_engine.dev.nodes.file.file import BaseFileNode
