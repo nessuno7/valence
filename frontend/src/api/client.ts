@@ -6,6 +6,8 @@ import type {
   DbConnectionCreate,
   LangfuseProject,
   LangfuseProjectCreate,
+  HttpAuth,
+  HttpAuthCreate,
   GraphDefaultBinding,
   FileRef,
   FolderRef,
@@ -304,6 +306,20 @@ export async function createLangfuseProject(body: LangfuseProjectCreate): Promis
 
 export async function deleteLangfuseProject(id: string): Promise<void> {
   await http.delete(`/resources/langfuse-projects/${id}`);
+}
+
+export async function listHttpAuth(): Promise<HttpAuth[]> {
+  const r = await http.get<HttpAuth[]>("/resources/http-auth");
+  return r.data;
+}
+
+export async function createHttpAuth(body: HttpAuthCreate): Promise<HttpAuth> {
+  const r = await http.post<HttpAuth>("/resources/http-auth", body);
+  return r.data;
+}
+
+export async function deleteHttpAuth(id: string): Promise<void> {
+  await http.delete(`/resources/http-auth/${id}`);
 }
 
 export async function listGraphDefaults(): Promise<GraphDefaultBinding[]> {

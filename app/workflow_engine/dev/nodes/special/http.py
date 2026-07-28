@@ -10,7 +10,9 @@ different request each run — a true connector in a chain.
 
 It composes with what already exists: the `http_auth` binding for credentials
 (secrets stay out of the graph JSON / Temporal history — resolved to an `httpx.Auth`
-at run time by the binding resolver), and Temporal for transient-failure retries.
+at run time by the binding resolver), the `store` (s3) binding for spilling binary
+response bodies to the object store as a FileRef, and Temporal for transient-failure
+retries.
 
 Modelled on the LLM node (special/llm.py): a @register_type base whose execute is
 fixed (requires_code=False), driven by a fixed contract (v1_http_cntr).
@@ -18,10 +20,8 @@ fixed (requires_code=False), driven by a fixed contract (v1_http_cntr).
 ────────────────────────────────────────────────────────────────────────────────
 FUTURE (deliberately NOT implemented here — flagged, see ideas.txt):
   1. MULTIPART bodies — body_type="multipart" carries {field: FileRef}; resolving
-     those to bytes needs a `store` binding (like the LLM node's get_resources("store")).
+     those to bytes needs the `store` binding (now declared) to read each FileRef.
      Raised as unsupported for now.
-  2. BINARY responses — non-text bodies -> FileRef into the object store; add a
-     response size cap.
   3. MULTI-SLOT / STATUS ROUTING — route success vs error to different output slots
      (each its own schema), like the gate.
   5. OAuth2 support
@@ -44,13 +44,31 @@ from ...common_contracts import v1_http_cntr
 from ...http_schemas import HttpRequestOutput
 
 
+# A response whose media type isn't JSON/text is treated as binary: the bytes go to
+# the object store and `body` carries the FileRef instead of an inline value.
+def _is_text_media(ctype: str) -> bool:
+    """True when the response body is inline text (JSON/text), False when it's a
+    binary blob to spill to the store. Empty content-type (HEAD/204/…) counts as
+    text so those keep returning an empty string, not an empty file."""
+    ct = ctype.split(";", 1)[0].strip().lower()
+    return (
+        not ct
+        or ct.startswith("text/")
+        or ct in {"application/json", "application/xml", "application/xhtml+xml",
+                  "application/javascript", "application/x-www-form-urlencoded"}
+        or ct.endswith("+json") or ct.endswith("+xml")
+    )
+
+
 @register_type("Http")
 class BaseHttpNode(BaseProcessorNode):
     category = "http"
     color = "#0ea5e9"
+    binding_kinds = {"store": "s3"}                  # spill binary response bodies here (platform-default MinIO unless overridden)
     optional_binding_kinds = {"auth": "http_auth"}   # unauthenticated requests are valid; attach auth only when needed
     requires_code = False                     # execute is fixed; no user snippet
     code_instructions = ""
+    max_binary_bytes = 25 * 1024 * 1024       # response-body cap for binary spills (25 MiB)
 
 
 @register_node("v1_http_node")
@@ -83,11 +101,12 @@ class v1HttpNode(BaseHttpNode):
             case "raw":
                 body_kwargs["content"] = inp.body         # str/bytes as-is
             case "multipart":
-                # inp.body would be {field: FileRef}; resolving refs to bytes needs a
-                # `store` binding this node doesn't declare yet (FUTURE #1).
+                # inp.body would be {field: FileRef}; the `store` binding is now here to
+                # read them, but building the httpx `files=` kwarg from FileRefs isn't
+                # wired yet (FUTURE #1).
                 raise ApplicationError(
-                    "multipart bodies are not supported yet (needs a store binding to "
-                    "resolve FileRefs)", non_retryable=True,
+                    "multipart bodies are not supported yet (need to resolve FileRefs "
+                    "into the httpx files= kwarg)", non_retryable=True,
                 )
             case "none":
                 pass
@@ -107,9 +126,15 @@ class v1HttpNode(BaseHttpNode):
         if resp.status_code == 429 or resp.status_code >= 500:
             resp.raise_for_status()
 
-        # JSON when the server says so, else the text body.
+        # JSON / text bodies come back inline; anything else is a binary blob that we
+        # spill to the object store, so `body` carries a FileRef instead of raw bytes.
         ctype = resp.headers.get("content-type", "")
-        parsed = resp.json() if "application/json" in ctype else resp.text
+        if not _is_text_media(ctype):
+            parsed = self._spill_binary(resp)
+        elif "json" in ctype.split(";", 1)[0].lower():
+            parsed = resp.json()
+        else:
+            parsed = resp.text
 
         return self.emit("default", HttpRequestOutput(
             status_code=resp.status_code,
@@ -117,3 +142,65 @@ class v1HttpNode(BaseHttpNode):
             body=parsed,
             ok=resp.is_success,               # True for 2xx
         ))
+
+    def _spill_binary(self, resp):
+        """Upload a binary response body to the graph store and return its FileRef.
+        Enforces max_binary_bytes so a huge download can't be turned into an output."""
+        from uuid import uuid4
+        from temporalio.exceptions import ApplicationError
+        from ...file_schemas import FileRef
+
+        data = resp.content                    # already fully read (non-streaming request)
+        if len(data) > self.max_binary_bytes:
+            # Deterministic size overflow — retrying the same request won't shrink it.
+            raise ApplicationError(
+                f"binary response is {len(data)} bytes, over the "
+                f"{self.max_binary_bytes}-byte cap", non_retryable=True,
+            )
+
+        media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip() \
+            or "application/octet-stream"
+        filename = self._response_filename(resp, media_type)
+
+        store = self.get_resources("store")    # graph store (platform-default MinIO unless overridden)
+        key = self.file_keygen(filename)       # runs/{run_id}/{uuid}/<name>; call once per activity
+        store.upload(key, data, media_type)
+
+        return FileRef(
+            id=uuid4().hex,                    # logical id; no cloud_files DB row for derived files
+            key=key,
+            filename=filename,
+            content_type=media_type,
+            size_bytes=len(data),
+        )                                      # bucket defaults to settings.s3_bucket (where upload wrote)
+
+    @staticmethod
+    def _response_filename(resp, media_type: str) -> str:
+        """Best-effort download name: Content-Disposition filename, else the URL path's
+        basename, else a generated name — always with an extension matching the media
+        type so the saved object opens as the right type (e.g. .../image/png -> png.png,
+        not an extension-less `png`)."""
+        import mimetypes
+        import os
+        from urllib.parse import unquote, urlsplit
+
+        def _with_ext(name: str) -> str:
+            # Add the media-type's extension when the name carries none (an
+            # extension-less basename like `png` downloads as an unrecognised file).
+            if os.path.splitext(name)[1]:
+                return name
+            return name + (mimetypes.guess_extension(media_type) or "")
+
+        cd = resp.headers.get("content-disposition", "")
+        for part in cd.split(";"):
+            part = part.strip()
+            if part.lower().startswith("filename="):
+                name = unquote(part[len("filename="):].strip().strip('"'))
+                if name:
+                    return _with_ext(name)
+
+        basename = urlsplit(str(resp.url)).path.rstrip("/").rsplit("/", 1)[-1]
+        if basename:
+            return _with_ext(basename)
+
+        return "download" + (mimetypes.guess_extension(media_type) or ".bin")

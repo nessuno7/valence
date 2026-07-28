@@ -1,0 +1,329 @@
+"""End-to-end live tests for the HTTP connector node, built entirely through the API.
+
+Both tests build the same connector pattern:
+
+    user Trigger  ──HttpRequestInput──▶  v1_http_node  ──HttpRequestOutput──▶  user sink
+    (emits the request)                  (issues it)                           (prints the response)
+
+The trigger is a USER node whose output slot is the dev `HttpRequestInput` schema, so its
+emitted request drops straight onto the HTTP node's input port with no shape drift. The
+sink is a USER node whose input port is `HttpRequestOutput`; its code returns the response
+content as the terminal payload.
+
+  1. test_user_trigger_drives_http_node_to_unauthenticated_api
+       Hits https://httpbingo.org/get (no key), `auth` binding left unfilled. Proves the
+       unauthenticated path and that the request the trigger built is the one sent.
+
+  2. test_http_node_injects_api_key_binding_against_openweathermap
+       Hits OpenWeatherMap, which requires an `appid` API key. The key is stored via
+       /resources/http-auth as an `api_key` (query) credential and attached to the HTTP
+       node's `auth` binding — the trigger's request carries NO key, so a 200 proves the
+       binding resolver injected it. Needs OWM_API_KEY in the environment / .env.
+
+  3. test_http_node_spills_binary_png_to_store_and_downloads
+       Hits https://httpbingo.org/image/png, a BINARY (image/png) response. The node
+       can't inline bytes, so it spills them to the object store and returns a FileRef
+       as `body`. A user Processor pulls that FileRef out of the HttpRequestOutput and
+       hands it to the dev `v1_file_download_sink`, which persists it to a durable,
+       downloadable key. The test then presigns + fetches the round-tripped object and
+       asserts it is a complete PNG whose length matches the FileRef's size_bytes —
+       proving the node captured the full binary body end to end (bytes handling).
+
+PREREQUISITE: `HttpRequestInput`/`HttpRequestOutput` are @register_schema'd in
+app/workflow_engine/dev/http_schemas.py so user contracts can name them.
+
+Drives the real stack exactly like a client (POST /schemas → /contracts → /nodes →
+/graphs → /runs, then poll /runs/{id}/status). Start it first (`make up`); the module
+skips if the app (or a given target) isn't reachable. Created rows are left in the dev DB
+(uuid-unique names so reruns never collide), matching tests/test_node_creation.py.
+"""
+import os
+import uuid
+
+import httpx
+import pytest
+from dotenv import load_dotenv
+
+from tests.live import (
+    BASE_URL,
+    skip_if_offline,
+    create_graph_payload as _create_graph_payload,
+    start_run as _start_run,
+    poll_for_status as _poll_for_status,
+    LOOP_POLL_TIMEOUT,
+)
+
+load_dotenv()  # nothing else loads .env for the test process → do it here so keys resolve
+
+HTTPBINGO_URL = "https://httpbingo.org/get"
+HTTPBINGO_PNG_URL = "https://httpbingo.org/image/png"
+OWM_URL = "https://api.openweathermap.org/data/2.5/weather?q=London"
+OWM_API_KEY = os.environ.get("OWM_API_KEY")
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"   # first 8 bytes of every PNG file
+
+
+def _reachable(url: str) -> bool:
+    try:
+        httpx.get(url, timeout=10)
+        return True
+    except Exception:
+        return False
+
+
+skip_if_httpbingo_down = pytest.mark.skipif(
+    not _reachable(HTTPBINGO_URL),
+    reason=f"public test API {HTTPBINGO_URL} unreachable — skipping",
+)
+skip_if_no_owm_key = pytest.mark.skipif(
+    not OWM_API_KEY,
+    reason="OWM_API_KEY not set (env or .env) — add your OpenWeatherMap key to run this",
+)
+skip_if_png_down = pytest.mark.skipif(
+    not _reachable(HTTPBINGO_PNG_URL),
+    reason=f"public test API {HTTPBINGO_PNG_URL} unreachable — skipping",
+)
+
+
+def _name(prefix: str) -> str:
+    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def _create(path: str, body: dict, expect: int = 201) -> dict:
+    r = httpx.post(f"{BASE_URL}{path}", json=body, timeout=15)
+    assert r.status_code == expect, f"POST {path} -> {r.status_code}: {r.text}"
+    return r.json()
+
+
+def _req_trigger_and_resp_sink(url: str) -> tuple[str, str]:
+    """Create (and leave in the DB) a user Trigger that emits a GET `url` as an
+    HttpRequestInput, and a user sink that returns the HttpRequestOutput's content.
+    Returns their node type-names for use in a graph. The trigger's request carries NO
+    auth — that's the HTTP node's binding's job, so the same pair serves both the
+    unauthenticated and the API-key test."""
+    # trigger contract: no inputs, emits HttpRequestInput on `default`.
+    trig_cnt = _name("HttpReqCnt")
+    b = _create("/contracts/", {
+        "name": trig_cnt, "input_ports": {},
+        "output_slots": {"default": "HttpRequestInput"}, "config_schema": None,
+    })
+    assert b["valid"] is True, (
+        f"trigger contract invalid: {b.get('validation_errors')} — is HttpRequestInput "
+        f"@register_schema'd in dev/http_schemas.py?"
+    )
+    # sink contract: takes HttpRequestOutput on `default`, no outputs.
+    sink_cnt = _name("HttpRespCnt")
+    b = _create("/contracts/", {
+        "name": sink_cnt, "input_ports": {"default": "HttpRequestOutput"},
+        "output_slots": {}, "config_schema": None,
+    })
+    assert b["valid"] is True, (
+        f"sink contract invalid: {b.get('validation_errors')} — is HttpRequestOutput "
+        f"@register_schema'd in dev/http_schemas.py?"
+    )
+
+    # trigger node: no ports → run(configs). `auth` is a required HttpRequestInput
+    # field (no default), so it must be present even when None.
+    trig_node = _name("HttpReqTrigger")
+    trig_code = (
+        "def run(configs=None, **ports):\n"
+        f"    return {{'default': {{'url': '{url}', 'method': 'GET', 'auth': None}}}}\n"
+    )
+    assert _create("/nodes/", {
+        "name": trig_node, "type": "Trigger", "contract": trig_cnt, "code_submission": trig_code,
+    })["valid"] is True
+
+    # sink node: input port `default` unpacks to a named arg (the HttpRequestOutput dict).
+    sink_node = _name("HttpRespSink")
+    sink_code = (
+        "def run(default, configs=None):\n"
+        "    return {\n"
+        "        'status_code': default['status_code'],\n"
+        "        'ok': default['ok'],\n"
+        "        'body': default['body'],\n"
+        "    }\n"
+    )
+    assert _create("/nodes/", {
+        "name": sink_node, "type": "sink", "contract": sink_cnt, "code_submission": sink_code,
+    })["valid"] is True
+
+    return trig_node, sink_node
+
+
+def _run_connector_graph(trig_node: str, sink_node: str, http_bindings: dict | None = None) -> dict:
+    """Wire trigger → v1_http_node → sink, run it, and return the sink's terminal payload.
+    `http_bindings` fills the HTTP node's `auth` binding slot (None ⇒ unauthenticated)."""
+    http: dict = {"id": "http", "type": "v1_http_node"}
+    if http_bindings:
+        http["bindings"] = http_bindings
+    graph = {
+        "name": _name("http_connector_graph"),
+        "nodes": {
+            "t":    {"id": "t", "type": trig_node},
+            "http": http,
+            "sink": {"id": "sink", "type": sink_node},
+        },
+        "edges": [
+            {"from_node_id": "t",    "from_slot": "default", "to_node_id": "http", "to_port": "default"},
+            {"from_node_id": "http", "from_slot": "default", "to_node_id": "sink", "to_port": "default"},
+        ],
+    }
+    graph_id = _create_graph_payload(graph)
+    workflow_id = _start_run(graph_id)
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+    result = (status.get("result") or {}).get("sink")
+    assert result is not None, f"expected sink terminal output, got: {status.get('result')}"
+    return result
+
+
+@skip_if_offline
+@skip_if_httpbingo_down
+def test_user_trigger_drives_http_node_to_unauthenticated_api():
+    # sanity: the target really needs no login.
+    assert httpx.get(HTTPBINGO_URL, timeout=10).status_code == 200
+
+    trig_node, sink_node = _req_trigger_and_resp_sink(HTTPBINGO_URL)
+    result = _run_connector_graph(trig_node, sink_node)  # auth binding left unfilled
+
+    assert result["status_code"] == 200, result
+    assert result["ok"] is True, result
+    # httpbingo echoes the request as JSON → the node parsed it to a dict, and the echoed
+    # `url` proves the request the trigger built is the one that went out.
+    assert result["body"]["url"] == HTTPBINGO_URL, result["body"]
+
+
+@skip_if_offline
+@skip_if_no_owm_key
+def test_http_node_injects_api_key_binding_against_openweathermap():
+    # ── 0. sanity: the endpoint truly requires the key — keyless request is 401 ─
+    keyless = httpx.get(OWM_URL, timeout=10)
+    assert keyless.status_code == 401, (
+        f"expected 401 without a key, got {keyless.status_code}: {keyless.text}"
+    )
+
+    # ── 1. store the key as an api_key(query, appid) http_auth credential ──────
+    # (secret encrypted server-side; POST returns 200 with just id/name/type).
+    auth = _create("/resources/http-auth", {
+        "name": _name("owm_key"),
+        "config": {"type": "api_key", "key": OWM_API_KEY, "name": "appid", "location": "query"},
+    }, expect=200)
+    auth_id = auth["id"]
+
+    # ── 2. trigger emits the request WITHOUT the key — the binding injects appid ─
+    trig_node, sink_node = _req_trigger_and_resp_sink(OWM_URL)
+    result = _run_connector_graph(
+        trig_node, sink_node,
+        http_bindings={"auth": {"kind": "http_auth", "alias": "auth", "id": auth_id}},
+    )
+
+    # ── 3. 200 + real weather content ⇒ the resolver attached the key at run time ─
+    # (If this 401s, the OWM key is likely not activated yet — new keys can lag.)
+    assert result["status_code"] == 200, result
+    assert result["ok"] is True, result
+    assert result["body"]["name"] == "London", result["body"]
+    assert result["body"]["cod"] == 200, result["body"]
+
+
+def _png_binary_pipeline() -> tuple[str, str]:
+    """Create a user Trigger that GETs the PNG url as an HttpRequestInput, and a user
+    Processor that takes the HttpRequestOutput and re-emits its `body` (the FileRef the
+    node spilled the binary to) on a FileRef output slot. Returns their type-names.
+    The download sink is the dev `v1_file_download_sink`, added straight to the graph."""
+    # trigger contract: no inputs, emits HttpRequestInput.
+    trig_cnt = _name("PngReqCnt")
+    assert _create("/contracts/", {
+        "name": trig_cnt, "input_ports": {},
+        "output_slots": {"default": "HttpRequestInput"}, "config_schema": None,
+    })["valid"] is True
+    # processor contract: HttpRequestOutput in -> FileRef out.
+    proc_cnt = _name("PngFileRefCnt")
+    b = _create("/contracts/", {
+        "name": proc_cnt, "input_ports": {"default": "HttpRequestOutput"},
+        "output_slots": {"default": "FileRef"}, "config_schema": None,
+    })
+    assert b["valid"] is True, (
+        f"processor contract invalid: {b.get('validation_errors')} — are "
+        f"HttpRequestOutput and FileRef both @register_schema'd?"
+    )
+
+    trig_node = _name("PngTrigger")
+    trig_code = (
+        "def run(configs=None, **ports):\n"
+        f"    return {{'default': {{'url': '{HTTPBINGO_PNG_URL}', 'method': 'GET', 'auth': None}}}}\n"
+    )
+    assert _create("/nodes/", {
+        "name": trig_node, "type": "Trigger", "contract": trig_cnt, "code_submission": trig_code,
+    })["valid"] is True
+
+    # processor: the FileRef the node spilled the binary body to lives at output.body.
+    proc_node = _name("PngProcessor")
+    proc_code = (
+        "def run(default, configs=None):\n"
+        "    return {'default': default['body']}\n"
+    )
+    assert _create("/nodes/", {
+        "name": proc_node, "type": "Processor", "contract": proc_cnt, "code_submission": proc_code,
+    })["valid"] is True
+
+    return trig_node, proc_node
+
+
+@skip_if_offline
+@skip_if_png_down
+def test_http_node_spills_binary_png_to_store_and_downloads():
+    # Fetch the source once: sanity that the endpoint serves a real PNG binary, and a
+    # ground truth to compare the node's byte-handling against (httpx auto-decodes any
+    # transfer-encoding, so `content` is the raw PNG — exactly what the node stores).
+    probe = httpx.get(HTTPBINGO_PNG_URL, timeout=10)
+    assert probe.status_code == 200
+    assert probe.headers["content-type"].split(";", 1)[0].strip() == "image/png"
+    src = probe.content
+    assert src[:8] == PNG_MAGIC and src[-8:] == b"IEND\xaeB\x60\x82", "source is not a complete PNG"
+
+    trig_node, proc_node = _png_binary_pipeline()
+
+    graph = {
+        "name": _name("http_png_download_graph"),
+        "nodes": {
+            "t":    {"id": "t", "type": trig_node},
+            "http": {"id": "http", "type": "v1_http_node"},
+            "proc": {"id": "proc", "type": proc_node},
+            "sink": {"id": "sink", "type": "v1_file_download_sink"},
+        },
+        "edges": [
+            {"from_node_id": "t",    "from_slot": "default", "to_node_id": "http", "to_port": "default"},
+            {"from_node_id": "http", "from_slot": "default", "to_node_id": "proc", "to_port": "default"},
+            {"from_node_id": "proc", "from_slot": "default", "to_node_id": "sink", "to_port": "default"},
+        ],
+    }
+    graph_id = _create_graph_payload(graph)
+    workflow_id = _start_run(graph_id)
+    status = _poll_for_status(workflow_id, "COMPLETED", timeout=LOOP_POLL_TIMEOUT)
+    assert "COMPLETED" in status["message"]
+
+    # ── the download sink records the saved file as a FileRef in the run result ──
+    saved = (status.get("result") or {}).get("sink", {}).get("file")
+    assert saved is not None, f"no saved FileRef in sink result: {status.get('result')}"
+    assert saved["content_type"] == "image/png", saved
+    # Core bytes-handling proof, independent of object-store reachability: the node
+    # read the WHOLE binary body (not a Content-Length guess, not a truncated stream)
+    # and carried its true length all the way to the saved file.
+    assert saved["size_bytes"] == len(src), (saved["size_bytes"], len(src))
+
+    # ── the sink exposes a downloadable, presigned URL for that FileRef ──────────
+    r = httpx.get(f"{BASE_URL}/runs/{workflow_id}/download/sink", timeout=15)
+    assert r.status_code == 200, f"download endpoint {r.status_code}: {r.text}"
+    url = r.json()["url"]
+
+    # Full round-trip byte-identity check. The presigned URL is signed for the
+    # browser-facing endpoint (S3_PUBLIC_ENDPOINT_URL, e.g. localhost:9000), which is
+    # only routable when the tests run on the host — not from inside the app container
+    # (where MinIO is minio:9000). Skip just this leg when that host is unreachable;
+    # the size assertion above already proves the node handled every byte.
+    try:
+        blob = httpx.get(url, timeout=30).content
+    except httpx.ConnectError:
+        pytest.skip("presigned store endpoint not routable from here (running in-container) "
+                    "— size check above already covers byte handling")
+    assert blob == src, "round-tripped PNG differs from the source the node fetched"

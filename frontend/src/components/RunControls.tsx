@@ -325,7 +325,7 @@ export default function RunControls() {
                             </button>
                           </>
                         ) : (
-                          String(fval)
+                          fmtOutputValue(fval)
                         )}
                       </li>
                     ))}
@@ -405,6 +405,12 @@ export default function RunControls() {
 // FileRef-shaped object — render it as a Download button.
 function isFileOutput(val: OutputValue): val is FileRef {
   return typeof val === "object" && val !== null && "key" in val && "filename" in val;
+}
+
+// An `Any`-typed output can be a dict/array at runtime — String() would render
+// it as "[object Object]". Pretty-print objects as JSON; leave scalars as-is.
+function fmtOutputValue(val: OutputValue): string {
+  return typeof val === "object" && val !== null ? JSON.stringify(val) : String(val);
 }
 
 // Dropdown label for a past run: "<local time> · <status> · …<short id>".

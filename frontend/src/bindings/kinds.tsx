@@ -8,9 +8,11 @@ import {
   listDbConnections, createDbConnection, deleteDbConnection,
   listCloudServices, createCloudService, deleteCloudService,
   listLangfuseProjects, createLangfuseProject, deleteLangfuseProject,
+  listHttpAuth, createHttpAuth, deleteHttpAuth,
 } from "../api/client";
 import type {
   DbConnection, CloudService, LangfuseProject, Dialect,
+  HttpAuth, HttpAuthConfig,
 } from "../api/types";
 
 export type FieldDef = {
@@ -20,6 +22,10 @@ export type FieldDef = {
   options?: string[];
   required?: boolean;
   placeholder?: string;
+  // Conditional field: rendered/validated only when the current form value of
+  // `field` is one of `in`. Lets one kind (e.g. http_auth) swap its fields based
+  // on a `type` dropdown. Absent ⇒ always shown.
+  showIf?: { field: string; in: string[] };
 };
 
 // A saved row as returned by the API, always carrying at least id + name.
@@ -134,8 +140,53 @@ const llm: KindDef<LangfuseProject> = {
   details: (r) => [["host", r.host]],
 };
 
+// Build the discriminated AuthConfig the API expects from the flat form strings.
+// The visible fields are gated by `showIf` (see the http_auth def), so only the
+// selected type's inputs are ever present.
+function httpAuthConfig(f: Form): HttpAuthConfig {
+  switch (f.type) {
+    case "bearer": return { type: "bearer", token: f.token };
+    case "basic":  return { type: "basic", username: f.username.trim(), password: f.password };
+    case "digest": return { type: "digest", username: f.username.trim(), password: f.password };
+    case "api_key": return {
+      type: "api_key",
+      key: f.key,
+      name: f.header_name?.trim() || "X-API-Key",   // config.name = the header/param name
+      location: (f.location as "header" | "query" | "cookie") || "header",
+    };
+    default: throw new Error(`unknown auth type: ${f.type}`);
+  }
+}
+
+const AUTH_TYPES = ["bearer", "basic", "api_key", "digest"];
+
+const http_auth: KindDef<HttpAuth> = {
+  kind: "http_auth",
+  label: "HTTP auth",
+  colour: "#0ea5e9",
+  fg: "#062a3d",
+  fields: [
+    { name: "name", label: "Name", type: "text", required: true, placeholder: "alias name" },
+    { name: "type", label: "Auth type", type: "select", options: AUTH_TYPES, required: true },
+    // bearer
+    { name: "token", label: "Token", type: "password", required: true, showIf: { field: "type", in: ["bearer"] } },
+    // basic / digest
+    { name: "username", label: "Username", type: "text", required: true, showIf: { field: "type", in: ["basic", "digest"] } },
+    { name: "password", label: "Password", type: "password", required: true, showIf: { field: "type", in: ["basic", "digest"] } },
+    // api_key
+    { name: "key", label: "API key", type: "password", required: true, showIf: { field: "type", in: ["api_key"] } },
+    { name: "header_name", label: "Header / param name", type: "text", placeholder: "X-API-Key", showIf: { field: "type", in: ["api_key"] } },
+    { name: "location", label: "Send in", type: "select", options: ["header", "query", "cookie"], showIf: { field: "type", in: ["api_key"] } },
+  ],
+  list: listHttpAuth,
+  create: (f) => createHttpAuth({ name: f.name.trim(), config: httpAuthConfig(f) }),
+  remove: deleteHttpAuth,
+  meta: (r) => `http · ${r.type}`,
+  details: (r) => [["type", r.type]],
+};
+
 // The registry. Key order here is the order kinds appear in the "New binding" picker.
-export const BINDING_KINDS = { db, s3, llm } as const;
+export const BINDING_KINDS = { db, s3, llm, http_auth } as const;
 
 export type BindingKind = keyof typeof BINDING_KINDS;
 

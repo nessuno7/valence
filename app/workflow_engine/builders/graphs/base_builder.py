@@ -263,7 +263,11 @@ class BaseBuilder(ABC):
             resource_ref = effective_bindings.get(alias, None)
             if resource_ref is None:
                 if alias in optional:
-                    continue                        # optional & absent → fine
+                    self._warnings.append(
+                        f"node '{node_def.id}': optional binding for slot '{alias}' "
+                        f"(kind '{kind}') is not filled — the node runs without it"
+                    )
+                    continue                        # optional & absent → allowed, just flagged
                 errors.append(f"node '{node_def.id}' is missing required binding for slot '{alias}' (kind '{kind}')")
             else:
                 if resource_ref.kind != kind:

@@ -246,17 +246,26 @@ def test_subgraph_overriding_store_warns():
 #    but a present ref is still kind-validated like a required slot.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _http_binding_errors(bindings=None) -> list[str]:
-    """Run validate_node_bindings on a single v1_http_node carrying `bindings`."""
+def _http_binding_check(bindings=None) -> tuple[list[str], list[str]]:
+    """Run validate_node_bindings on a single v1_http_node carrying `bindings`;
+    return (errors, warnings)."""
     b = GraphBuilder(no_subgraph_lookup, all_refs_valid, registry)
+    b._bindings = default_binding_pool({})   # the HTTP node's required 'store' slot is filled by the platform default, as in any real graph
     errors: list[str] = []
     b.validate_node_bindings(NodeDef(id="http", type="v1_http_node", bindings=bindings or {}), errors)
-    return errors
+    return errors, b._warnings
 
 
-def test_http_optional_auth_absent_is_ok():
-    # No auth attached → the optional slot must NOT produce a missing-binding error.
-    assert _http_binding_errors() == []
+def _http_binding_errors(bindings=None) -> list[str]:
+    return _http_binding_check(bindings)[0]
+
+
+def test_http_optional_auth_absent_is_ok_but_warns():
+    # No auth attached → NOT a hard error, but the unfilled optional slot is flagged
+    # as a warning.
+    errors, warnings = _http_binding_check()
+    assert errors == []
+    assert any("optional binding for slot 'auth'" in w for w in warnings), warnings
 
 
 def test_http_optional_auth_present_is_kind_validated():

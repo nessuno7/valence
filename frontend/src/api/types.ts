@@ -87,6 +87,23 @@ export type LangfuseProject = {
   host: string;
 };
 
+// ── Resource bindings: HTTP auth credential (/resources/http-auth) ──
+// kind "http_auth". A discriminated union on `type`; the secret field (token /
+// password / key) is sent plaintext once, encrypted server-side, never returned.
+// Mirrors AuthConfig in app/workflow_engine/dev/http_schemas.py.
+export type HttpAuthType = "bearer" | "basic" | "api_key" | "digest";
+
+export type HttpAuthConfig =
+  | { type: "bearer"; token: string }
+  | { type: "basic"; username: string; password: string }
+  | { type: "api_key"; key: string; name: string; location: "header" | "query" | "cookie" }
+  | { type: "digest"; username: string; password: string };
+
+export type HttpAuthCreate = { name: string; config: HttpAuthConfig };
+
+// What GET/POST return — mirrors HttpAuthRead. No secret; `type` is denormalised.
+export type HttpAuth = { id: string; name: string; type: HttpAuthType };
+
 // A platform graph-level default binding (from GRAPH_DEFAULT_BINDINGS). The frontend
 // renders one graph-level picker per entry; `kind` selects which saved bindings apply.
 export type GraphDefaultBinding = {

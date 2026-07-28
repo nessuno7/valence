@@ -46,9 +46,14 @@ export default function BindingsMenu() {
     setStep({ view: "form", kind });
   };
 
+  // A conditional field is only active when its `showIf` value matches the form.
+  const isVisible = (f: { showIf?: { field: string; in: string[] } }) =>
+    !f.showIf || f.showIf.in.includes(form[f.showIf.field] ?? "");
+
   const submit = async (kind: BindingKind) => {
     const def = BINDING_KINDS[kind];
     for (const f of def.fields) {
+      if (!isVisible(f)) continue;      // skip hidden fields (e.g. non-selected auth type)
       if (f.required && !form[f.name]?.trim()) {
         setFormError(`${f.label} is required`);
         return;
@@ -152,7 +157,7 @@ export default function BindingsMenu() {
                 void submit(step.kind);
               }}
             >
-              {BINDING_KINDS[step.kind].fields.map((f) => (
+              {BINDING_KINDS[step.kind].fields.filter(isVisible).map((f) => (
                 <label key={f.name} className="bindings-field">
                   <span>
                     {f.label}

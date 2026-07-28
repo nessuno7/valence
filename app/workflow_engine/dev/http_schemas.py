@@ -4,12 +4,15 @@ from sqlalchemy import JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
 
+from ..schemas.registry import register_schema
+
 
 method_literal = Literal["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"]
 body_type_literal = Literal["json","form","multipart","raw","none"]
 auth_literal = Literal["bearer", "basic", "api_key", "header", "query", "cookie", "digest"]
 location_literal = Literal["header", "query", "cookie"]
 
+@register_schema("HttpRequestInput")
 class HttpRequestInput(BaseModel):
     method: method_literal = "GET"
     url: str
@@ -32,6 +35,7 @@ LOCATION_TYPES = get_args(location_literal)
 SECRET_FIELD = {"bearer": "token", "basic": "password",
                 "api_key": "key",  "digest": "password"}
 
+@register_schema("HttpRequestOutput")
 class HttpRequestOutput(BaseModel):
     status_code: int
     headers: dict[str, str]

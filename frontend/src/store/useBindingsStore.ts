@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { toApiError } from "../api/client";
 import { BINDING_KINDS, KINDS, type BindingKind } from "../bindings/kinds";
-import type { CloudService, DbConnection, LangfuseProject } from "../api/types";
+import type { CloudService, DbConnection, LangfuseProject, HttpAuth } from "../api/types";
 
 // A saved credential, tagged with its binding `kind` so a node slot / graph picker
 // can filter to the ones it accepts. Discriminated on `kind`; each kind carries its
@@ -10,7 +10,8 @@ import type { CloudService, DbConnection, LangfuseProject } from "../api/types";
 export type SavedBinding =
   | ({ kind: "db" } & DbConnection)
   | ({ kind: "s3" } & CloudService)
-  | ({ kind: "llm" } & LangfuseProject);
+  | ({ kind: "llm" } & LangfuseProject)
+  | ({ kind: "http_auth" } & HttpAuth);
 
 type BindingsState = {
   connections: SavedBinding[];

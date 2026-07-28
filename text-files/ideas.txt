@@ -119,10 +119,15 @@ caso reale:
 
 23- (DONE) fix the subgraph name and schema output from the ports
 
-24- implement v1 http request and api calls: v1 basic API keys + cookie + digest
+24- (DONE) implement v1 http request and api calls: v1 basic API keys + cookie + digest
     v2: OAuth2
 
 25- webhook triggers: api endpoints that call to a graph, get verified,then if that graph has a webhook trigger it starts
+
+26- implement user created nodes of type http and webhook
+
+27- 
+
 
 
 

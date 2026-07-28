@@ -8,6 +8,7 @@ The output shape mirrors the frontend's NodeSpec in frontend/src/nodes/catalog.t
 from __future__ import annotations
 
 import enum
+import types
 import typing
 
 from pydantic import BaseModel
@@ -28,7 +29,17 @@ import json
 
 def _type_name(annotation) -> str:
     """Render a Python/Pydantic annotation as a display string (e.g. "list[int]")."""
+    if annotation is type(None):
+        return "None"
     origin = typing.get_origin(annotation)
+    if origin is typing.Literal:
+        # Render Literal["a", "b"] as its allowed values joined by " | " (e.g.
+        # "a | b") rather than the raw "typing.Literal[...]" repr.
+        return " | ".join(str(a) for a in typing.get_args(annotation))
+    if origin is typing.Union or origin is types.UnionType:
+        # Union / Optional[X] (== X | None): join members with " | ", so
+        # Optional[Literal["a", "b"]] reads "a | b | None".
+        return " | ".join(_type_name(a) for a in typing.get_args(annotation))
     if origin in (list, set, tuple, frozenset):
         args = typing.get_args(annotation)
         inner = ", ".join(_type_name(a) for a in args) if args else "any"
