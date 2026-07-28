@@ -173,6 +173,13 @@ export default function RunControls() {
   const handleTerminate = async () => {
     if (!run.workflowId) return;
     if (stillActive) {
+      if (
+        !window.confirm(
+          "Terminate should only be used if the workflow is stuck. It can leave child workflows running. Continue?",
+        )
+      ) {
+        return;
+      }
       try {
         await terminateRun(run.workflowId);
       } catch (err) {
