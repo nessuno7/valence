@@ -2,14 +2,39 @@
 
 from datetime import datetime
 
+from pydantic import TypeAdapter
 from sqlalchemy import String, JSON, DateTime, Integer, func, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from ..core.config import settings
-from app.workflow_engine.dev.http_schemas import AuthConfig, AuthConfigType
+from app.workflow_engine.dev.http_schemas import AuthConfig
 
 
 class Base(DeclarativeBase):
     pass
+
+
+_auth_adapter = TypeAdapter(AuthConfig)
+
+class AuthConfigType(TypeDecorator):
+    # Column type for AuthConfig. Lives here, not in http_schemas: the engine imports
+    # that module transitively inside the Temporal workflow sandbox, which must stay
+    # free of sqlalchemy (see bindings/http_auth.py for the rationale).
+    impl = JSON            # generic default; JSONB on postgres via load_dialect_impl
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        # JSONB on postgres (indexable, the prod DB); plain JSON everywhere else so the
+        # SQLite test engine can compile the column too.
+        impl = JSONB() if dialect.name == "postgresql" else JSON()
+        return dialect.type_descriptor(impl)
+
+    def process_bind_param(self, value, dialect):    # Python → DB
+        return None if value is None else _auth_adapter.dump_python(value, mode="json")
+
+    def process_result_value(self, value, dialect):  # DB → Python
+        return None if value is None else _auth_adapter.validate_python(value)
 
 class GraphDefinition(Base):
     __tablename__ = "graph_definitions"
@@ -20,6 +45,7 @@ class GraphDefinition(Base):
     nodes: Mapped[dict]      = mapped_column(JSON)  # serialized dict of NodeDef
     edges: Mapped[list]      = mapped_column(JSON)  # serialized list of EdgeDef
     resources: Mapped[dict]  = mapped_column(JSON, default=dict)  # injected resources for the whole graph; {} when none
+    webhook_secret: Mapped[str | None] = mapped_column(String, nullable=True, default=None)  # encrypted per-graph HMAC key; verifies webhook-triggered runs (external_inputs). Never plaintext.
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

@@ -312,6 +312,33 @@ file produced inside a child and read by a parent sink would be deleted too earl
 - DB access via `app/db/repositories/` (`graphs`, `subgraphs`, `workflow_runs`,
   `cloud_files`, `schemas`, `contracts`, …); models in `app/db/models.py`.
 
+### Triggering a run via webhook (`external_inputs` + HMAC signature)
+`POST /runs/?graph_id=…` starts a run. Two shapes:
+- **UI-triggered** — empty body / no `external_inputs`. Unchanged; no signature required.
+- **Webhook-triggered** — body `{"external_inputs": {node_id: payload}}`. Each payload
+  seeds an `ExternalInput` node (`v1_webhook_trigger`, `nodes/core/external_input.py`)
+  right before the run starts; the node re-emits it on its `default` slot. File/folder
+  inputs do **not** use this path — they go through the presigned upload flow
+  (`cloud_files.py`) so the `FileRef` is server-verified.
+
+**Signing.** Any request carrying a non-empty `external_inputs` must be authenticated —
+a `graph_id` is not a secret. The caller signs the **raw request body** and sends:
+
+```
+X-Signature: sha256=<hex HMAC-SHA256(webhook_secret, raw_body)>
+```
+
+The server recomputes and compares in constant time
+(`app/core/security.py: verify_webhook_signature`). Missing/invalid signature — or a
+graph with no stored secret — returns **403**. Sign the exact bytes you POST (don't let
+a client re-serialize the JSON after signing).
+
+**The secret.** Each graph gets a `webhook_secret` auto-generated at creation, returned
+**once** in the `POST /graphs/` response. It's stored encrypted at rest
+(`GraphDefinition.webhook_secret`, via `core/security.encrypt`) and never returned again;
+GET/list never expose it. No rotation endpoint — recreate the graph to re-key. Signature
+verification is signature-only (no timestamp/replay window yet).
+
 ## Frontend (`frontend/src/`)
 - `nodes/catalog.ts` — `NodeSpec` shape (mirrors backend catalog JSON).
 - `nodes/PipelineNode.tsx` — renders a node with its input/output handles.

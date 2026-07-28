@@ -22,7 +22,7 @@ def _graph_def():
 # ── graph repository ────────────────────────────────────────────────
 
 def test_save_and_get_graph(db):
-    row = graphs_repo.save_graph(db, user_id=USER, name="my graph", graph_def=_graph_def())
+    row, _ = graphs_repo.save_graph(db, user_id=USER, name="my graph", graph_def=_graph_def())
     assert row.id is not None
     fetched = graphs_repo.get_graph(db, user_id=USER, graph_id=row.id)
     assert fetched.name == "my graph"
@@ -30,7 +30,7 @@ def test_save_and_get_graph(db):
 
 
 def test_get_graph_wrong_user(db):
-    row = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
+    row, _ = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
     assert graphs_repo.get_graph(db, user_id=OTHER_USER, graph_id=row.id) is None
 
 
@@ -48,7 +48,7 @@ def test_list_graphs(db):
 
 
 def test_update_graph(db):
-    row = graphs_repo.save_graph(db, user_id=USER, name="old", graph_def=_graph_def())
+    row, _ = graphs_repo.save_graph(db, user_id=USER, name="old", graph_def=_graph_def())
     updated = graphs_repo.update_graph(db, user_id=USER, graph_id=row.id, name="new", graph_def=_graph_def())
     assert updated.name == "new"
 
@@ -58,7 +58,7 @@ def test_update_graph_not_found(db):
 
 
 def test_delete_graph(db):
-    row = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
+    row, _ = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
     assert graphs_repo.delete_graph(db, user_id=USER, graph_id=row.id) is True
     assert graphs_repo.get_graph(db, user_id=USER, graph_id=row.id) is None
 
@@ -68,7 +68,7 @@ def test_delete_graph_not_found(db):
 
 
 def test_nodes_serialised_as_dict(db):
-    row = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
+    row, _ = graphs_repo.save_graph(db, user_id=USER, name="g", graph_def=_graph_def())
     assert isinstance(row.nodes, dict)
     assert "t1" in row.nodes
 

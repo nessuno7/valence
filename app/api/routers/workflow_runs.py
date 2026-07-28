@@ -1,7 +1,7 @@
 # trigger, pause, resume, status
 import uuid
 from datetime import timedelta
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
@@ -20,12 +20,15 @@ from app.db.repositories import child_runs
 from app.db.repositories import graphs as graphs_repo
 from app.db.repositories import subgraphs as subgraphs_repo
 from app.api.deps import MOCK_USER_ID
+from app.core.security import decrypt, verify_webhook_signature
 from app.workflow_engine.core.graphs.graph_def import GraphDef
 from app.workflow_engine.core.graphs.subgraph_def import SubgraphDef
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from app.workflow_engine.engine.input_class.executor_input import BaseExecutorInput
 from app.workflow_engine.builders.graphs.graph_builder import GraphBuilder, Err, OkGraph
 from app.workflow_engine.builders.file_seeding import seed_graph, SeedError
+from app.workflow_engine.dev.nodes.core.external_input import BaseExternalInputNode
+from app.workflow_engine.dev.nodes.file.file import BaseFileNode
 from app.workflow_engine.bindings.registry import ref_exists
 from app.workflow_engine.bindings.cloud_store import get_graph_store
 from app.workflow_engine.core.binding import default_binding_pool
@@ -189,16 +192,32 @@ def recursive_schema(db, schema_name, def_schemas, schemas_dict):
         recursive_schema(db, field, def_schemas, schemas_dict) # raw spec; normalised on re-entry
 
 
+
+
 # --- trigger a run ---
+class StartRunBody(BaseModel):
+    external_inputs: dict[str, dict] = {}
+
 @router.post("/", status_code=201)
 async def start_run(
     graph_id: str,
     request: Request,
+    body: StartRunBody | None = None,
     db: Session = Depends(get_db),
 ):
     graph_row = graphs_repo.get_graph(db, user_id=MOCK_USER_ID, graph_id=graph_id)
     if graph_row is None:
         raise HTTPException(status_code=404, detail="Graph not found")
+
+    # A webhook-triggered run (one carrying external_inputs) must prove it holds the
+    # graph's secret via an HMAC signature over the raw body. Runs with no external_inputs
+    # (the normal UI-triggered path) are unaffected. No stored secret → reject: never seed
+    # attacker-supplied payloads on the strength of a guessable graph_id.
+    if body is not None and body.external_inputs:
+        raw = await request.body()   # FastAPI caches the body; safe to read after it was parsed
+        stored = graph_row.webhook_secret
+        if stored is None or not verify_webhook_signature(decrypt(stored), raw, request.headers.get("X-Signature")):
+            raise HTTPException(status_code=403, detail="Invalid or missing webhook signature")
 
     graph_def = GraphDef(nodes=graph_row.nodes, edges=graph_row.edges, resources=graph_row.resources)
 
@@ -224,6 +243,35 @@ async def start_run(
         case OkGraph(all_subgraphs, all_nodes):
             subgraph_dict = all_subgraphs
             nodes_dict = all_nodes
+
+            if body is not None:
+                for node_id, config_payload in body.external_inputs.items():
+                    node_def = graph_def.nodes.get(node_id, None)
+                    if node_def is None:
+                        errors.append(f"external_inputs: node '{node_id}' does not exist in this graph")
+                        continue
+
+                    node_cls = all_nodes[node_def.type]
+                    # BaseFileNode/BaseFolderNode are also BaseExternalInputNode, but they
+                    # must go through the presigned-upload flow (cloud_files -> seed_graph)
+                    # so the FileRef is server-verified, not client-supplied — a client-sent
+                    # FileRef would let a caller point `key` at any object in the bucket.
+                    if not issubclass(node_cls, BaseExternalInputNode) or issubclass(node_cls, BaseFileNode):
+                        errors.append(
+                            f"external_inputs: node '{node_id}' ({node_def.type}) does not accept a webhook payload "
+                            f"— use the file upload endpoints for file/folder input nodes"
+                        )
+                        continue
+
+                    try:
+                        validated = node_cls.contract.config_schema.model_validate(config_payload)
+                    except ValidationError as e:
+                        errors.append(
+                            f"external_inputs: node '{node_id}' ({node_def.type}) payload invalid — "
+                            f"{'; '.join(err['msg'] for err in e.errors())}"
+                        )
+                    else:
+                        node_def.update_config(validated.model_dump())
 
             try:
                 seed_graph(

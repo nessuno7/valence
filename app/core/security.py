@@ -16,6 +16,9 @@
 #     algorithm: str = "HS256"
 #     access_token_expire_minutes: int = 30
 
+import hashlib
+import hmac
+import secrets
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
@@ -42,3 +45,18 @@ def decrypt(token: str) -> str:
     """Reverse `encrypt`. Raises cryptography.fernet.InvalidToken if the token was
     tampered with or was encrypted under a different key (e.g. after key rotation)."""
     return _fernet().decrypt(token.encode()).decode()
+
+
+def generate_webhook_secret() -> str:
+    """Fresh per-graph webhook secret. Handed to the caller once at graph creation;
+    only its encrypted form is persisted (see graphs.save_graph)."""
+    return secrets.token_urlsafe(32)
+
+
+def verify_webhook_signature(secret: str, raw_body: bytes, signature_header: str | None) -> bool:
+    """True iff `signature_header` is `sha256=<hex>` of HMAC-SHA256(secret, raw_body).
+    Compared in constant time — a plain `==` leaks how many leading bytes matched."""
+    if not signature_header:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header)

@@ -40,8 +40,10 @@ def create_graph(body: GraphPayload, db: Session = Depends(get_db)):
     validate_node_types(body.nodes, build_nodes_dict(db, user_id=MOCK_USER_ID))
     graph_def = GraphDef(nodes=body.nodes, edges=body.edges, resources=body.resources)
     valid, validation_errors, warnings = _check_structure(graph_def, db)
-    row = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
-    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "warnings": warnings}
+    row, webhook_secret = graphs_repo.save_graph(db, user_id=MOCK_USER_ID, name=body.name, graph_def=graph_def)
+    # webhook_secret is returned ONLY here, once — it signs webhook-triggered runs and is
+    # never retrievable again (GET/list must not expose it).
+    return {"id": row.id, "name": row.name, "valid": valid, "validation_errors": validation_errors, "warnings": warnings, "webhook_secret": webhook_secret}
 
 
 @router.get("/")

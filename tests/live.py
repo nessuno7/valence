@@ -11,8 +11,11 @@ Runs inside the app container (`make test`) or on the host with the stack up
 (`make up`); either way localhost:8000 reaches the API. The single place any endpoint
 interaction lives — add new helpers here, not in individual test modules.
 """
+import hashlib
+import hmac
 import json
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -71,9 +74,58 @@ def create_subgraph(payload: dict) -> str:
     return body["id"]
 
 
+# ── file uploads ──────────────────────────────────────────────────────────────
+def upload_file(graph_id: str, node_id: str, path: Path, content_type: str) -> dict:
+    """Real 3-step upload for a file/folder input node: presign (reserve a pending
+    row + key) -> PUT the bytes to the presigned URL (what the browser does) ->
+    complete (server verifies + marks 'uploaded'). Against the default store, so no
+    cloud-binding seeding is needed. The presigned URL points at the public S3
+    endpoint (localhost:9000) — run on the host, not inside the app container."""
+    data = path.read_bytes()
+    pre = httpx.post(
+        f"{BASE_URL}/graphs/{graph_id}/nodes/{node_id}/files:presign",
+        json={"filename": path.name, "content_type": content_type, "size_bytes": len(data)},
+        timeout=10,
+    )
+    assert pre.status_code == 201, pre.text
+    presign = pre.json()
+
+    put = httpx.put(presign["upload_url"], content=data,
+                     headers={"Content-Type": content_type}, timeout=30)
+    assert put.status_code in (200, 204), f"PUT to store failed: {put.status_code} {put.text}"
+
+    done = httpx.post(
+        f"{BASE_URL}/graphs/{graph_id}/nodes/{node_id}/files/{presign['file_id']}:complete",
+        timeout=10,
+    )
+    assert done.status_code == 200, done.text
+    return done.json()
+
+
+def sign_webhook_body(webhook_secret: str, raw_body: bytes) -> str:
+    """`X-Signature` value the server expects: sha256=<hex HMAC-SHA256 of the raw
+    request body, keyed by the graph's webhook secret> — must match
+    verify_webhook_signature in app/core/security.py byte-for-byte."""
+    return "sha256=" + hmac.new(webhook_secret.encode(), raw_body, hashlib.sha256).hexdigest()
+
+
 # ── runs ─────────────────────────────────────────────────────────────────────
-def start_run(graph_id: str) -> str:
-    r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", timeout=10)
+def start_run(graph_id: str, external_inputs: dict[str, dict] | None = None,
+              webhook_secret: str | None = None) -> str:
+    # external_inputs seeds ExternalInput nodes (webhook payloads) at run start —
+    # {node_id: payload}. Omitted -> plain POST, unchanged for every existing caller.
+    # A non-empty external_inputs now needs an X-Signature header (HMAC'd with the
+    # graph's one-time webhook_secret from POST /graphs/) or the API 403s before
+    # ever looking at the payload — pass the graph's secret whenever seeding one.
+    if external_inputs:
+        raw = json.dumps({"external_inputs": external_inputs}).encode()
+        headers = {"Content-Type": "application/json"}
+        if webhook_secret is not None:
+            headers["X-Signature"] = sign_webhook_body(webhook_secret, raw)
+        r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", content=raw, headers=headers, timeout=10)
+    else:
+        body = {"external_inputs": external_inputs} if external_inputs is not None else None
+        r = httpx.post(f"{BASE_URL}/runs/?graph_id={graph_id}", json=body, timeout=10)
     assert r.status_code == 201, r.text
     workflow_id = r.json()["workflow_id"]
     started_workflows.append(workflow_id)  # tracked for teardown termination

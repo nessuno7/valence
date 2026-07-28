@@ -109,6 +109,19 @@ v1_int_sink_cntr = register_contract("v1_int_sink_cntr", NodeContract(
     output_slots={},
 ))
 
+@register_schema("WebhookPayload")
+class WebhookPayload(BaseModel):
+    payload: dict   # arbitrary JSON object delivered by the webhook call
+
+# Webhook trigger (core/external_input.py): config carries whatever JSON payload a
+# webhook call seeded for this node at run start; same schema on config and output,
+# same convention as v1_file_trigger_cntr (the seeded value is just re-emitted).
+v1_webhook_trigger_cntr = register_contract("v1_webhook_trigger_cntr", NodeContract(
+    input_ports={},
+    output_slots={"default": WebhookPayload},
+    config_schema=WebhookPayload,
+))
+
 
 
 @register_schema("LlmTestOutput")

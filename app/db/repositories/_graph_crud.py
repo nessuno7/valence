@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 
-def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
+def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict, webhook_secret: str | None = None):
     cols = dict(
         id=str(uuid.uuid4()),
         user_id=user_id,
@@ -20,6 +20,8 @@ def save(db: Session, model: type, *, user_id: str, name: str, dumped: dict):
         edges=dumped["edges"],
         resources=dumped["resources"]
     )
+    if webhook_secret is not None:               # only graph defs pass this; subgraphs have no such column
+        cols["webhook_secret"] = webhook_secret
     if "mapping" in dumped:                      # subgraph defs carry a mapping; graphs don't
         cols["mapping"] = dumped["mapping"]
     if "frontend_fields" in dumped:

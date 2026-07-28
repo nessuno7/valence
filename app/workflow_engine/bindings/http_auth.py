@@ -61,7 +61,11 @@ def _build_auth(auth_id: str, user_id: str):
                 elif location == "query":
                     request.url = request.url.copy_merge_params({name: key})
                 elif location == "cookie":
-                    request.headers["Cookie"] = f"{name}={key}"
+                    # Append: the request may already carry cookies from inp.headers.
+                    existing = request.headers.get("Cookie")
+                    request.headers["Cookie"] = (
+                        f"{existing}; {name}={key}" if existing else f"{name}={key}"
+                    )
                 return request
             return apply
 

@@ -67,6 +67,15 @@ make venv-test    # run the test suite in .venv
 For the design, data model, execution engine, and internals, see
 [PROJECT_DESIGN.md](PROJECT_DESIGN.md).
 
+## AI involvement
+
+Most of `workflow_engine` (executor, builders, defs, activities, bindings, registries)
+is hand-written, with a few exceptions written with [Claude Code](https://claude.com/claude-code):
+the HTTP and boto3 clients, a few dev nodes (e.g. the HTTP and DB nodes — not the
+`BaseNode` classes), and the sandbox code. Most API router endpoints and the DB
+models/repos are hand-written, refactored with Claude Code. `core/security` and its
+config are entirely Claude Code.
+
 ## Contributing
 
 Bug reports and feature requests are welcome — please open a

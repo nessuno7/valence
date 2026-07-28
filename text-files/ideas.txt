@@ -122,7 +122,7 @@ caso reale:
 24- (DONE) implement v1 http request and api calls: v1 basic API keys + cookie + digest
     v2: OAuth2
 
-25- webhook triggers: api endpoints that call to a graph, get verified,then if that graph has a webhook trigger it starts
+25- (DONE) webhook triggers: api endpoints that call to a graph, get verified,then if that graph has a webhook trigger it starts
 
 26- implement user created nodes of type http and webhook
 
@@ -162,3 +162,39 @@ add a file explaining wha t the tool does
 
 
 
+================================================================================
+IDEAS / BACKLOG
+================================================================================
+
+--------------------------------------------------------------------------------
+Generic HTTP request node  (app/workflow_engine/dev/nodes/special/http.py)
+--------------------------------------------------------------------------------
+v1 scope (shipping): STATIC requests only. Method/URL/headers/params/body come
+entirely from node config; the response must be JSON and is validated against the
+node's single declared output schema. Auth via an optional `http_auth` binding.
+
+Deferred possibilities (NOT in v1) — flagged here and in http.py:
+
+1. INPUT INTERPOLATION (the thing that turns it from a constant call into a real
+   connector — same node type, different request each run, driven by upstream data)
+     a. Templating syntax: `{port.field}` vs `${...}` vs JSONPath. Needs an
+        escaping story (real URLs / JSON bodies can contain `{`).
+     b. Cheaper 80% version: no syntax, just merge input ports into the body,
+        `body = config.body | parsed_inputs`. Covers the common POST-a-payload case.
+     c. Type coercion: input fields are typed pydantic models. Interpolating into a
+        URL string = stringify; into a JSON body = embed structurally. Two rules.
+     d. check_structure must then verify every placeholder a config references is
+        actually provided by an input port, or fail at build time.
+
+2. NON-JSON RESPONSES: v1 is JSON-only and fails loud otherwise. Future: text/*,
+   and binary -> FileRef (store the body in the object store, emit a FileRef) so
+   downstream file nodes can consume it. Add a response size cap while here.
+
+3. MULTI-SLOT / STATUS ROUTING: v1 requires exactly ONE output slot. Future: route
+   to different output slots by status class (success vs error), each with its own
+   schema — like the gate node. Lets a graph branch on HTTP outcome.
+
+4. SSRF: ACCEPTED AS A KNOWN RISK for v1 (decided). A server-side node fetching
+   arbitrary user URLs can reach cloud metadata (169.254.169.254) and internal
+   services. If we ever multi-tenant harder: allowlist/denylist egress, block
+   private IP ranges, or route through an egress proxy.

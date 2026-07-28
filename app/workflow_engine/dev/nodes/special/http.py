@@ -22,19 +22,17 @@ FUTURE (deliberately NOT implemented here — flagged, see ideas.txt):
   1. MULTIPART bodies — body_type="multipart" carries {field: FileRef}; resolving
      those to bytes needs the `store` binding (now declared) to read each FileRef.
      Raised as unsupported for now.
-  3. MULTI-SLOT / STATUS ROUTING — route success vs error to different output slots
+  2. MULTI-SLOT / STATUS ROUTING — route success vs error to different output slots
      (each its own schema), like the gate.
-  5. OAuth2 support
+  3. OAuth2 support
   4. SSRF — ACCEPTED as a known risk (arbitrary server-side URL fetch can reach
      169.254.169.254 / internal services). Revisit with an egress allowlist if
      tenancy tightens.
+  5. STREAMING — the body is fully buffered before max_binary_bytes is checked, so
+     the cap limits what's *stored*, not peak memory (and JSON/text bodies aren't
+     capped at all). Enforcing it at the transport needs client.stream() + an
+     incremental read with early abort.
 ────────────────────────────────────────────────────────────────────────────────
-
-Depends on one piece of plumbing still tracked in the plan:
-  • the `http_auth` binding RESOLVER (app/workflow_engine/bindings/http_auth.py) is
-    still empty — get_resources("auth") will raise until it registers
-    @binding_kind("http_auth") returning an `httpx.Auth` built from
-    get_http_auth_config(). Until then, only unauthenticated requests work.
 """
 
 
@@ -46,18 +44,40 @@ from ...http_schemas import HttpRequestOutput
 
 # A response whose media type isn't JSON/text is treated as binary: the bytes go to
 # the object store and `body` carries the FileRef instead of an inline value.
-def _is_text_media(ctype: str) -> bool:
+def _is_text_media(media: str) -> bool:
     """True when the response body is inline text (JSON/text), False when it's a
-    binary blob to spill to the store. Empty content-type (HEAD/204/…) counts as
-    text so those keep returning an empty string, not an empty file."""
-    ct = ctype.split(";", 1)[0].strip().lower()
+    binary blob to spill to the store. `media` is the bare lowercased media type
+    (no parameters). Empty (HEAD/204/…) counts as text so those keep returning an
+    empty string, not an empty file."""
     return (
-        not ct
-        or ct.startswith("text/")
-        or ct in {"application/json", "application/xml", "application/xhtml+xml",
-                  "application/javascript", "application/x-www-form-urlencoded"}
-        or ct.endswith("+json") or ct.endswith("+xml")
+        not media
+        or media.startswith("text/")
+        or media in {"application/json", "application/xml", "application/xhtml+xml",
+                     "application/javascript", "application/x-www-form-urlencoded"}
+        or media.endswith("+json") or media.endswith("+xml")
     )
+
+
+# One AsyncClient per event loop: connection pooling / keep-alive across node runs
+# on the same worker loop, instead of a TLS handshake per request. Keyed weakly by
+# loop so a client bound to a finished loop (each test's asyncio.run) is dropped
+# with it rather than reused across loops, which httpx forbids.
+_clients = None   # WeakKeyDictionary[loop, httpx.AsyncClient]; built lazily
+
+
+def _client():
+    import asyncio
+    import weakref
+    import httpx   # lazy: keep httpx out of the workflow-sandbox import path
+
+    global _clients
+    if _clients is None:
+        _clients = weakref.WeakKeyDictionary()
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None or client.is_closed:
+        client = _clients[loop] = httpx.AsyncClient()
+    return client
 
 
 @register_type("Http")
@@ -78,7 +98,6 @@ class v1HttpNode(BaseHttpNode):
     description = "Issue the HTTP request described on the input port; return the response."
 
     async def execute(self, inputs, configs=None):
-        import httpx
         from temporalio.exceptions import ApplicationError
 
         inp = self.parse_inputs(inputs)["default"]        # HttpRequestInput
@@ -87,9 +106,6 @@ class v1HttpNode(BaseHttpNode):
         # Temporal history) — NOT from the input. The resolver returns a ready
         # httpx.Auth; absent binding -> unauthenticated.
         auth = self.get_resources("auth") if "auth" in self._bindings else None
-
-        headers = dict(inp.headers)            # copy; don't mutate the input
-        params = dict(inp.query_params)
 
         # body: pick the httpx kwarg from body_type.
         body_kwargs: dict = {}
@@ -111,14 +127,12 @@ class v1HttpNode(BaseHttpNode):
             case "none":
                 pass
 
-        async with httpx.AsyncClient(
+        resp = await _client().request(
+            method=inp.method, url=inp.url,
+            headers=inp.headers or None, params=inp.query_params or None,
             timeout=inp.timeout, follow_redirects=inp.follow_redirects,
-        ) as client:
-            resp = await client.request(
-                method=inp.method, url=inp.url,
-                headers=headers or None, params=params or None,
-                auth=auth, **body_kwargs,
-            )
+            auth=auth, **body_kwargs,
+        )
 
         # 429 + 5xx are transient -> raise so Temporal retries. Everything else (2xx
         # and deterministic 4xx) is returned as data with `ok`, so downstream can branch
@@ -128,10 +142,10 @@ class v1HttpNode(BaseHttpNode):
 
         # JSON / text bodies come back inline; anything else is a binary blob that we
         # spill to the object store, so `body` carries a FileRef instead of raw bytes.
-        ctype = resp.headers.get("content-type", "")
-        if not _is_text_media(ctype):
-            parsed = self._spill_binary(resp)
-        elif "json" in ctype.split(";", 1)[0].lower():
+        media = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if not _is_text_media(media):
+            parsed = self._spill_binary(resp, media)
+        elif media == "application/json" or media.endswith("+json"):
             parsed = resp.json()
         else:
             parsed = resp.text
@@ -143,7 +157,7 @@ class v1HttpNode(BaseHttpNode):
             ok=resp.is_success,               # True for 2xx
         ))
 
-    def _spill_binary(self, resp):
+    def _spill_binary(self, resp, media_type: str):
         """Upload a binary response body to the graph store and return its FileRef.
         Enforces max_binary_bytes so a huge download can't be turned into an output."""
         from uuid import uuid4
@@ -158,8 +172,7 @@ class v1HttpNode(BaseHttpNode):
                 f"{self.max_binary_bytes}-byte cap", non_retryable=True,
             )
 
-        media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip() \
-            or "application/octet-stream"
+        media_type = media_type or "application/octet-stream"
         filename = self._response_filename(resp, media_type)
 
         store = self.get_resources("store")    # graph store (platform-default MinIO unless overridden)
@@ -182,7 +195,8 @@ class v1HttpNode(BaseHttpNode):
         not an extension-less `png`)."""
         import mimetypes
         import os
-        from urllib.parse import unquote, urlsplit
+        from email.message import Message
+        from urllib.parse import urlsplit
 
         def _with_ext(name: str) -> str:
             # Add the media-type's extension when the name carries none (an
@@ -191,13 +205,13 @@ class v1HttpNode(BaseHttpNode):
                 return name
             return name + (mimetypes.guess_extension(media_type) or "")
 
-        cd = resp.headers.get("content-disposition", "")
-        for part in cd.split(";"):
-            part = part.strip()
-            if part.lower().startswith("filename="):
-                name = unquote(part[len("filename="):].strip().strip('"'))
-                if name:
-                    return _with_ext(name)
+        # Message.get_filename handles both the quoted `filename=` form and the
+        # RFC 5987 `filename*=UTF-8''...` form (incl. decoding).
+        m = Message()
+        m["content-disposition"] = resp.headers.get("content-disposition", "")
+        name = m.get_filename()
+        if name:
+            return _with_ext(name)
 
         basename = urlsplit(str(resp.url)).path.rstrip("/").rsplit("/", 1)[-1]
         if basename:
