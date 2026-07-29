@@ -8,7 +8,7 @@ overall — so every read/write/intermediate lives in bucket B, never the defaul
 
 Pipeline (file trigger -> file processor -> file sink):
   trg  (v1_file_trigger)              -> emits the uploaded FileRef (tfile1.csv)
-  proc (user "File" node)             -> DataFrame in, keeps rows where number > 10,
+  proc (user "FileProcessor" node)    -> DataFrame in, keeps rows where number > 10,
                                          DataFrame out (a NEW derived file)          -> FileRef
   sink (user "sink" node, store bind) -> DataFrame in, prints the remaining columns  (terminal)
 
@@ -25,13 +25,13 @@ browser-facing endpoint), so run it where that endpoint resolves — the host, v
 `make venv-test` (localhost:9000), after `make seed-all` has registered the
 "MinIO — bucket B" binding. Skips if the app is unreachable or that binding is absent.
 """
-import uuid
 from pathlib import Path
 
 import httpx
 import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 from app.core.config import settings
 from app.workflow_engine.bindings.cloud_store import ObjectStore
 
@@ -39,23 +39,6 @@ pytestmark = live.skip_if_offline
 
 BUCKET_B_NAME = "MinIO — bucket B"     # registered by scripts/seed_cloud_services.py (make seed-all)
 CSV_PATH = Path(__file__).parent / "test-files" / "tfile1.csv"
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def _bucket_b(c) -> dict:
@@ -133,9 +116,9 @@ def test_user_file_processor_pipeline_runs_to_completion(c):
 
     # ── nodes ────────────────────────────────────────────────────────────────────
     proc_n, sink_n = _u("row_filter"), _u("column_sink")
-    # base type "File" already declares the {"store": "s3"} binding; the sink's base
-    # type "sink" does not, so it must be given one explicitly at creation.
-    assert _post(c, "/nodes/", {"name": proc_n, "type": "File", "contract": proc_c,
+    # base type "FileProcessor" already declares the {"store": "s3"} binding; the sink's
+    # base type "sink" does not, so it must be given one explicitly at creation.
+    assert _post(c, "/nodes/", {"name": proc_n, "type": "FileProcessor", "contract": proc_c,
                                 "binding_kinds": {"store": "s3"}, "code_submission": PROC_CODE})["valid"]
     assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
                                 "binding_kinds": {"store": "s3"}, "code_submission": SINK_CODE})["valid"]

@@ -32,77 +32,20 @@ it surfaces named terminal FIELDS out-of-band. We assert both its fields (`doubl
 Needs the full stack up (`make up`, sandbox image built): app + worker + temporal +
 minio. Skips if the app is unreachable.
 """
-import uuid
-
-import httpx
-import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
 
 
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    # unique per call so reruns / leftover rows never collide on the name key
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-# ── the three user node bodies (run inside the sandbox) ───────────────────────
-# trigger: no input, no config → emit a boxed int collection [1,2,3].
-COLLECTION_TRIGGER_CODE = (
-    "def run(configs):\n"
-    "    return {'default': {'items': [{'value': 1}, {'value': 2}, {'value': 3}]}}\n"
-)
-# per-element processor: double the boxed int. The map applies this to each IntBox.
-DOUBLE_CODE = "def run(default, configs):\n    return {'default': {'value': default['value'] * 2}}\n"
-# sink: terminal — surface the mapped values and their sum as named fields.
-COLLECTION_SINK_CODE = (
-    "def run(default, configs):\n"
-    "    vals = [box['value'] for box in default['items']]\n"
-    "    return {'doubled': vals, 'total': sum(vals)}\n"
-)
-
-# Collection[IntBox] as a contract type spec: a Collection container over the built-in
-# IntBox dev schema. Resolves to the same cached pydantic Collection[IntBox] the map
-# resolves from the doubler subgraph's boundary, so edge identity checks pass.
-COLL_INTBOX = {"container": "Collection", "arg": "IntBox"}
-
-
-def test_user_map_pipeline_doubles_collection_to_completion(c):
-    # ── contracts (IntBox is a built-in dev schema; no user schemas needed) ────
-    trg_c, dbl_c, sink_c = _u("MapTrigC"), _u("MapDblC"), _u("MapSinkC")
-    # trigger: no input/config → emits Collection[IntBox].
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": COLL_INTBOX}, "config_schema": None})["valid"]
-    # doubler: single IntBox port → single IntBox slot, no config (an A->A processor).
-    assert _post(c, "/contracts/", {"name": dbl_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": None})["valid"]
-    # sink: single Collection[IntBox] port, no slots, no config.
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": COLL_INTBOX},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-
-    # ── nodes (each carries its own sandbox code) ─────────────────────────────
-    trg_n, dbl_n, sink_n = _u("coll_trigger"), _u("intbox_doubler"), _u("coll_sink")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": COLLECTION_TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": dbl_n,  "type": "Processor", "contract": dbl_c,  "code_submission": DOUBLE_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": COLLECTION_SINK_CODE})["valid"]
+def test_user_map_pipeline_doubles_collection_to_completion(c, coll_trigger, intbox_doubler, coll_sink):
+    # trigger/doubler/sink come from the shared session catalog (conftest); this test
+    # only wires them into a subgraph + graph and asserts the mapped result.
 
     # ── doubler subgraph: a lone user doubler → external in/out "p.default" (IntBox) ──
     sub = _post(c, "/subgraphs/", {"name": _u("user_int_doubler"),
-                                   "nodes": {"p": {"id": "p", "type": dbl_n}}, "edges": []})
+                                   "nodes": {"p": {"id": "p", "type": intbox_doubler}}, "edges": []})
     assert sub["valid"] is True, sub
     sub_id = sub["id"]
 
@@ -110,10 +53,10 @@ def test_user_map_pipeline_doubles_collection_to_completion(c):
     graph = {
         "name": _u("user_map_pipeline"),
         "nodes": {
-            "ct": {"id": "ct", "type": trg_n},                                                 # Collection[IntBox] [1,2,3]
+            "ct": {"id": "ct", "type": coll_trigger},                                          # Collection[IntBox] [1,2,3]
             "sr": {"id": "sr", "type": "subgraph_reference", "config": {"subgraph_id": sub_id}},
             "m":  {"id": "m",  "type": "map_node"},
-            "cs": {"id": "cs", "type": sink_n},
+            "cs": {"id": "cs", "type": coll_sink},
         },
         "edges": [
             {"from_node_id": "ct", "from_slot": "default",    "to_node_id": "m",  "to_port": "collection"},

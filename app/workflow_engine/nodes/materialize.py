@@ -29,6 +29,8 @@ def build_nodes(db: Session, defs: dict[str, dict], user_id) -> dict[str, type[B
             if c.get("description"):    ns["description"] = c["description"]
             if c.get("config_labels"):  ns["config_labels"] = c["config_labels"]
             if c.get("binding_kinds"):  ns["binding_kinds"] = c["binding_kinds"]
+            if c.get("supported_formats"): ns["supported_formats"] = c["supported_formats"]
+            if c.get("emitted_formats"):   ns["emitted_formats"] = c["emitted_formats"]
             if c.get("dev"):            ns["dev"] = True   # run user code un-sandboxed
 
             node_cls = type(name, (resolve_type(type_),), ns)
@@ -84,6 +86,10 @@ def build_node(name:str, node_dict: dict, contract_def: dict | None, schemas) ->
     ns = {"contract": contract_obj}
     if node_dict.get("binding_kinds"):
         ns["binding_kinds"] = node_dict["binding_kinds"]
+    if node_dict.get("supported_formats"):
+        ns["supported_formats"] = node_dict["supported_formats"]
+    if node_dict.get("emitted_formats"):
+        ns["emitted_formats"] = node_dict["emitted_formats"]
     if node_dict.get("dev"):
         ns["dev"] = True   # run user code un-sandboxed (in-process)
     return type(name, (resolve_type(type_),), ns)

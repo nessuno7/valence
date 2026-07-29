@@ -1,4 +1,5 @@
 import uuid
+import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
@@ -13,6 +14,90 @@ from app.db.session import get_db
 from app.main import app
 from app.workflow_engine.engine.graph_executor import GraphExecutor
 from tests import live
+
+
+# ── live-stack HTTP client + shared user-node catalog ────────────────────────
+# The integration test modules all drive the real API over one httpx client and
+# used to each declare their own `c` fixture plus re-register an identical set of
+# collection-map building blocks. `c` is now session-wide, and the catalog below
+# registers those blocks ONCE per run; a test references them by name in its graph
+# (see live.uid / live.post for the create helpers).
+@pytest.fixture(scope="session")
+def c():
+    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
+    yield client
+    client.close()
+
+
+# The three user-node bodies every map-pipeline test shares (run inside the sandbox):
+# trigger emits a boxed-int collection [1,2,3]; the per-element processor doubles a
+# boxed int; the sink surfaces the mapped values and their sum as named terminal fields.
+_COLLECTION_TRIGGER_CODE = (
+    "def run(configs):\n"
+    "    return {'default': {'items': [{'value': 1}, {'value': 2}, {'value': 3}]}}\n"
+)
+_DOUBLE_CODE = "def run(default, configs):\n    return {'default': {'value': default['value'] * 2}}\n"
+_COLLECTION_SINK_CODE = (
+    "def run(default, configs):\n"
+    "    vals = [box['value'] for box in default['items']]\n"
+    "    return {'doubled': vals, 'total': sum(vals)}\n"
+)
+
+
+@pytest.fixture(scope="session")
+def map_trigger_contract(c):
+    """Empty-input → Collection[IntBox] trigger contract."""
+    name = live.uid("MapTrigC")
+    assert live.post(c, "/contracts/", {"name": name, "input_ports": {},
+                                        "output_slots": {"default": live.COLL_INTBOX},
+                                        "config_schema": None})["valid"]
+    return name
+
+
+@pytest.fixture(scope="session")
+def intbox_proc_contract(c):
+    """IntBox → IntBox processor contract (a single A→A per-element body)."""
+    name = live.uid("IntBoxProcC")
+    assert live.post(c, "/contracts/", {"name": name, "input_ports": {"default": "IntBox"},
+                                        "output_slots": {"default": "IntBox"},
+                                        "config_schema": None})["valid"]
+    return name
+
+
+@pytest.fixture(scope="session")
+def coll_sink_contract(c):
+    """Collection[IntBox] → ∅ sink contract."""
+    name = live.uid("CollSinkC")
+    assert live.post(c, "/contracts/", {"name": name, "input_ports": {"default": live.COLL_INTBOX},
+                                        "output_slots": {}, "config_schema": None})["valid"]
+    return name
+
+
+@pytest.fixture(scope="session")
+def coll_trigger(c, map_trigger_contract):
+    """User Trigger emitting Collection[IntBox] [1,2,3]."""
+    name = live.uid("coll_trigger")
+    assert live.post(c, "/nodes/", {"name": name, "type": "Trigger", "contract": map_trigger_contract,
+                                    "code_submission": _COLLECTION_TRIGGER_CODE})["valid"]
+    return name
+
+
+@pytest.fixture(scope="session")
+def intbox_doubler(c, intbox_proc_contract):
+    """User Processor doubling an IntBox — the per-element map body."""
+    name = live.uid("intbox_doubler")
+    assert live.post(c, "/nodes/", {"name": name, "type": "Processor", "contract": intbox_proc_contract,
+                                    "code_submission": _DOUBLE_CODE})["valid"]
+    return name
+
+
+@pytest.fixture(scope="session")
+def coll_sink(c, coll_sink_contract):
+    """User sink surfacing {doubled, total} from a Collection[IntBox]."""
+    name = live.uid("coll_sink")
+    assert live.post(c, "/nodes/", {"name": name, "type": "sink", "contract": coll_sink_contract,
+                                    "code_submission": _COLLECTION_SINK_CODE})["valid"]
+    return name
 
 
 @pytest.fixture(autouse=True)

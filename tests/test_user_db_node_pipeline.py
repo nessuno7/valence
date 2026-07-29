@@ -19,33 +19,15 @@ Requires the full stack up (`make up`) AND the demo DBs seeded/registered
 Skips if the app is unreachable or that binding is absent.
 """
 import json
-import uuid
 
-import httpx
 import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
 
 SALES_BINDING_NAME = "Sales Prod"   # registered by scripts/start_test_db.sh (make seed-all)
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def _sales_connection_id(c) -> str:

@@ -44,9 +44,10 @@ import type {
 // Default the API to the SAME host the browser loaded the app from, on the app
 // port — so localhost, a LAN IP (192.168.x.x), or any other host all work without
 // rebuilding. VITE_API_URL still overrides this (e.g. a real domain behind a proxy).
+const apiPort = import.meta.env.VITE_API_PORT ?? "8000";
 const baseURL =
   import.meta.env.VITE_API_URL ??
-  `${window.location.protocol}//${window.location.hostname}:8000`;
+  `${window.location.protocol}//${window.location.hostname}:${apiPort}`;
 
 export const http = axios.create({ baseURL });
 

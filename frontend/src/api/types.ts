@@ -286,6 +286,9 @@ export type NodeDefinitionPayload = {
   config_labels?: Record<string, string> | null; // config field name → nicer label
   binding_kinds?: Record<string, string> | null; // binding alias → kind (db/s3/llm)
   code_submission?: string | null; // user run() snippet; required unless the base type is LLM
+  dev?: boolean; // run the snippet in-process on the worker, WITHOUT the docker sandbox
+  supported_formats?: string[] | null; // file exts accepted on file-typed inputs (file-ish families)
+  emitted_formats?: string[] | null; // file exts the node may emit on file-typed outputs
 };
 
 // Raw stored node (GET /nodes/{id}) — for editing, plus its validity.
@@ -299,6 +302,9 @@ export type NodeDetail = {
   config_labels: Record<string, string> | null;
   binding_kinds: Record<string, string> | null;
   code_submission: string | null;
+  dev: boolean;
+  supported_formats: string[] | null;
+  emitted_formats: string[] | null;
   valid: boolean;
   validation_errors: string[];
 };

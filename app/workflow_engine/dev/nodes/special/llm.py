@@ -11,6 +11,8 @@ class BaseLlmNode(BaseProcessorNode):
     binding_kinds = {"llm": "llm"}
     requires_code = False              # execute is fixed (config-driven); no user snippet
     code_instructions = ""             # no editor for this family → no guidance to show
+    # File inputs the fixed execute hands to the model as BinaryContent.
+    supported_formats = [".txt", ".md", ".docx", ".pdf"]
 
     @classmethod
     def check_structure(cls, contract: NodeContract, binding_kinds:dict) -> list[str]:

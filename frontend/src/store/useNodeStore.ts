@@ -50,6 +50,11 @@ export type NodeDraft = {
   configLabels: KVRow[]; // config field name -> display label
   bindings: KVRow[]; // binding alias -> kind
   code: string; // user run() snippet; sent as code_submission (ignored for LLM types)
+  dev: boolean; // run the snippet un-sandboxed (in-process on the worker)
+  // Comma-separated extension lists, parsed to arrays on save. Empty = inherit the
+  // base type's claim. Only meaningful for file-capable families.
+  supportedFormats: string;
+  emittedFormats: string;
 };
 
 let rowSeq = 0;
@@ -63,6 +68,9 @@ const blankDraft = (): NodeDraft => ({
   configLabels: [],
   bindings: [],
   code: "",
+  dev: false,
+  supportedFormats: "",
+  emittedFormats: "",
 });
 
 // A contract's structure, normalized from either the dev catalog or a fetched
@@ -91,8 +99,27 @@ function detailToDraft(d: NodeDetail): NodeDraft {
     configLabels: recordToRows(d.config_labels),
     bindings: recordToRows(d.binding_kinds),
     code: d.code_submission ?? "",
+    dev: d.dev,
+    supportedFormats: d.supported_formats?.join(", ") ?? "",
+    emittedFormats: d.emitted_formats?.join(", ") ?? "",
   };
 }
+
+// "csv, .XLSX" → [".csv", ".xlsx"]: trimmed, lowercased, dot-prefixed, deduped.
+// Empty text → null (inherit the base type's claim).
+export const parseFormats = (text: string): string[] | null => {
+  const parsed = [
+    ...new Set(
+      text
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+        .map((s) => (s.startsWith(".") ? s : `.${s}`))
+        .filter((s) => s.length > 1),
+    ),
+  ];
+  return parsed.length ? parsed : null;
+};
 
 // Rows with a non-empty key → an object; blanks and dupes (last wins) dropped.
 const rowsToRecord = (rows: KVRow[]): Record<string, string> =>
@@ -123,7 +150,7 @@ type NodeStore = {
   selectUser: (id: string) => Promise<void>;
   loadContractStructure: (name: string) => Promise<void>;
 
-  setField: (patch: Partial<Pick<NodeDraft, "name" | "type" | "contract" | "label" | "description" | "code">>) => void;
+  setField: (patch: Partial<Pick<NodeDraft, "name" | "type" | "contract" | "label" | "description" | "code" | "dev" | "supportedFormats" | "emittedFormats">>) => void;
   addConfigLabel: () => void;
   setConfigLabel: (key: string, patch: Partial<KVRow>) => void;
   removeConfigLabel: (key: string) => void;
@@ -293,6 +320,9 @@ export const useNodeStore = create<NodeStore>((set, get) => ({
       binding_kinds: Object.keys(bindings).length ? bindings : null,
       // Send the snippet only when the base type needs one; LLM nodes carry no code.
       code_submission: requiresCode(get().baseTypes, draft.type) ? draft.code : null,
+      dev: draft.dev,
+      supported_formats: parseFormats(draft.supportedFormats),
+      emitted_formats: parseFormats(draft.emittedFormats),
     };
     const res = selectedId ? await updateNode(selectedId, payload) : await createNode(payload);
     // Reconcile only this node's flag from its own result (no global scan — that's

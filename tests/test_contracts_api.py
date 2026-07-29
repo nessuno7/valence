@@ -102,6 +102,32 @@ def test_create_no_config_valid(live, track):
     assert live.get(f"/contracts/{b['id']}").json()["config_schema"] is None
 
 
+def test_create_reserved_port_name_saved_invalid(live, track):
+    # Input ports become run() kwargs alongside self/configs/run_count, so those
+    # names are reserved: still saved (201) but flagged invalid with a message.
+    for reserved in ("self", "configs", "run_count"):
+        r = _create_contract(live, track, {
+            "name": _name("resv"), "input_ports": {reserved: "IntBox"},
+            "output_slots": {"default": "IntBox"}, "config_schema": None,
+        })
+        assert r.status_code == 201
+        b = r.json()
+        assert b["valid"] is False, reserved
+        assert any("reserved" in e for e in b["validation_errors"]), b["validation_errors"]
+
+
+def test_reserved_names_allowed_as_output_slots(live, track):
+    # Slots never become kwargs — the reservation applies to input ports only.
+    r = _create_contract(live, track, {
+        "name": _name("slotok"), "input_ports": {"default": "IntBox"},
+        "output_slots": {"configs": "IntBox"}, "config_schema": None,
+    })
+    assert r.status_code == 201
+    b = r.json()
+    assert b["valid"] is True
+    assert b["validation_errors"] == []
+
+
 def test_create_unknown_schema_saved_invalid(live, track):
     # Unknown port schema: still saved (201) but flagged invalid with a message.
     r = _create_contract(live, track, {

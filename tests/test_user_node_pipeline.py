@@ -27,32 +27,12 @@ minio. Skips if the app is unreachable.
 """
 import json
 import time
-import uuid
 
-import httpx
-import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    # unique per call so reruns / leftover rows never collide on the name key
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 # ── the four node bodies (run inside the sandbox) ─────────────────────────────

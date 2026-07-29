@@ -16,13 +16,11 @@ Two layers:
      missing schema bumps schema_version, the node rebuilds, and the SAME graph now validates
      and runs — all without touching the node row.
 """
-import uuid
 
-import httpx
-import pytest
 
 import app.workflow_engine.nodes.materialize as mat
 from tests import live
+from tests.live import uid as _u, post as _post
 
 
 # ── 1. unit: the three-way version gate ───────────────────────────────────────
@@ -77,23 +75,6 @@ def test_user_nodes_cache_invalidation(monkeypatch):
 
 # ── 2. live: broken-then-fixed recovery through the node cache ─────────────────
 _live_stack = live.skip_if_offline
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 TRIGGER_CODE = "def run(configs):\n    return {'default': {'value': 7}}\n"

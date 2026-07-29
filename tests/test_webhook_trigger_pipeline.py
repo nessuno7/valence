@@ -19,34 +19,16 @@ Three graph shapes, each built fresh per test to avoid cross-test collisions:
 Needs the full stack up (`make up`, sandbox image built). Skips if the app is
 unreachable.
 """
-import uuid
 from pathlib import Path
 
-import httpx
 import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
 
 CSV_PATH = Path(__file__).parent / "test-files" / "tfile1.csv"
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 # sinks just echo the field(s) they receive, so the run's terminal result proves
@@ -72,19 +54,49 @@ def _make_sink(c, name_prefix: str, input_schema: str, code: str, binding_kinds:
     return node_name
 
 
+# Reusable node *types* (contracts + nodes), created once per module. A node type is
+# just a template referenced by `type` in a graph — the same type can back several
+# node ids across graphs, so identical sinks don't need to be re-registered per test.
+@pytest.fixture(scope="module")
+def norm_sink(c) -> str:
+    return _make_sink(c, "NormSink", "TriggerOutput", SINK_TRIGGER_CODE)
+
+
+@pytest.fixture(scope="module")
+def wh_sink(c) -> str:
+    return _make_sink(c, "WhSink", "WebhookPayload", SINK_WEBHOOK_CODE)
+
+
+@pytest.fixture(scope="module")
+def file_sink(c) -> str:
+    return _make_sink(c, "FileSink", "FileRef", SINK_FILE_CODE, binding_kinds={"store": "s3"})
+
+
+@pytest.fixture(scope="module")
+def user_webhook(c) -> str:
+    """User-defined webhook: base type "Webhook", re-using the dev WebhookPayload schema
+    for both its config and its single "default" output slot (BaseExternalInputNode.
+    check_structure requires they be the same schema)."""
+    contract_name = _u("UserWhC")
+    assert _post(c, "/contracts/", {"name": contract_name, "input_ports": {},
+                                    "output_slots": {"default": "WebhookPayload"},
+                                    "config_schema": "WebhookPayload"})["valid"]
+    node_name = _u("user_webhook")
+    assert _post(c, "/nodes/", {"name": node_name, "type": "Webhook",
+                                "contract": contract_name})["valid"]  # requires_code=False
+    return node_name
+
+
 # ── 1. normal trigger + webhook trigger ───────────────────────────────────────
 
-def _build_normal_and_webhook_graph(c) -> tuple[str, str]:
-    sink_norm_n = _make_sink(c, "NormSink", "TriggerOutput", SINK_TRIGGER_CODE)
-    sink_wh_n = _make_sink(c, "WhSink", "WebhookPayload", SINK_WEBHOOK_CODE)
-
+def _build_normal_and_webhook_graph(c, norm_sink, wh_sink) -> tuple[str, str]:
     graph = {
         "name": _u("normal_and_webhook"),
         "nodes": {
             "norm":      {"id": "norm",      "type": "v1_trigger_1"},
             "wh":        {"id": "wh",        "type": "v1_webhook_trigger"},
-            "sink_norm": {"id": "sink_norm", "type": sink_norm_n},
-            "sink_wh":   {"id": "sink_wh",   "type": sink_wh_n},
+            "sink_norm": {"id": "sink_norm", "type": norm_sink},
+            "sink_wh":   {"id": "sink_wh",   "type": wh_sink},
         },
         "edges": [
             {"from_node_id": "norm", "from_slot": "default", "to_node_id": "sink_norm", "to_port": "default"},
@@ -96,16 +108,16 @@ def _build_normal_and_webhook_graph(c) -> tuple[str, str]:
     return created["id"], created["webhook_secret"]
 
 
-def test_normal_and_webhook_triggers_fails_without_webhook_call(c):
-    graph_id, _secret = _build_normal_and_webhook_graph(c)
+def test_normal_and_webhook_triggers_fails_without_webhook_call(c, norm_sink, wh_sink):
+    graph_id, _secret = _build_normal_and_webhook_graph(c, norm_sink, wh_sink)
     # No external_inputs -> the webhook node's config stays {} -> fails at runtime.
     workflow_id = live.start_run(graph_id)
     status = live.poll_for_phase(workflow_id, "failed", timeout=live.LOOP_POLL_TIMEOUT)
     assert status["failed_node"] == "wh", status
 
 
-def test_normal_and_webhook_triggers_completes_when_called_via_webhook(c):
-    graph_id, secret = _build_normal_and_webhook_graph(c)
+def test_normal_and_webhook_triggers_completes_when_called_via_webhook(c, norm_sink, wh_sink):
+    graph_id, secret = _build_normal_and_webhook_graph(c, norm_sink, wh_sink)
     workflow_id = live.start_run(graph_id, external_inputs={"wh": {"payload": {"event": "ping"}}},
                                  webhook_secret=secret)
     status = live.poll_for_phase(workflow_id, "completed", timeout=live.LOOP_POLL_TIMEOUT)
@@ -116,17 +128,14 @@ def test_normal_and_webhook_triggers_completes_when_called_via_webhook(c):
 
 # ── 2. file trigger + webhook trigger ─────────────────────────────────────────
 
-def _build_file_and_webhook_graph(c) -> tuple[str, str]:
-    sink_file_n = _make_sink(c, "FileSink", "FileRef", SINK_FILE_CODE, binding_kinds={"store": "s3"})
-    sink_wh_n = _make_sink(c, "WhSink2", "WebhookPayload", SINK_WEBHOOK_CODE)
-
+def _build_file_and_webhook_graph(c, file_sink, wh_sink) -> tuple[str, str]:
     graph = {
         "name": _u("file_and_webhook"),
         "nodes": {
             "ft":        {"id": "ft",        "type": "v1_file_trigger"},
             "wh":        {"id": "wh",        "type": "v1_webhook_trigger"},
-            "sink_file": {"id": "sink_file", "type": sink_file_n},
-            "sink_wh":   {"id": "sink_wh",   "type": sink_wh_n},
+            "sink_file": {"id": "sink_file", "type": file_sink},
+            "sink_wh":   {"id": "sink_wh",   "type": wh_sink},
         },
         "edges": [
             {"from_node_id": "ft", "from_slot": "default", "to_node_id": "sink_file", "to_port": "default"},
@@ -138,16 +147,16 @@ def _build_file_and_webhook_graph(c) -> tuple[str, str]:
     return created["id"], created["webhook_secret"]
 
 
-def test_file_and_webhook_triggers_fails_without_webhook_call(c):
-    graph_id, _secret = _build_file_and_webhook_graph(c)
+def test_file_and_webhook_triggers_fails_without_webhook_call(c, file_sink, wh_sink):
+    graph_id, _secret = _build_file_and_webhook_graph(c, file_sink, wh_sink)
     live.upload_file(graph_id, "ft", CSV_PATH, "text/csv")  # file side satisfied
     workflow_id = live.start_run(graph_id)  # webhook side is not -> still fails
     status = live.poll_for_phase(workflow_id, "failed", timeout=live.LOOP_POLL_TIMEOUT)
     assert status["failed_node"] == "wh", status
 
 
-def test_file_and_webhook_triggers_completes_when_both_satisfied(c):
-    graph_id, secret = _build_file_and_webhook_graph(c)
+def test_file_and_webhook_triggers_completes_when_both_satisfied(c, file_sink, wh_sink):
+    graph_id, secret = _build_file_and_webhook_graph(c, file_sink, wh_sink)
     live.upload_file(graph_id, "ft", CSV_PATH, "text/csv")
     workflow_id = live.start_run(graph_id, external_inputs={"wh": {"payload": {"source": "test"}}},
                                  webhook_secret=secret)
@@ -160,28 +169,16 @@ def test_file_and_webhook_triggers_completes_when_both_satisfied(c):
 
 # ── 3. two different webhooks, one dev + one USER-DEFINED ────────────────────
 
-def _build_two_webhooks_graph(c) -> tuple[str, str]:
-    # user-defined webhook: base type "ExternalInput", re-using the dev
-    # WebhookPayload schema for both its config and its single "default" output
-    # slot (BaseExternalInputNode.check_structure requires they be the same schema).
-    user_wh_c = _u("UserWhC")
-    assert _post(c, "/contracts/", {"name": user_wh_c, "input_ports": {},
-                                    "output_slots": {"default": "WebhookPayload"},
-                                    "config_schema": "WebhookPayload"})["valid"]
-    user_wh_n = _u("user_webhook")
-    assert _post(c, "/nodes/", {"name": user_wh_n, "type": "ExternalInput",
-                                "contract": user_wh_c})["valid"]  # requires_code=False
-
-    sink1_n = _make_sink(c, "WhSink3", "WebhookPayload", SINK_WEBHOOK_CODE)
-    sink2_n = _make_sink(c, "WhSink4", "WebhookPayload", SINK_WEBHOOK_CODE)
-
+def _build_two_webhooks_graph(c, user_webhook, wh_sink) -> tuple[str, str]:
+    # Both sinks are the same WebhookPayload sink type at two distinct node ids —
+    # each still receives only its own webhook's payload (keyed by node id).
     graph = {
         "name": _u("two_webhooks"),
         "nodes": {
             "wh1":   {"id": "wh1",   "type": "v1_webhook_trigger"},  # dev webhook
-            "wh2":   {"id": "wh2",   "type": user_wh_n},             # user-defined webhook
-            "sink1": {"id": "sink1", "type": sink1_n},
-            "sink2": {"id": "sink2", "type": sink2_n},
+            "wh2":   {"id": "wh2",   "type": user_webhook},          # user-defined webhook
+            "sink1": {"id": "sink1", "type": wh_sink},
+            "sink2": {"id": "sink2", "type": wh_sink},
         },
         "edges": [
             {"from_node_id": "wh1", "from_slot": "default", "to_node_id": "sink1", "to_port": "default"},
@@ -193,8 +190,8 @@ def _build_two_webhooks_graph(c) -> tuple[str, str]:
     return created["id"], created["webhook_secret"]
 
 
-def test_two_webhooks_fails_when_request_only_calls_one(c):
-    graph_id, secret = _build_two_webhooks_graph(c)
+def test_two_webhooks_fails_when_request_only_calls_one(c, user_webhook, wh_sink):
+    graph_id, secret = _build_two_webhooks_graph(c, user_webhook, wh_sink)
     # Only wh1's call arrives; wh2 (the user-defined webhook) is never seeded.
     workflow_id = live.start_run(graph_id, external_inputs={"wh1": {"payload": {"a": 1}}},
                                  webhook_secret=secret)
@@ -202,8 +199,8 @@ def test_two_webhooks_fails_when_request_only_calls_one(c):
     assert status["failed_node"] == "wh2", status
 
 
-def test_two_webhooks_completes_when_request_calls_both(c):
-    graph_id, secret = _build_two_webhooks_graph(c)
+def test_two_webhooks_completes_when_request_calls_both(c, user_webhook, wh_sink):
+    graph_id, secret = _build_two_webhooks_graph(c, user_webhook, wh_sink)
     workflow_id = live.start_run(graph_id, external_inputs={
         "wh1": {"payload": {"a": 1}},
         "wh2": {"payload": {"b": 2}},

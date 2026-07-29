@@ -124,7 +124,9 @@ caso reale:
 
 25- (DONE) webhook triggers: api endpoints that call to a graph, get verified,then if that graph has a webhook trigger it starts
 
-26- implement user created nodes of type http and webhook
+26- (DONE) implement user created nodes of type http and webhook
+
+    fix frontedn bugs for http request input and outptu schema
 
 27- make a way for the user to implement dev nodes that run inside execute() whithout 
 
@@ -132,7 +134,7 @@ caso reale:
 
 29- dowbnlaod the grapgh json format and run on different machine
 
-30- update UI wit impeccable skills (improve UX)
+30- update UI wit impeccable skills (improve)
 
 
 26- issue t fix-> pd.Dataframe in python sandbox ony if it is a certain extension (.xls, .csv)

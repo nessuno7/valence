@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import time
+import uuid
 from pathlib import Path
 
 import httpx
@@ -24,6 +25,22 @@ BASE_URL = "http://localhost:8000"
 POLL_INTERVAL = 1
 POLL_TIMEOUT = 60
 LOOP_POLL_TIMEOUT = 180  # loops / maps / nested subgraphs do more work — more headroom
+
+# Collection[IntBox] as a contract type spec: a Collection container over the built-in
+# IntBox dev schema {value:int}. Resolves to the same cached pydantic Collection[IntBox]
+# a map node resolves from its doubler-subgraph boundary, so edge identity checks pass.
+COLL_INTBOX = {"container": "Collection", "arg": "IntBox"}
+
+
+def uid(prefix: str) -> str:
+    # unique per call so reruns / leftover rows never collide on the name key
+    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def post(client, path: str, body: dict) -> dict:
+    r = client.post(path, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
 
 
 def app_reachable() -> bool:

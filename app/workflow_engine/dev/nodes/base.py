@@ -44,6 +44,14 @@ class BaseNode(ABC):
     # "optionalBindings" so the frontend can label the picker optional.
     optional_binding_kinds: dict[str, str] = {}
 
+    # File-format claims, for the builder's edge check on FileRef-carrying edges
+    # (upstream emitted_formats must be a subset of downstream supported_formats).
+    # supported_formats: extensions accepted on file-typed inputs (for upload nodes,
+    # the upload itself). emitted_formats: extensions this node may emit on
+    # file-typed outputs. None ⇒ the node makes no claim and the check skips it.
+    supported_formats: list[str] | None = None
+    emitted_formats: list[str] | None = None
+
     # Whether the builder validates this node's `config` against its contract at
     # build/validate time. False ⇒ config is provided at runtime (user node),
     # server-seeded (file / cloud sink), or there's no contract to check
@@ -73,7 +81,10 @@ class BaseNode(ABC):
         "your contract declares. Example — one slot `default` with fields "
         "{number, name}:\n"
         "  def run(default, configs):\n"
-        '      return {"default": {"number": default["number"] * 2, "name": default["name"]}}'
+        '      return {"default": {"number": default["number"] * 2, "name": default["name"]}}\n'
+        "Dev mode (un-sandboxed): same signature and output shape, but values arrive "
+        "as parsed pydantic models (attribute access: `default.number`) and `self` is "
+        "in scope (self.get_resources, self.emit, ...)."
     )
 
     _bindings: dict[str, ResourceRef] = {}   # alias -> ResourceRef, set by node_runner
@@ -226,15 +237,18 @@ class BaseNode(ABC):
         return helper["result"]
 
     async def _run_dev(self, inputs: dict, configs: dict, code_submission: str, run_count: int | None = None) -> dict:
-        """Dev escape hatch (node flagged dev=True): exec the snippet in-process with
-        `self` in scope so it runs as if it were this node's execute body — full
-        access to self.parse_inputs, self.get_resources, self.emit, etc. NO docker,
-        NO isolation, NO feather round-trip: `inputs`/`configs` arrive RAW and the
-        snippet parses them itself. The snippet defines `def run(inputs, configs)`
-        (add `run_count` for loops); it may be sync or async. Returns the same
-        {status, result, error} shape the sandbox path does."""
+        """Dev escape hatch (node flagged dev=True): exec the snippet in-process, NO
+        docker, NO isolation, NO feather round-trip. The snippet's run() has the SAME
+        signature AND the SAME argument types as the sandbox one — one named param per
+        input port, plus `configs` (and `run_count` for loops), each a plain dict
+        (model_dump'd) exactly as the sandbox delivers it, so one code_submission runs
+        identically both ways. `self` is in run()'s globals (full access to
+        get_resources, emit, file_keygen, …). run() may be sync or async and returns
+        the same raw output dict as the sandbox; the family's execute emits it.
+        Returns the same {status, result, error} shape the sandbox path does."""
         ns: dict = {"self": self}
-        kwargs: dict = {"inputs": inputs, "configs": configs}
+        kwargs: dict = {p: m.model_dump() for p, m in self.parse_inputs(inputs).items()} if inputs else {}
+        kwargs["configs"] = self.parse_config(configs).model_dump() if configs else {}
         if run_count is not None:
             kwargs["run_count"] = run_count
         try:

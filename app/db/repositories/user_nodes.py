@@ -41,6 +41,8 @@ def get_nodes_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name
         "binding_kinds": row.binding_kinds,
         "code_submission": row.code_submission,
         "dev": row.dev,
+        "supported_formats": row.supported_formats,
+        "emitted_formats": row.emitted_formats,
     } for row in rows}
 
 

@@ -255,6 +255,8 @@ class NodeUserDefinition(Base):
     binding_kinds: Mapped[dict | None] = mapped_column(JSON)  # when no bindings needed
     code_submission: Mapped[str | None] = mapped_column(String)  # user snippet; null for LLM nodes (requires_code=False)
     dev: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # run code on the worker WITHOUT the docker sandbox
+    supported_formats: Mapped[list | None] = mapped_column(JSON)  # file exts accepted on file-typed inputs; null = base type's claim
+    emitted_formats: Mapped[list | None] = mapped_column(JSON)    # file exts emitted on file-typed outputs; null = base type's claim
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_node_user_name"),)

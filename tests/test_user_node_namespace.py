@@ -17,19 +17,11 @@ These hit only the app + DB (no worker/Temporal), but still skip if the app is u
 """
 import uuid
 
-import httpx
 import pytest
 
 from tests import live
 
 pytestmark = live.skip_if_offline
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
 
 
 # Dev node types the create guard must protect (registry.developer_nodes_dict()). Both

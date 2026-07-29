@@ -22,6 +22,9 @@ class NodeDefinitionPayload(BaseModel):
     binding_kinds: dict | None = None
     code_submission: str | None = None   # required for every base type except LLM (see requires_code)
     dev: bool = False   # run code on the worker WITHOUT the docker sandbox (in-process)
+    # File-format claims (file-ish families): override the base type's class attrs.
+    supported_formats: list[str] | None = None   # exts accepted on file-typed inputs
+    emitted_formats: list[str] | None = None     # exts the node may emit on file outputs
 
     # `name` is the graph-level node type string; resolve() splits it on '.' for the
     # base_subgraph.{id} convention, so it must be dot-free. `type` is validated against
@@ -61,8 +64,16 @@ def _check_structure(
     #     materialize appear here (a row referencing a broken schema won't).
     known = user_contracts(db, user_id) | developer_contracts_dict()
     if body.contract in known:
-        # 3 — type-specific structural rules (empty input, required slots, bindings…)
-        errors = node_type.check_structure(known[body.contract], body.binding_kinds or {})
+        # 3 — type-specific structural rules (empty input, required slots, bindings…).
+        # check_structure reads format claims off `cls`, so stamp the payload's
+        # overrides onto a throwaway subclass first — same shape materialize builds.
+        ns = {
+            k: getattr(body, k)
+            for k in ("supported_formats", "emitted_formats")
+            if getattr(body, k)
+        }
+        check_cls = type(body.name, (node_type,), ns) if ns else node_type
+        errors = check_cls.check_structure(known[body.contract], body.binding_kinds or {})
     elif get_contract_by_name(db, user_id=user_id, name=body.contract) is None:
         errors.append(f"contract '{body.contract}' does not exist")
     else:
@@ -145,6 +156,7 @@ def get_node(node_id: str, db: Session = Depends(get_db)):
         "label": row.label, "description": row.description,
         "config_labels": row.config_labels, "binding_kinds": row.binding_kinds,
         "code_submission": row.code_submission, "dev": row.dev,
+        "supported_formats": row.supported_formats, "emitted_formats": row.emitted_formats,
         "valid": valid, "validation_errors": validation_errors,
     }
 

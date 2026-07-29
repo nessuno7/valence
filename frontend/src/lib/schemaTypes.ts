@@ -54,6 +54,38 @@ export function collectionArg(display: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+// Bare builtin type names the backend's _type_name emits but that the catalog
+// does NOT list in `scalars` — they're primitive leaves, never a reference to a
+// registered schema. (`Any` renders as "typing.Any", list-of-any inner as "any".)
+const NON_REFERENCE_PRIMITIVES = new Set([
+  "dict",
+  "Any", // Python 3.11+ renders typing.Any via its class __name__ → "Any"
+  "any",
+  "bytes",
+  "object",
+  "tuple",
+  "set",
+  "None",
+  "NoneType",
+]);
+
+// Whether a field's display type points at another schema (a registered one, or a
+// genuinely-missing name), as opposed to a primitive / enum / mapping leaf. Any
+// real reference is a single identifier; the shapes _type_name renders for
+// non-references — Literal/union enums ("GET | POST"), dotted builtins
+// ("typing.Any"), mapping args ("dict[str, str]" → "str, str") — aren't, so they
+// resolve to a leaf and must not draw a "missing" edge in the schema graph.
+export function isSchemaReference(
+  display: string,
+  names: Set<string>,
+  scalars: Set<string>,
+): boolean {
+  const dep = baseType(display);
+  if (names.has(dep)) return true; // a registered schema
+  if (scalars.has(dep) || NON_REFERENCE_PRIMITIVES.has(dep)) return false;
+  return /^[A-Za-z_]\w*$/.test(dep); // a bare identifier ⇒ a (possibly missing) schema name
+}
+
 // Fields to preview for a display type, resolving Collection to its real generic
 // shape — Collection[X] has a single field `items: list[X]`. Otherwise: the
 // referenced catalog schema's fields, or null for a scalar/unknown leaf.

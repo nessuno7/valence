@@ -25,71 +25,36 @@ Assert BOTH nodes ran on every element: x -> (x*2) -> (x*2 + 10).
 
 Needs the full stack up (`make up`, sandbox image built). Skips if the app is unreachable.
 """
-import uuid
-
-import httpx
-import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
 
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-COLLECTION_TRIGGER_CODE = (
-    "def run(configs):\n"
-    "    return {'default': {'items': [{'value': 1}, {'value': 2}, {'value': 3}]}}\n"
-)
-DOUBLE_CODE  = "def run(default, configs):\n    return {'default': {'value': default['value'] * 2}}\n"
-PLUS10_CODE  = "def run(default, configs):\n    return {'default': {'value': default['value'] + 10}}\n"
+# Kept local: this test's sink surfaces the mapped values under a distinct `mapped`
+# key (the shared-catalog sink uses `doubled`), plus a +10 processor.
+PLUS10_CODE = "def run(default, configs):\n    return {'default': {'value': default['value'] + 10}}\n"
 COLLECTION_SINK_CODE = (
     "def run(default, configs):\n"
     "    vals = [box['value'] for box in default['items']]\n"
     "    return {'mapped': vals, 'total': sum(vals)}\n"
 )
 
-COLL_INTBOX = {"container": "Collection", "arg": "IntBox"}
 
-
-def test_user_map_two_nodes_sharing_one_contract_to_completion(c):
-    # ── contracts: ONE shared IntBox->IntBox contract for both processor nodes ──
-    trg_c, shared_c, sink_c = _u("ShTrigC"), _u("ShSharedC"), _u("ShSinkC")
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": COLL_INTBOX}, "config_schema": None})["valid"]
-    # the SHARED contract — referenced by BOTH dblA and addB below.
-    assert _post(c, "/contracts/", {"name": shared_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": None})["valid"]
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": COLL_INTBOX},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-
-    # ── nodes: two DISTINCT user node types, SAME contract, different code ─────
-    trg_n, dblA_n, addB_n, sink_n = _u("coll_trigger"), _u("intbox_double"), _u("intbox_plus10"), _u("coll_sink")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,    "code_submission": COLLECTION_TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": dblA_n, "type": "Processor", "contract": shared_c, "code_submission": DOUBLE_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": addB_n, "type": "Processor", "contract": shared_c, "code_submission": PLUS10_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c,   "code_submission": COLLECTION_SINK_CODE})["valid"]
+def test_user_map_two_nodes_sharing_one_contract_to_completion(
+    c, coll_trigger, intbox_doubler, intbox_proc_contract, coll_sink_contract
+):
+    # dblA is the shared-catalog doubler; addB is a +10 processor on the SAME
+    # (catalog) IntBox->IntBox contract — the two-nodes-sharing-one-contract case.
+    addB_n, sink_n = _u("intbox_plus10"), _u("coll_sink")
+    assert _post(c, "/nodes/", {"name": addB_n, "type": "Processor", "contract": intbox_proc_contract, "code_submission": PLUS10_CODE})["valid"]
+    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": coll_sink_contract, "code_submission": COLLECTION_SINK_CODE})["valid"]
 
     # ── PROC: A(dblA) ─► B(addB), external-in "A.default", external-out "B.default" ──
     proc = _post(c, "/subgraphs/", {
         "name": _u("shared_contract_proc"),
         "nodes": {
-            "A": {"id": "A", "type": dblA_n},
+            "A": {"id": "A", "type": intbox_doubler},
             "B": {"id": "B", "type": addB_n},
         },
         "edges": [
@@ -103,7 +68,7 @@ def test_user_map_two_nodes_sharing_one_contract_to_completion(c):
     graph = {
         "name": _u("user_shared_contract_map_pipeline"),
         "nodes": {
-            "ct": {"id": "ct", "type": trg_n},
+            "ct": {"id": "ct", "type": coll_trigger},
             "sr": {"id": "sr", "type": "subgraph_reference", "config": {"subgraph_id": proc_id}},
             "m":  {"id": "m",  "type": "map_node"},
             "cs": {"id": "cs", "type": sink_n},

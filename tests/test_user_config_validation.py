@@ -23,31 +23,12 @@ Pipeline: trg (Trigger, emits a bool list) -> dec (UserInput, config {decision: 
 
 Needs the full stack up (`make up`, sandbox image built). Skips if the app is unreachable.
 """
-import uuid
 
-import httpx
-import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
-
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 # trigger: no input/config → emit a fixed bool list for the decision node to tally.

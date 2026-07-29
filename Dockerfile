@@ -48,11 +48,10 @@ USER appuser
 
 EXPOSE 8000
 
-# --reload enables hot-reload when the source directory is bind-mounted
-CMD ["uvicorn", "app.main:app", \
-     "--host", "0.0.0.0", \
-     "--port", "8000", \
-     "--reload"]
+# --reload enables hot-reload when the source directory is bind-mounted.
+# Shell form so uvicorn listens on the compose-provided APP_PORT (falls back to
+# 8000 when run standalone). APP_HOST defaults to 0.0.0.0.
+CMD uvicorn app.main:app --host "${APP_HOST:-0.0.0.0}" --port "${APP_PORT:-8000}" --reload
 
 
 # ──────────────────────────────────────────────

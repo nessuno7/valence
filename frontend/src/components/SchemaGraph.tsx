@@ -18,7 +18,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useSchemaStore } from "../store/useSchemaStore";
 import { layoutWithDagre } from "../lib/layout";
-import { baseType, schemasWithCollection } from "../lib/schemaTypes";
+import { baseType, isSchemaReference, schemasWithCollection } from "../lib/schemaTypes";
 import type { SchemaCatalog, SchemaCatalogField, SchemaListItem } from "../api/types";
 
 // Fallback node size (mirrors layout.ts) for packing math before React Flow has
@@ -153,7 +153,9 @@ function buildTopology(
   for (const s of schemas) {
     for (const f of s.fields) {
       const dep = baseType(f.type);
-      if (dep === s.name || scalars.has(dep)) continue; // scalars aren't references
+      // Skip self-references and any leaf type (scalar/dict/Any/enum) — only real
+      // references to another schema (registered or genuinely missing) draw edges.
+      if (dep === s.name || !isSchemaReference(f.type, names, scalars)) continue;
       if (names.has(dep)) {
         dependsOn(s.name, dep);
         const key = `${dep}->${s.name}`;

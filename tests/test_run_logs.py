@@ -26,64 +26,15 @@ subgraph_reference node also records a row.
 
 Needs the full stack up (`make up`, sandbox image built). Skips if the app is unreachable.
 """
-import uuid
-
-import httpx
-import pytest
 
 from tests import live
+from tests.live import uid as _u, post as _post
 
 pytestmark = live.skip_if_offline
 
-
-@pytest.fixture(scope="module")
-def c():
-    client = httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True)
-    yield client
-    client.close()
-
-
-def _u(prefix: str) -> str:
-    return f"test_{prefix}_{uuid.uuid4().hex[:8]}"
-
-
-def _post(c, path: str, body: dict) -> dict:
-    r = c.post(path, json=body)
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-# ── user node bodies (run inside the sandbox), same as the user-node map tests ──
-COLLECTION_TRIGGER_CODE = (
-    "def run(configs):\n"
-    "    return {'default': {'items': [{'value': 1}, {'value': 2}, {'value': 3}]}}\n"
-)
-DOUBLE_CODE = "def run(default, configs):\n    return {'default': {'value': default['value'] * 2}}\n"
-COLLECTION_SINK_CODE = (
-    "def run(default, configs):\n"
-    "    vals = [box['value'] for box in default['items']]\n"
-    "    return {'doubled': vals, 'total': sum(vals)}\n"
-)
-
-COLL_INTBOX = {"container": "Collection", "arg": "IntBox"}
-
-
-def _make_user_nodes(c) -> tuple[str, str, str]:
-    """Create the trigger / doubler / sink user nodes (each with its own contract).
-    Returns their type ids (trg_n, dbl_n, sink_n)."""
-    trg_c, dbl_c, sink_c = _u("LogTrigC"), _u("LogDblC"), _u("LogSinkC")
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": COLL_INTBOX}, "config_schema": None})["valid"]
-    assert _post(c, "/contracts/", {"name": dbl_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": None})["valid"]
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": COLL_INTBOX},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-
-    trg_n, dbl_n, sink_n = _u("coll_trigger"), _u("intbox_doubler"), _u("coll_sink")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": COLLECTION_TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": dbl_n,  "type": "Processor", "contract": dbl_c,  "code_submission": DOUBLE_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": COLLECTION_SINK_CODE})["valid"]
-    return trg_n, dbl_n, sink_n
+# The trigger / doubler / sink user nodes come from the shared session catalog
+# (conftest: coll_trigger, intbox_doubler, coll_sink) — the same blocks the user-node
+# map tests use. These tests care about the log tree, not the compute.
 
 
 def _make_map_graph(c, *, mapped_subgraph_id: str, trg_n: str, sink_n: str) -> str:
@@ -115,10 +66,10 @@ def _map_children(rows: list[dict]) -> list[dict]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-def test_child_run_logs_2_level_nested_map(c):
+def test_child_run_logs_2_level_nested_map(c, coll_trigger, intbox_doubler, coll_sink):
     """map ─► MID ─(base_subgraph)─► INNER. Stream root → map children (running MID)
     backfill; drill into each → one grandchild running INNER, root inherited."""
-    trg_n, dbl_n, sink_n = _make_user_nodes(c)
+    trg_n, dbl_n, sink_n = coll_trigger, intbox_doubler, coll_sink
 
     inner = _post(c, "/subgraphs/", {"name": _u("inner_doubler"),
                                      "nodes": {"p": {"id": "p", "type": dbl_n}}, "edges": []})
@@ -188,10 +139,10 @@ def test_child_run_logs_2_level_nested_map(c):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-def test_child_run_logs_3_level_deep_map(c):
+def test_child_run_logs_3_level_deep_map(c, coll_trigger, intbox_doubler, coll_sink):
     """map ─► L1 ─► L2 ─► INNER. Two drill-downs deep; the great-grandchild running
     INNER must still carry the top-level run as its root_workflow_id."""
-    trg_n, dbl_n, sink_n = _make_user_nodes(c)
+    trg_n, dbl_n, sink_n = coll_trigger, intbox_doubler, coll_sink
 
     inner = _post(c, "/subgraphs/", {"name": _u("inner_doubler"),
                                      "nodes": {"p": {"id": "p", "type": dbl_n}}, "edges": []})

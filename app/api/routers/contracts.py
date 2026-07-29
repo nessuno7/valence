@@ -37,7 +37,13 @@ def _valid_schema_names(db: Session) -> set[str]:
     return set(valid)
 
 
-def _check_dict(dict_: dict[str, object], known: set[str], errors: list[str], label: str):
+# Input ports become run() kwargs alongside these, so a port named after one of
+# them would collide at call time (duplicate kwarg / shadowed self).
+_RESERVED_PORT_NAMES = frozenset({"self", "configs", "run_count"})
+
+
+def _check_dict(dict_: dict[str, object], known: set[str], errors: list[str], label: str,
+                reserved: frozenset[str] = frozenset()):
     # port/slot values are type specs: a bare schema name, or a container spec
     # {"container", "arg"} (e.g. Collection[IntBox]). is_base_model validates the
     # spec's shape/container (and rejects Collection[scalar]); the leaf model name
@@ -47,6 +53,8 @@ def _check_dict(dict_: dict[str, object], known: set[str], errors: list[str], la
         # a valid, non-keyword Python identifier or the call raises TypeError at run time.
         if not port.isidentifier() or keyword.iskeyword(port):
             errors.append(f"{label} name '{port}' is not a valid Python identifier")
+        elif port in reserved:
+            errors.append(f"{label} name '{port}' is reserved (run() already takes a '{port}' argument)")
         local: list[str] = []
         is_model, ref = SchemaBuilder.is_base_model(spec, local)
         if local:
@@ -59,7 +67,7 @@ def _check_structure(input_ports: dict[str, object], output_slots: dict[str, obj
     known = _valid_schema_names(db)
     errors: list[str] = []
 
-    _check_dict(input_ports, known, errors, "input port")
+    _check_dict(input_ports, known, errors, "input port", reserved=_RESERVED_PORT_NAMES)
     _check_dict(output_slots, known, errors, "output slot")
     # config_schema is optional: None/"" means the contract takes no config.
     if config_schema and config_schema not in known:

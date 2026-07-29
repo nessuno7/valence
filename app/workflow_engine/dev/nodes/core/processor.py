@@ -30,8 +30,8 @@ class BaseProcessorNode(BaseNode):
     Runner side stays symmetric:
     raw = json.loads(Path("/sandbox/input/input.json").read_text())
     inputs  = rehydrate(raw["inputs"])
-    configs = raw["configs"]
-    result  = solution.run(inputs, configs)
+    result  = solution.run(**inputs, configs=raw["configs"])
+    (dev mode: same call shape, but values are parsed models and `self` is in scope)
     """
 
 

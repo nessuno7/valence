@@ -128,6 +128,7 @@ class v1FileHeadSink(BaseSinkNode):
     label = "Sink: file column head"
     description = "Reads a column from an uploaded CSV/XLS and prints its first N rows."
     config_labels = {"name": "Column name", "number": "Number of rows"}
+    supported_formats = [".csv", ".xls", ".xlsx", ".feather"]   # what load_dataframe reads
 
     async def execute(self, inputs, configs=None):
         from ..other_functions._tabular import load_dataframe, require_column

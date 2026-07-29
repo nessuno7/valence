@@ -1,17 +1,55 @@
 '''
-v1file_trigger takes in a file and emits a fileRef (inherits from both BaseFileNode and BaseTriggerNode)
+v1_file_trigger takes in a file and emits a FileRef. Single inheritance: BaseFileNode
+is a trigger via BaseExternalInputNode(BaseTriggerNode).
 '''
 
-from ..core.trigger import BaseTriggerNode
 from ..core.processor import BaseProcessorNode
 from ....nodes.registry import register_node, register_type
+from ....core.contract import NodeContract
 from ...file_schemas import v1_file_trigger_cntr, v1_file_filter_cntr, v1_grouping_cntr, v1_group_apply_cntr, FileRef
 from ..core.external_input import BaseExternalInputNode
 
+
+@register_type("FileInput")
 class BaseFileNode(BaseExternalInputNode):
+    """Upload trigger family: a user uploads a file pre-run, seeding wires it into
+    config as a FileRef, execute re-emits it. Users create their own file-input
+    types on this base (e.g. an LLM-bound input accepting .txt/.md/.pdf) by
+    declaring supported_formats."""
     color = "#0e7490"
+    category = "file"
     # config (FileRef) is server-seeded at run start
-    supported_formats = [".xls", ".xlsx",".csv", ".pdf", ".doc", ".docx", ".txt"]
+    supported_formats = [".xls", ".xlsx", ".csv", ".pdf", ".doc", ".docx", ".txt"]
+    emitted_formats = supported_formats   # the upload is re-emitted verbatim
+    _seed_schema = FileRef                # what the 'default' slot (== config) must be
+    _seed_contract_hint = "v1_file_trigger_cntr"
+
+    def __init_subclass__(cls, **kwargs):
+        # A subclass (dev leaf or materialized user node) that narrows
+        # supported_formats emits exactly what it accepts, unless it says otherwise.
+        super().__init_subclass__(**kwargs)
+        if "supported_formats" in cls.__dict__ and "emitted_formats" not in cls.__dict__:
+            cls.emitted_formats = cls.supported_formats
+
+    @classmethod
+    def check_structure(cls, contract: NodeContract, binding_kinds: dict) -> list[str]:
+        errors = super().check_structure(contract, binding_kinds)
+        if contract.output_slots.get("default") is not cls._seed_schema:
+            errors.append(
+                f"File input node's 'default' slot must be the canonical seeded schema "
+                f"— use the {cls._seed_contract_hint} contract"
+            )
+        fmts = cls.supported_formats
+        if (
+            not isinstance(fmts, list)
+            or not fmts
+            or not all(isinstance(e, str) and e.startswith(".") and len(e) > 1 for e in fmts)
+        ):
+            errors.append(
+                "File input node must declare supported_formats: a non-empty list of "
+                "extensions like '.pdf'"
+            )
+        return errors
 
     @classmethod
     def catalog_extra(cls) -> dict:
@@ -19,13 +57,20 @@ class BaseFileNode(BaseExternalInputNode):
         # form, so suppress configFields and advertise the accepted formats.
         return {"fileInput": True, "supportedFormats": cls.supported_formats, "configFields": []}
 
-@register_type("File")
+
+@register_type("FileProcessor")
 class BaseFileProcessorNode(BaseProcessorNode):
     """A processor that reads/writes files against the graph object store, so it binds
     the graph 'store' (s3). NOT a BaseFileNode — that marker wires in the upload UI and
     start-run seeding; these nodes consume an upstream file and emit a new one."""
     color = "#0d9488"                  # file-processor teal — distinct from file input (#0e7490) and folder (#b45309)
     binding_kinds = {"store": "s3"}
+    # What load_dataframe can read — the sandbox hands file inputs to user code as
+    # DataFrames, so this is the accept set for every user file processor.
+    supported_formats = [".csv", ".xls", ".xlsx", ".feather"]
+    # User-code outputs come back through swap_back as Arrow/feather intermediates.
+    # Dev leaves below write their own formats and override this.
+    emitted_formats = [".feather"]
     code_instructions = (
         "A File node reads and writes tabular files as pandas DataFrames. A file "
         "input port arrives as a pandas DataFrame; non-file ports arrive as dicts of "
@@ -39,12 +84,12 @@ class BaseFileProcessorNode(BaseProcessorNode):
 # this way validation becomes: if issubclass of BaseFileNode: is there a file uploaded for this nodeid?
 # this means that file node is used just for file input
 @register_node("v1_file_trigger")
-class v1FileTrigger(BaseFileNode, BaseTriggerNode):
+class v1FileTrigger(BaseFileNode):
     contract = v1_file_trigger_cntr
-    category = "file"
     label = "File: input"
     description = "File input"
     supported_formats = [".xls", ".csv", ".xlsx"]
+    # emitted_formats mirrors supported_formats (BaseFileNode.__init_subclass__);
     # execute inherited from BaseExternalInputNode: re-emits the seeded FileRef as-is.
 
 
@@ -61,6 +106,7 @@ class v1FileFilter(BaseFileProcessorNode):
     label = "File: filter rows"
     description = "Keeps rows where an integer column is greater than a threshold; emits a new file."
     config_labels = {"column": "Column name", "threshold": "Keep rows greater than"}
+    emitted_formats = [".csv"]   # derived files are written as CSV (see execute)
 
     # Sync def (blocking boto3 + pandas): node_runner runs non-async executes in a
     # thread, so this never stalls the worker's event loop — no per-node to_thread.
@@ -119,6 +165,7 @@ class v1FileGrouper(BaseFileProcessorNode):
                    "Emits one .xlsx: a 'Grouped' sheet with a group_id column, and a "
                    "'Review' sheet of uncertain pairs the rules couldn't auto-resolve.")
     config_labels = {"column": "Company-name column"}
+    emitted_formats = [".xlsx"]   # always emits the two-sheet workbook
 
     _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     # Review sheet ordering: the real ask queue (within/cross) first, then the
@@ -202,6 +249,8 @@ class v1FileGroupApply(BaseFileProcessorNode):
     description = ("Reads the reviewed grouping workbook (.xlsx) and re-clusters its "
                    "'Grouped' sheet from the human decisions in the 'Review' sheet "
                    "(yes = merge the pair, no/blank = leave separate).")
+    supported_formats = [".xls", ".xlsx"]   # consumes the grouper's workbook, not a CSV
+    emitted_formats = [".xlsx"]
 
     _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -221,7 +270,7 @@ class v1FileGroupApply(BaseFileProcessorNode):
         src = self.parse_inputs(inputs)["default"]   # reviewed .xlsx FileRef
 
         ext = os.path.splitext(src.filename)[1].lower()
-        if ext not in (".xls", ".xlsx"):
+        if ext not in self.supported_formats:
             # Deterministic: this node consumes the grouper's workbook, not a CSV.
             raise ApplicationError(
                 f"Expected the reviewed .xlsx from the grouper, got '{ext}'",

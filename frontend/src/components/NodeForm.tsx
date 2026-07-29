@@ -263,6 +263,36 @@ export default function NodeForm() {
         )}
       />
 
+      <label className="field">
+        <span>Supported file formats (optional)</span>
+        <input
+          value={draft.supportedFormats}
+          placeholder=".csv, .xlsx — extensions accepted on file inputs; empty = base type default"
+          onChange={(e) => setField({ supportedFormats: e.target.value })}
+        />
+      </label>
+
+      <label className="field">
+        <span>Emitted file formats (optional)</span>
+        <input
+          value={draft.emittedFormats}
+          placeholder=".csv — extensions this node may emit on file outputs; empty = base type default"
+          onChange={(e) => setField({ emittedFormats: e.target.value })}
+        />
+      </label>
+      <div className="muted small" style={{ marginTop: -4, marginBottom: 8 }}>
+        Only meaningful for file-capable base types (FileInput, FolderInput, FileProcessor, Llm…).
+      </div>
+
+      <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          checked={draft.dev}
+          onChange={(e) => setField({ dev: e.target.checked })}
+        />
+        <span>Dev mode — run code un-sandboxed (in-process on the worker, no isolation)</span>
+      </label>
+
       <div className="button-row">
         <button type="button" onClick={onSubmit} disabled={!canSave}>
           {isEditing ? "Save changes" : "Create node"}
