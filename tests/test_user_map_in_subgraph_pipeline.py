@@ -36,17 +36,17 @@ pytestmark = live.skip_if_offline
 # Kept local: a Collection[IntBox]->Collection[IntBox] passthrough that lives INSIDE
 # the embedded subgraph, on the collection boundary (not part of the shared catalog).
 IDENTITY_CODE = "def run(default, configs):\n    return {'default': default}\n"
-COLL_INTBOX = {"container": "Collection", "arg": "IntBox"}
+COLL_INTBOX = live.COLL_INTBOX
 
 
 def test_user_map_inside_subgraph_doubles_collection_to_completion(c, coll_trigger, intbox_doubler, coll_sink):
     # trigger/doubler/sink come from the shared session catalog (conftest); the
     # collection passthrough `idn` is this test's own.
-    idn_c = _u("MisIdnC")
-    assert _post(c, "/contracts/", {"name": idn_c, "input_ports": {"default": COLL_INTBOX},
-                                    "output_slots": {"default": COLL_INTBOX}, "config_schema": None})["valid"]
-    idn_n = _u("coll_passthrough")
-    assert _post(c, "/nodes/", {"name": idn_n, "type": "Processor", "contract": idn_c, "code_submission": IDENTITY_CODE})["valid"]
+    idn_c = live.ensure(c, "/contracts/", {"name": "shared_CollPassthroughC",
+                                           "input_ports": {"default": COLL_INTBOX},
+                                           "output_slots": {"default": COLL_INTBOX}, "config_schema": None})
+    idn_n = live.ensure(c, "/nodes/", {"name": "shared_coll_passthrough", "type": "Processor",
+                                       "contract": idn_c, "code_submission": IDENTITY_CODE})
 
     # ── INNER: lone user doubler → external "p.default" (IntBox) — the map processor ──
     inner = _post(c, "/subgraphs/", {"name": _u("inner_doubler"),

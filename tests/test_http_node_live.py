@@ -38,6 +38,7 @@ skips if the app (or a given target) isn't reachable. Created rows are left in t
 (uuid-unique names so reruns never collide), matching tests/test_node_creation.py.
 """
 import os
+import re
 import uuid
 
 import httpx
@@ -95,46 +96,41 @@ def _create(path: str, body: dict, expect: int = 201) -> dict:
     return r.json()
 
 
-def _req_trigger_and_resp_sink(url: str) -> tuple[str, str]:
-    """Create (and leave in the DB) a user Trigger that emits a GET `url` as an
-    HttpRequestInput, and a user sink that returns the HttpRequestOutput's content.
-    Returns their node type-names for use in a graph. The trigger's request carries NO
-    auth — that's the HTTP node's binding's job, so the same pair serves both the
-    unauthenticated and the API-key test."""
-    # trigger contract: no inputs, emits HttpRequestInput on `default`.
-    trig_cnt = _name("HttpReqCnt")
-    b = _create("/contracts/", {
-        "name": trig_cnt, "input_ports": {},
+def _ensure(path: str, body: dict) -> str:
+    """Idempotent create for a STABLY-NAMED shared building block (mirrors live.ensure,
+    but this module drives the API with httpx directly, not the `c` fixture). 201 =
+    created now (must be valid); 409 = a prior run already created this exact name, so
+    the row is reused. Returns body['name']. Used so the fixed HTTP connector types live
+    in the DB once, not once per run."""
+    r = httpx.post(f"{BASE_URL}{path}", json=body, timeout=15)
+    if r.status_code == 409:
+        return body["name"]
+    assert r.status_code == 201, f"POST {path} -> {r.status_code}: {r.text}"
+    assert r.json()["valid"] is True, r.text
+    return body["name"]
+
+
+# One trigger contract and ONE response sink (contract + node) serve every test in the
+# module — the sink's code and contract never vary, and the triggers differ only by the
+# url baked into their code. All are stable-named, so they're created once and reused by
+# every run; only the trigger NODE is distinct per target url (one stable node per url).
+@pytest.fixture(scope="module")
+def http_req_contract() -> str:
+    """{} → HttpRequestInput trigger contract, shared by every request-emitting trigger."""
+    return _ensure("/contracts/", {
+        "name": "shared_HttpReqCnt", "input_ports": {},
         "output_slots": {"default": "HttpRequestInput"}, "config_schema": None,
     })
-    assert b["valid"] is True, (
-        f"trigger contract invalid: {b.get('validation_errors')} — is HttpRequestInput "
-        f"@register_schema'd in dev/http_schemas.py?"
-    )
-    # sink contract: takes HttpRequestOutput on `default`, no outputs.
-    sink_cnt = _name("HttpRespCnt")
-    b = _create("/contracts/", {
-        "name": sink_cnt, "input_ports": {"default": "HttpRequestOutput"},
+
+
+@pytest.fixture(scope="module")
+def http_resp_sink() -> str:
+    """User sink echoing the HttpRequestOutput's {status_code, ok, body} as terminals."""
+    sink_cnt = _ensure("/contracts/", {
+        "name": "shared_HttpRespCnt", "input_ports": {"default": "HttpRequestOutput"},
         "output_slots": {}, "config_schema": None,
     })
-    assert b["valid"] is True, (
-        f"sink contract invalid: {b.get('validation_errors')} — is HttpRequestOutput "
-        f"@register_schema'd in dev/http_schemas.py?"
-    )
-
-    # trigger node: no ports → run(configs). `auth` is a required HttpRequestInput
-    # field (no default), so it must be present even when None.
-    trig_node = _name("HttpReqTrigger")
-    trig_code = (
-        "def run(configs=None, **ports):\n"
-        f"    return {{'default': {{'url': '{url}', 'method': 'GET', 'auth': None}}}}\n"
-    )
-    assert _create("/nodes/", {
-        "name": trig_node, "type": "Trigger", "contract": trig_cnt, "code_submission": trig_code,
-    })["valid"] is True
-
     # sink node: input port `default` unpacks to a named arg (the HttpRequestOutput dict).
-    sink_node = _name("HttpRespSink")
     sink_code = (
         "def run(default, configs=None):\n"
         "    return {\n"
@@ -143,11 +139,27 @@ def _req_trigger_and_resp_sink(url: str) -> tuple[str, str]:
         "        'body': default['body'],\n"
         "    }\n"
     )
-    assert _create("/nodes/", {
-        "name": sink_node, "type": "sink", "contract": sink_cnt, "code_submission": sink_code,
-    })["valid"] is True
+    return _ensure("/nodes/", {
+        "name": "shared_HttpRespSink", "type": "Sink", "contract": sink_cnt, "code_submission": sink_code,
+    })
 
-    return trig_node, sink_node
+
+def _req_trigger(url: str, contract: str) -> str:
+    """A user Trigger that emits a GET `url` as an HttpRequestInput, on the shared trigger
+    contract. One STABLE node per distinct url (keyed by a slug of the url), so the three
+    targets share three rows total across all runs rather than one per run. The request
+    carries NO auth — that's the HTTP node's binding's job, so the same shape serves both
+    the unauthenticated and the API-key test. `auth` is a required HttpRequestInput field
+    (no default), so it must be present even when None."""
+    slug = re.sub(r"[^0-9a-zA-Z]+", "_", url)[:40]
+    trig_code = (
+        "def run(configs=None, **ports):\n"
+        f"    return {{'default': {{'url': '{url}', 'method': 'GET', 'auth': None}}}}\n"
+    )
+    return _ensure("/nodes/", {
+        "name": f"shared_HttpReqTrigger_{slug}", "type": "Trigger",
+        "contract": contract, "code_submission": trig_code,
+    })
 
 
 def _run_connector_graph(trig_node: str, sink_node: str, http_bindings: dict | None = None) -> dict:
@@ -179,12 +191,12 @@ def _run_connector_graph(trig_node: str, sink_node: str, http_bindings: dict | N
 
 @skip_if_offline
 @skip_if_httpbingo_down
-def test_user_trigger_drives_http_node_to_unauthenticated_api():
+def test_user_trigger_drives_http_node_to_unauthenticated_api(http_req_contract, http_resp_sink):
     # sanity: the target really needs no login.
     assert httpx.get(HTTPBINGO_URL, timeout=10).status_code == 200
 
-    trig_node, sink_node = _req_trigger_and_resp_sink(HTTPBINGO_URL)
-    result = _run_connector_graph(trig_node, sink_node)  # auth binding left unfilled
+    trig_node = _req_trigger(HTTPBINGO_URL, http_req_contract)
+    result = _run_connector_graph(trig_node, http_resp_sink)  # auth binding left unfilled
 
     assert result["status_code"] == 200, result
     assert result["ok"] is True, result
@@ -195,7 +207,7 @@ def test_user_trigger_drives_http_node_to_unauthenticated_api():
 
 @skip_if_offline
 @skip_if_no_owm_key
-def test_http_node_injects_api_key_binding_against_openweathermap():
+def test_http_node_injects_api_key_binding_against_openweathermap(http_req_contract, http_resp_sink):
     # ── 0. sanity: the endpoint truly requires the key — keyless request is 401 ─
     keyless = httpx.get(OWM_URL, timeout=10)
     assert keyless.status_code == 401, (
@@ -211,9 +223,9 @@ def test_http_node_injects_api_key_binding_against_openweathermap():
     auth_id = auth["id"]
 
     # ── 2. trigger emits the request WITHOUT the key — the binding injects appid ─
-    trig_node, sink_node = _req_trigger_and_resp_sink(OWM_URL)
+    trig_node = _req_trigger(OWM_URL, http_req_contract)
     result = _run_connector_graph(
-        trig_node, sink_node,
+        trig_node, http_resp_sink,
         http_bindings={"auth": {"kind": "http_auth", "alias": "auth", "id": auth_id}},
     )
 
@@ -225,53 +237,36 @@ def test_http_node_injects_api_key_binding_against_openweathermap():
     assert result["body"]["cod"] == 200, result["body"]
 
 
-def _png_binary_pipeline() -> tuple[str, str]:
-    """Create a user Trigger that GETs the PNG url as an HttpRequestInput, and a user
-    Processor that takes the HttpRequestOutput and re-emits its `body` (the FileRef the
-    node spilled the binary to) on a FileRef output slot. Returns their type-names.
-    The download sink is the dev `v1_file_download_sink`, added straight to the graph."""
-    # trigger contract: no inputs, emits HttpRequestInput.
-    trig_cnt = _name("PngReqCnt")
-    assert _create("/contracts/", {
-        "name": trig_cnt, "input_ports": {},
-        "output_slots": {"default": "HttpRequestInput"}, "config_schema": None,
-    })["valid"] is True
-    # processor contract: HttpRequestOutput in -> FileRef out.
-    proc_cnt = _name("PngFileRefCnt")
-    b = _create("/contracts/", {
-        "name": proc_cnt, "input_ports": {"default": "HttpRequestOutput"},
+def _png_binary_pipeline(http_req_contract: str) -> tuple[str, str]:
+    """Create a user Trigger that GETs the PNG url as an HttpRequestInput (on the shared
+    trigger contract), and a user Processor that takes the HttpRequestOutput and re-emits
+    its `body` (the FileRef the node spilled the binary to) on a FileRef output slot.
+    Returns their type-names. The download sink is the dev `v1_file_download_sink`,
+    added straight to the graph."""
+    # processor contract: HttpRequestOutput in -> FileRef out (stable, reused each run).
+    proc_cnt = _ensure("/contracts/", {
+        "name": "shared_PngFileRefCnt", "input_ports": {"default": "HttpRequestOutput"},
         "output_slots": {"default": "FileRef"}, "config_schema": None,
     })
-    assert b["valid"] is True, (
-        f"processor contract invalid: {b.get('validation_errors')} — are "
-        f"HttpRequestOutput and FileRef both @register_schema'd?"
-    )
 
-    trig_node = _name("PngTrigger")
-    trig_code = (
-        "def run(configs=None, **ports):\n"
-        f"    return {{'default': {{'url': '{HTTPBINGO_PNG_URL}', 'method': 'GET', 'auth': None}}}}\n"
-    )
-    assert _create("/nodes/", {
-        "name": trig_node, "type": "Trigger", "contract": trig_cnt, "code_submission": trig_code,
-    })["valid"] is True
+    trig_node = _req_trigger(HTTPBINGO_PNG_URL, http_req_contract)
 
     # processor: the FileRef the node spilled the binary body to lives at output.body.
-    proc_node = _name("PngProcessor")
     proc_code = (
         "def run(default, configs=None):\n"
         "    return {'default': default['body']}\n"
     )
-    assert _create("/nodes/", {
-        "name": proc_node, "type": "Processor", "contract": proc_cnt, "code_submission": proc_code,
-    })["valid"] is True
+    proc_node = _ensure("/nodes/", {
+        "name": "shared_PngProcessor", "type": "Processor",
+        "contract": proc_cnt, "code_submission": proc_code,
+    })
 
     return trig_node, proc_node
 
 
 @skip_if_offline
 @skip_if_png_down
-def test_http_node_spills_binary_png_to_store_and_downloads():
+def test_http_node_spills_binary_png_to_store_and_downloads(http_req_contract):
     # Fetch the source once: sanity that the endpoint serves a real PNG binary, and a
     # ground truth to compare the node's byte-handling against (httpx auto-decodes any
     # transfer-encoding, so `content` is the raw PNG — exactly what the node stores).
@@ -281,7 +276,7 @@ def test_http_node_spills_binary_png_to_store_and_downloads():
     src = probe.content
     assert src[:8] == PNG_MAGIC and src[-8:] == b"IEND\xaeB\x60\x82", "source is not a complete PNG"
 
-    trig_node, proc_node = _png_binary_pipeline()
+    trig_node, proc_node = _png_binary_pipeline(http_req_contract)
 
     graph = {
         "name": _name("http_png_download_graph"),

@@ -112,7 +112,7 @@ def test_create_sink_node_valid(live, track):
     # a sink node needs a contract with NO output slots
     cname = _name("sinkcnt")
     assert _create_contract(live, track, _sink_contract(cname)).json()["valid"] is True
-    r = _create_node(live, track, {"name": _name("sink"), "type": "sink", "contract": cname})
+    r = _create_node(live, track, {"name": _name("sink"), "type": "Sink", "contract": cname})
     assert r.status_code == 201, r.text
     b = r.json()
     assert b["valid"] is True, b["validation_errors"]
@@ -168,7 +168,7 @@ def test_create_sink_with_output_slots_invalid(live, track):
     # sink.check_structure rejects a contract that declares output slots.
     cname = _name("cnt")
     _create_contract(live, track, _good_contract(cname))   # has output_slots
-    r = _create_node(live, track, {"name": _name("badsink"), "type": "sink", "contract": cname})
+    r = _create_node(live, track, {"name": _name("badsink"), "type": "Sink", "contract": cname})
     assert r.status_code == 201
     b = r.json()
     assert b["valid"] is False

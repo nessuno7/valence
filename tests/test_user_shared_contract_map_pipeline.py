@@ -46,9 +46,10 @@ def test_user_map_two_nodes_sharing_one_contract_to_completion(
 ):
     # dblA is the shared-catalog doubler; addB is a +10 processor on the SAME
     # (catalog) IntBox->IntBox contract — the two-nodes-sharing-one-contract case.
-    addB_n, sink_n = _u("intbox_plus10"), _u("coll_sink")
-    assert _post(c, "/nodes/", {"name": addB_n, "type": "Processor", "contract": intbox_proc_contract, "code_submission": PLUS10_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": coll_sink_contract, "code_submission": COLLECTION_SINK_CODE})["valid"]
+    addB_n = live.ensure(c, "/nodes/", {"name": "shared_intbox_plus10", "type": "Processor",
+                                        "contract": intbox_proc_contract, "code_submission": PLUS10_CODE})
+    sink_n = live.ensure(c, "/nodes/", {"name": "shared_coll_mapped_sink", "type": "Sink",
+                                        "contract": coll_sink_contract, "code_submission": COLLECTION_SINK_CODE})
 
     # ── PROC: A(dblA) ─► B(addB), external-in "A.default", external-out "B.default" ──
     proc = _post(c, "/subgraphs/", {

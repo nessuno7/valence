@@ -18,8 +18,9 @@ node, and that's what these two tests pin:
   - MAX_ATTEMPTS (=3) distinct invalid submissions in a row → the run fails with a
     non-retryable UserInputInvalid error, `failed_node` == the input node id.
 
-Pipeline: trg (Trigger, emits a bool list) -> dec (UserInput, config {decision: bool})
--> s (sink). `dec` parks awaiting its config; the test feeds it over /input.
+Pipeline: trg (Trigger, emits a bool list — the only per-test node) -> dec (shared
+count_decision UserInput, config {decision: bool}) -> s (shared count_sink). `dec`
+parks awaiting its config; the test feeds it over /input.
 
 Needs the full stack up (`make up`, sandbox image built). Skips if the app is unreachable.
 """
@@ -33,44 +34,25 @@ pytestmark = live.skip_if_offline
 
 # trigger: no input/config → emit a fixed bool list for the decision node to tally.
 TRIGGER_CODE = "def run(configs):\n    return {'default': {'numeri': [True, True, False]}}\n"
-# decision (UserInput): count entries equal to the runtime-supplied `decision` flag.
-DECISION_CODE = (
-    "def run(default, configs):\n"
-    "    decision = configs['decision']\n"
-    "    return {'default': {'value': sum(1 for b in default['numeri'] if b == decision)}}\n"
-)
-# sink: terminal — surface the count.
-SINK_CODE = "def run(default, configs):\n    return {'count': default['value']}\n"
 
 
-def _build_input_graph(c) -> str:
+def _build_input_graph(c, bool_list_schema, count_decision, count_sink) -> str:
     """Build trg (Trigger) -> dec (UserInput, config {decision: bool}) -> s (sink) and
-    return the graph id. `dec` carries NO build-time config, so it parks awaiting input."""
-    boollist, truefalse = _u("boollist"), _u("truefalse")
-    assert _post(c, "/schemas/", {"name": boollist,
-                                  "fields": {"numeri": {"container": "list", "arg": "bool"}}})["valid"]
-    assert _post(c, "/schemas/", {"name": truefalse, "fields": {"decision": "bool"}})["valid"]
-
-    trg_c, dec_c, sink_c = _u("CfgTrgC"), _u("CfgDecC"), _u("CfgSinkC")
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": boollist}, "config_schema": None})["valid"]
-    # decision: boollist in -> IntBox out, runtime config = truefalse ({decision: bool}).
-    assert _post(c, "/contracts/", {"name": dec_c, "input_ports": {"default": boollist},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": truefalse})["valid"]
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-
-    trg_n, dec_n, sink_n = _u("cfg_trigger"), _u("cfg_decision"), _u("cfg_sink")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": dec_n,  "type": "UserInput", "contract": dec_c,  "code_submission": DECISION_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": SINK_CODE})["valid"]
+    return the graph id. `dec` carries NO build-time config, so it parks awaiting input.
+    Only the trigger is registered here — its contract ({} -> shared bool-list schema)
+    has no catalog equivalent; dec/s are the shared catalog nodes."""
+    trg_c = live.ensure(c, "/contracts/", {"name": "shared_BoolListTrigC", "input_ports": {},
+                                           "output_slots": {"default": bool_list_schema},
+                                           "config_schema": None})
+    trg_n = live.ensure(c, "/nodes/", {"name": "shared_bool_list_trigger", "type": "Trigger",
+                                       "contract": trg_c, "code_submission": TRIGGER_CODE})
 
     graph = {
         "name": _u("cfg_pipeline"),
         "nodes": {
             "trg": {"id": "trg", "type": trg_n},
-            "dec": {"id": "dec", "type": dec_n},   # no config → parks awaiting input
-            "s":   {"id": "s",   "type": sink_n},
+            "dec": {"id": "dec", "type": count_decision},   # no config → parks awaiting input
+            "s":   {"id": "s",   "type": count_sink},
         },
         "edges": [
             {"from_node_id": "trg", "from_slot": "default", "to_node_id": "dec", "to_port": "default"},
@@ -82,11 +64,11 @@ def _build_input_graph(c) -> str:
     return created["id"]
 
 
-def test_invalid_config_is_rejected_then_valid_completes(c):
+def test_invalid_config_is_rejected_then_valid_completes(c, bool_list_schema, count_decision, count_sink):
     # dec parks awaiting; feed it a type-invalid config ("nope" isn't a bool) — it must be
     # REFUSED and the node keeps awaiting with `incoming` showing the rejected value — then
     # a valid config lets the run finish. numeri=[T,T,F], decision=True → 2 Trues.
-    workflow_id = live.start_run(_build_input_graph(c))
+    workflow_id = live.start_run(_build_input_graph(c, bool_list_schema, count_decision, count_sink))
     live.poll_for_awaiting(workflow_id, "dec", timeout=live.LOOP_POLL_TIMEOUT)
 
     bad = {"decision": "nope"}
@@ -100,11 +82,11 @@ def test_invalid_config_is_rejected_then_valid_completes(c):
     assert result.get("s", {}).get("count") == 2, status
 
 
-def test_invalid_config_max_attempts_fails_the_run(c):
+def test_invalid_config_max_attempts_fails_the_run(c, bool_list_schema, count_decision, count_sink):
     # Three DISTINCT invalid submissions in a row exhaust the retry budget (MAX_ATTEMPTS=3):
     # the run fails with a non-retryable UserInputInvalid, pinned to node 'dec'. Poll the
     # surfaced `incoming` between sends so each is consumed & rejected before the next.
-    workflow_id = live.start_run(_build_input_graph(c))
+    workflow_id = live.start_run(_build_input_graph(c, bool_list_schema, count_decision, count_sink))
     live.poll_for_awaiting(workflow_id, "dec", timeout=live.LOOP_POLL_TIMEOUT)
 
     invalids = [{"decision": "nope"}, {"decision": 7}, {"decision": [1]}]  # none coerce to bool

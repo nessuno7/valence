@@ -78,7 +78,11 @@ class BaseFileProcessorNode(BaseProcessorNode):
         "file output slot, put a pandas DataFrame as the value — the sandbox writes "
         "it and converts it to a file reference automatically. Example (filter rows):\n"
         "  def run(default, configs):\n"
-        '      return {"default": default[default[configs["column"]] > configs["threshold"]]}'
+        '      return {"default": default[default[configs["column"]] > configs["threshold"]]}\n'
+        "CAUTION — dev mode (un-sandboxed): file ports are NOT hydrated to DataFrames; "
+        "they arrive as raw FileRef dicts (key, filename, ...), and a returned DataFrame "
+        "is not converted back to a file reference. The same snippet will NOT run "
+        "identically in both modes on file ports."
     )
 
 # this way validation becomes: if issubclass of BaseFileNode: is there a file uploaded for this nodeid?

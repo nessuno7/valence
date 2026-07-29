@@ -54,38 +54,28 @@ DB_CODE = (
     "        'output': {'type': 'base', 'field': 'value'},\n"
     "    }\n"
 )
-# sink: terminal — surface the count.
-SINK_CODE = "def run(default, configs):\n    return {'count': default['value']}\n"
 
 
-def test_user_db_node_pipeline_runs_to_completion(c):
+def test_user_db_node_pipeline_runs_to_completion(c, query_config_schema,
+                                                  singlestring_trigger_contract, count_sink):
     sales_conn_id = _sales_connection_id(c)
 
-    # ── schema: the db node's config carries a single `query` field ────────────
-    qcfg = _u("dbqcfg")
-    assert _post(c, "/schemas/", {"name": qcfg, "fields": {"query": "str"}})["valid"]
+    # ── db contract: SingleString in -> IntBox out, config = shared {query} schema.
+    # Stable names — created once, reused each run. The trigger contract, {query} config
+    # schema and count sink all come from the shared catalog.
+    db_c = live.ensure(c, "/contracts/", {"name": "shared_SalesDbC",
+                                          "input_ports": {"sales": "SingleString"},
+                                          "output_slots": {"default": "IntBox"},
+                                          "config_schema": query_config_schema})
 
-    # ── contracts (SingleString / IntBox are built-in dev schemas) ─────────────
-    trg_c, db_c, sink_c = _u("TrigC"), _u("DbC"), _u("SinkC")
-    # trigger: no input/config, emits a SingleString.
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": "SingleString"}, "config_schema": None})["valid"]
-    # db: SingleString in -> IntBox out (single slot), config = the `query` schema.
-    assert _post(c, "/contracts/", {"name": db_c, "input_ports": {"sales": "SingleString"},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": qcfg})["valid"]
-    # sink: single IntBox port, no slots, no config.
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-
-    # ── nodes ──────────────────────────────────────────────────────────────────
-    trg_n, db_n, sink_n = _u("str_trigger"), _u("sales_query"), _u("count_sink")
-    assert _post(c, "/nodes/", {"name": trg_n, "type": "Trigger", "contract": trg_c,
-                                "code_submission": TRIGGER_CODE})["valid"]
+    # ── nodes (trigger's 'widget' sentence + the db node are this test's own) ──
+    trg_n = live.ensure(c, "/nodes/", {"name": "shared_widget_trigger", "type": "Trigger",
+                                       "contract": singlestring_trigger_contract,
+                                       "code_submission": TRIGGER_CODE})
     # Database node: one 'db' binding (alias "sales") + its query/mapping code.
-    assert _post(c, "/nodes/", {"name": db_n, "type": "Database", "contract": db_c,
-                                "binding_kinds": {"sales": "db"}, "code_submission": DB_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
-                                "code_submission": SINK_CODE})["valid"]
+    db_n = live.ensure(c, "/nodes/", {"name": "shared_sales_query", "type": "Database", "contract": db_c,
+                                      "binding_kinds": {"sales": "db"}, "code_submission": DB_CODE})
+    sink_n = count_sink
 
     # ── graph: trigger -> db -> sink; the db node is bound to the seeded DB ─────
     graph = {

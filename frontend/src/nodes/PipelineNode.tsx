@@ -6,23 +6,38 @@ import { parseInvalidNodeIds } from "../components/ValidationErrors";
 import type { ResourceRef } from "../api/types";
 import BindingSlots from "../components/BindingSlots";
 
+// A port's shape: the collapsed `schema` label when present ("file",
+// "HttpRequestInput"), else the exploded field list (subgraph ports, persisted
+// pre-collapse), else "(empty)".
+function PortShape({ port }: { port: Port }) {
+  if (port.schema) {
+    return (
+      <div className="port-tooltip-schema">
+        <code>{port.schema}</code>
+      </div>
+    );
+  }
+  if (!port.fields || port.fields.length === 0) {
+    return <span className="port-tooltip-empty">(empty)</span>;
+  }
+  return (
+    <ul className="port-tooltip-list">
+      {port.fields.map((f) => (
+        <li key={f.name}>
+          {f.name}: <code>{f.type}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // Per-port hover tooltip — rendered as a styled div child of the Handle.
 // `side` controls which way the pill grows (left for inputs, right for outputs).
 function PortTooltip({ port, side }: { port: Port; side: "left" | "right" }) {
   return (
     <div className={`port-tooltip port-tooltip-${side}`}>
       <div className="node-tooltip-portname">{port.name}</div>
-      {port.fields.length === 0 ? (
-        <span className="port-tooltip-empty">(empty)</span>
-      ) : (
-        <ul className="port-tooltip-list">
-          {port.fields.map((f) => (
-            <li key={f.name}>
-              {f.name}: <code>{f.type}</code>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PortShape port={port} />
     </div>
   );
 }
@@ -39,17 +54,7 @@ function NodeTooltip({ spec }: { spec: NodeSpec }) {
         spec.inputs.map((p) => (
           <div key={`nti-${p.name}`} className="node-tooltip-port">
             <div className="node-tooltip-portname">{p.name}</div>
-            {p.fields.length === 0 ? (
-              <span className="port-tooltip-empty">(empty)</span>
-            ) : (
-              <ul className="port-tooltip-list">
-                {p.fields.map((f) => (
-                  <li key={f.name}>
-                    {f.name}: <code>{f.type}</code>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PortShape port={p} />
           </div>
         ))
       )}
@@ -61,17 +66,7 @@ function NodeTooltip({ spec }: { spec: NodeSpec }) {
         spec.outputs.map((p) => (
           <div key={`nto-${p.name}`} className="node-tooltip-port">
             <div className="node-tooltip-portname">{p.name}</div>
-            {p.fields.length === 0 ? (
-              <span className="port-tooltip-empty">(empty)</span>
-            ) : (
-              <ul className="port-tooltip-list">
-                {p.fields.map((f) => (
-                  <li key={f.name}>
-                    {f.name}: <code>{f.type}</code>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PortShape port={p} />
           </div>
         ))
       )}

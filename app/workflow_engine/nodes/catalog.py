@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from .registry import all_nodes, resolve_type
+from ..schemas.registry import schema_registry
 from .materialize import user_nodes
 from ..dev.nodes.special.subgraph import BaseSubgraphNode
 from app.db.repositories.subgraphs import list_graphs, collection_version
@@ -49,11 +50,18 @@ def _type_name(annotation) -> str:
     return str(annotation)
 
 
-# FileRef / FolderRef are opaque payload handles, not records the user wires up
-# field-by-field. Render each as a SINGLE entry (its type) rather than exploding
-# the model's scalar fields (id, bucket, key, ...), so a file port shows as just
-# a "FileRef" — matching how a folder port reads as one "FolderRef".
-_OPAQUE_REFS = {"FileRef": "file", "FolderRef": "folder"}
+# Opaque payload handles: schemas a node interacts with whole, not field-by-field.
+# In node-facing views (palette + code editor) each reads as a single label — a
+# file port as "file", a folder as "folder", an HTTP request/response as its own
+# name — never exploded into scalar fields. You reach the payload through the PORT.
+# The SCHEMA catalog, by contrast, always shows the real fields (see _fields_full):
+# that's where the user inspects the shape itself.
+_OPAQUE_REFS = {
+    "FileRef": "file",
+    "FolderRef": "folder",
+    "HttpRequestInput": "HttpRequestInput",
+    "HttpRequestOutput": "HttpRequestOutput",
+}
 
 
 def _fields_of(model: type[BaseModel]) -> list[dict]:
@@ -64,6 +72,34 @@ def _fields_of(model: type[BaseModel]) -> list[dict]:
         {"name": name, "type": _type_name(info.annotation)}
         for name, info in model.model_fields.items()
     ]
+
+
+def _fields_full(model: type[BaseModel]) -> list[dict]:
+    """Every field of a model, ALWAYS exploded — FileRef -> id/bucket/key/... —
+    ignoring _OPAQUE_REFS. Used by the schema catalog (the schema-creation view),
+    where the user needs to see the real structure of the shape they're building."""
+    return [
+        {"name": name, "type": _type_name(info.annotation)}
+        for name, info in model.model_fields.items()
+    ]
+
+
+def _registered_schema_name(model) -> str:
+    """The name this model was @register_schema'd under, else its display type.
+    A generic like FolderRef = Collection[FileRef] has __name__ 'Collection[FileRef]',
+    not its registered 'FolderRef', so match by identity against the registry."""
+    for reg_name, cls in schema_registry.items():
+        if cls is model:
+            return reg_name
+    return _type_name(model)
+
+
+def _port_label(model) -> str:
+    """One-line label for a node-palette port: the opaque handle ('file'/'folder')
+    for FileRef/FolderRef, otherwise the schema's name ('HttpRequestInput', 'IntBox').
+    The palette shows a port's shape by NAME, not its exploded fields."""
+    name = _registered_schema_name(model)
+    return _OPAQUE_REFS.get(name, name)
 
 
 def _config_kind(annotation) -> str:
@@ -115,13 +151,16 @@ def _config_fields(schema, labels = None) -> list[dict]:
 def _build_spec(type_name: str, cls) -> dict: # cls is the already resolve node class
     contract = cls.contract
 
+    # Palette ports collapse to a single schema label ("file", "HttpRequestInput"),
+    # NOT their exploded fields — see _port_label. The schema catalog is where the
+    # user drills into fields.
     inputs = [
-        {"name": port, "fields": _fields_of(model)}
+        {"name": port, "schema": _port_label(model)}
         for port, model in contract.input_ports.items()
     ]
     # Each output slot carries its own schema (output_slots: slot -> model).
     outputs = [
-        {"name": slot, "fields": _fields_of(model)}
+        {"name": slot, "schema": _port_label(model)}
         for slot, model in contract.output_slots.items()
     ]
 

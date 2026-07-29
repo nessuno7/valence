@@ -19,7 +19,12 @@ function PortsBlock({ label, ports }: { label: string; ports: Port[] }) {
       {ports.map((p) => (
         <div key={p.name} className="palette-port">
           <span className="palette-port-name">{p.name}</span>
-          {p.fields.length > 0 && (
+          {p.schema ? (
+            <>
+              {": "}
+              <code>{p.schema}</code>
+            </>
+          ) : p.fields && p.fields.length > 0 ? (
             <>
               {" — "}
               <span className="palette-port-fields">
@@ -31,7 +36,7 @@ function PortsBlock({ label, ports }: { label: string; ports: Port[] }) {
                 ))}
               </span>
             </>
-          )}
+          ) : null}
         </div>
       ))}
     </div>

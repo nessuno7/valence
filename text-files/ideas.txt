@@ -126,18 +126,22 @@ caso reale:
 
 26- (DONE) implement user created nodes of type http and webhook
 
-    fix frontedn bugs for http request input and outptu schema
+27- (DONE) make a way for the user to implement dev nodes that run inside execute() whithout 
 
-27- make a way for the user to implement dev nodes that run inside execute() whithout 
+28- fix frontedn bugs for the schemas preview using the instruction-field.txt
 
-28- user should be able to decide between optional and necessary node bindings
+29- add supported_input and output formats validation through the builder
 
-29- dowbnlaod the grapgh json format and run on different machine
+30- user should be able to decide between optional and necessary node bindings
 
-30- update UI wit impeccable skills (improve)
+31- dowbnlaod the grapgh json format and run on different machine
+
+32- update UI wit impeccable skills (improve)
 
 
-26- issue t fix-> pd.Dataframe in python sandbox ony if it is a certain extension (.xls, .csv)
+
+
+
 
 xx - v2 make bindings either greedy or lazy:
     greedy: 

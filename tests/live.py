@@ -43,6 +43,22 @@ def post(client, path: str, body: dict) -> dict:
     return r.json()
 
 
+def ensure(client, path: str, body: dict) -> str:
+    """Idempotently create a STABLY-NAMED shared building block (schema/contract/node)
+    and return its name. A 201 means this run created it (it must have validated); a
+    409 means a previous run already did — the routers reject duplicate names, so a
+    fixed name is created exactly once and then reused by every run and every test.
+    Either way a row named body['name'] now exists and is referenceable by name in a
+    contract/node/graph. Use this — never a uuid-suffixed name — for anything more than
+    one test needs, so the shape lives in the DB once instead of once per run."""
+    r = client.post(path, json=body)
+    if r.status_code == 409:
+        return body["name"]
+    assert r.status_code == 201, r.text
+    assert r.json()["valid"], r.text
+    return body["name"]
+
+
 def app_reachable() -> bool:
     try:
         httpx.get(f"{BASE_URL}/health", timeout=2).raise_for_status()

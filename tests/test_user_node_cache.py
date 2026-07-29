@@ -98,7 +98,7 @@ def test_node_on_broken_contract_recovers_when_schema_created(c):
     trg_n, sink_n = _u("late_trigger"), _u("late_sink")
     assert _post(c, "/nodes/", {"name": trg_n, "type": "Trigger", "contract": trg_c,
                                 "code_submission": TRIGGER_CODE})["valid"] is False
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
+    assert _post(c, "/nodes/", {"name": sink_n, "type": "Sink", "contract": sink_c,
                                 "code_submission": SINK_CODE})["valid"] is False
 
     graph = {

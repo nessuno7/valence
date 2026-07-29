@@ -214,6 +214,10 @@ export type SchemaCatalog = {
   // is one of these is a primitive, not a reference to another schema.
   scalars: string[];
   containers: string[];
+  // Opaque payload handles: schema name -> palette label ("FileRef" -> "file").
+  // The `fields` above are always full; node-facing views (the code editor's field
+  // tree) use this to collapse these schemas to their single handle instead.
+  opaque_refs: Record<string, string>;
 };
 
 // ── User node contracts (/contracts) + dev contract catalog (/contract-types) ─

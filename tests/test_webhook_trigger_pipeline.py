@@ -41,22 +41,25 @@ SINK_WEBHOOK_CODE = "def run(default, configs):\n    return {'payload': default[
 SINK_FILE_CODE = "def run(default, configs):\n    return {'columns': list(default.columns), 'row_count': int(len(default))}\n"
 
 
-def _make_sink(c, name_prefix: str, input_schema: str, code: str, binding_kinds: dict | None = None) -> str:
-    """A user 'sink' node with a single `default` input port of `input_schema`."""
-    contract_name = _u(f"{name_prefix}C")
-    assert _post(c, "/contracts/", {"name": contract_name, "input_ports": {"default": input_schema},
-                                    "output_slots": {}, "config_schema": None})["valid"]
-    node_name = _u(name_prefix)
-    body = {"name": node_name, "type": "sink", "contract": contract_name, "code_submission": code}
+def _make_sink(c, stable: str, input_schema: str, code: str,
+               binding_kinds: dict | None = None, contract: str | None = None) -> str:
+    """A user 'sink' node with a single `default` input port of `input_schema`, under a
+    STABLE name so it is created once and reused every run. Pass `contract` to reuse an
+    already-registered sink contract of that shape."""
+    if contract is None:
+        contract = live.ensure(c, "/contracts/", {"name": f"shared_{stable}C",
+                                                  "input_ports": {"default": input_schema},
+                                                  "output_slots": {}, "config_schema": None})
+    body = {"name": f"shared_{stable}", "type": "Sink", "contract": contract, "code_submission": code}
     if binding_kinds:
         body["binding_kinds"] = binding_kinds
-    assert _post(c, "/nodes/", body)["valid"]
-    return node_name
+    return live.ensure(c, "/nodes/", body)
 
 
-# Reusable node *types* (contracts + nodes), created once per module. A node type is
-# just a template referenced by `type` in a graph — the same type can back several
-# node ids across graphs, so identical sinks don't need to be re-registered per test.
+# Reusable node *types* (contracts + nodes), stable-named so they're created once and
+# reused across runs. A node type is just a template referenced by `type` in a graph —
+# the same type backs several node ids across graphs, so identical sinks aren't
+# re-registered per test.
 @pytest.fixture(scope="module")
 def norm_sink(c) -> str:
     return _make_sink(c, "NormSink", "TriggerOutput", SINK_TRIGGER_CODE)
@@ -68,8 +71,9 @@ def wh_sink(c) -> str:
 
 
 @pytest.fixture(scope="module")
-def file_sink(c) -> str:
-    return _make_sink(c, "FileSink", "FileRef", SINK_FILE_CODE, binding_kinds={"store": "s3"})
+def file_sink(c, fileref_sink_contract) -> str:
+    return _make_sink(c, "FileSink", "FileRef", SINK_FILE_CODE,
+                      binding_kinds={"store": "s3"}, contract=fileref_sink_contract)
 
 
 @pytest.fixture(scope="module")
@@ -77,14 +81,11 @@ def user_webhook(c) -> str:
     """User-defined webhook: base type "Webhook", re-using the dev WebhookPayload schema
     for both its config and its single "default" output slot (BaseExternalInputNode.
     check_structure requires they be the same schema)."""
-    contract_name = _u("UserWhC")
-    assert _post(c, "/contracts/", {"name": contract_name, "input_ports": {},
-                                    "output_slots": {"default": "WebhookPayload"},
-                                    "config_schema": "WebhookPayload"})["valid"]
-    node_name = _u("user_webhook")
-    assert _post(c, "/nodes/", {"name": node_name, "type": "Webhook",
-                                "contract": contract_name})["valid"]  # requires_code=False
-    return node_name
+    contract_name = live.ensure(c, "/contracts/", {"name": "shared_UserWhC", "input_ports": {},
+                                                   "output_slots": {"default": "WebhookPayload"},
+                                                   "config_schema": "WebhookPayload"})
+    return live.ensure(c, "/nodes/", {"name": "shared_user_webhook", "type": "Webhook",
+                                      "contract": contract_name})  # requires_code=False
 
 
 # ── 1. normal trigger + webhook trigger ───────────────────────────────────────

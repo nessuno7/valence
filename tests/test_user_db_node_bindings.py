@@ -60,32 +60,24 @@ DB_CODE_INVENTORY = (
     "        'output': {'type': 'base', 'field': 'value'},\n"
     "    }\n"
 )
-# sink: terminal — surface the queried quantity.
-SINK_CODE = "def run(default, configs):\n    return {'count': default['value']}\n"
 
 # Inventory row ('north','bolts',1200) → the query below returns 1200.
 INVENTORY_QUERY = "SELECT quantity FROM inventory WHERE item = :item"
 
 
-def _build_common(c, qcfg_name: str) -> dict:
-    """Shared schema + contracts + trigger/sink nodes. Returns the names a test needs to
-    add its own db node and graph. The db contract's input port is 'inventory' so the
-    sandboxed code receives `inventory` as its first arg."""
-    assert _post(c, "/schemas/", {"name": qcfg_name, "fields": {"query": "str"}})["valid"]
-    trg_c, db_c, sink_c = _u("TrigC"), _u("DbC"), _u("SinkC")
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": "SingleString"}, "config_schema": None})["valid"]
-    assert _post(c, "/contracts/", {"name": db_c, "input_ports": {"inventory": "SingleString"},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": qcfg_name})["valid"]
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
+def _build_common(c, query_config_schema, singlestring_trigger_contract, count_sink) -> dict:
+    """Db contract + trigger node on top of the shared catalog. Returns the names a test
+    needs to add its own db node and graph. The db contract's input port is 'inventory'
+    so the sandboxed code receives `inventory` as its first arg."""
+    db_c = live.ensure(c, "/contracts/", {"name": "shared_InventoryDbC",
+                                          "input_ports": {"inventory": "SingleString"},
+                                          "output_slots": {"default": "IntBox"},
+                                          "config_schema": query_config_schema})
 
-    trg_n, sink_n = _u("str_trigger"), _u("count_sink")
-    assert _post(c, "/nodes/", {"name": trg_n, "type": "Trigger", "contract": trg_c,
-                                "code_submission": TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
-                                "code_submission": SINK_CODE})["valid"]
-    return {"db_c": db_c, "trg_n": trg_n, "sink_n": sink_n}
+    trg_n = live.ensure(c, "/nodes/", {"name": "shared_bolts_trigger", "type": "Trigger",
+                                       "contract": singlestring_trigger_contract,
+                                       "code_submission": TRIGGER_CODE})
+    return {"db_c": db_c, "trg_n": trg_n, "sink_n": count_sink}
 
 
 def _graph(c, common: dict, db_n: str, bindings: dict) -> str:
@@ -108,20 +100,20 @@ def _graph(c, common: dict, db_n: str, bindings: dict) -> str:
     return created["id"]
 
 
-def test_single_binding_alias_resolves(c, conn_ids):
-    common = _build_common(c, _u("dbqcfg"))
+def test_single_binding_alias_resolves(c, conn_ids, query_config_schema,
+                                       singlestring_trigger_contract, count_sink):
+    common = _build_common(c, query_config_schema, singlestring_trigger_contract, count_sink)
 
     # Exactly one 'db' binding → check_structure-VALID, so the node lands in the runnable
     # catalog and the graph can resolve it. Its code targets the 'inventory' alias, so the
     # run completes only if build_node carried the declared binding_kinds into the frozen
     # class; if it dropped them, self.binding_kinds == {} and the alias check fails loudly.
-    node = _post(c, "/nodes/", {"name": _u("inv_bind_query"), "type": "Database",
-                                "contract": common["db_c"],
-                                "binding_kinds": {"inventory": "db"},
-                                "code_submission": DB_CODE_INVENTORY})
-    assert node["valid"] is True
+    db_n = live.ensure(c, "/nodes/", {"name": "shared_inv_bind_query", "type": "Database",
+                                      "contract": common["db_c"],
+                                      "binding_kinds": {"inventory": "db"},
+                                      "code_submission": DB_CODE_INVENTORY})
 
-    graph_id = _graph(c, common, node["name"], {
+    graph_id = _graph(c, common, db_n, {
         "inventory": {"kind": "db", "alias": "inventory", "id": conn_ids[INVENTORY_BINDING_NAME]},
     })
 

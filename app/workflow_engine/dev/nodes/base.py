@@ -82,9 +82,10 @@ class BaseNode(ABC):
         "{number, name}:\n"
         "  def run(default, configs):\n"
         '      return {"default": {"number": default["number"] * 2, "name": default["name"]}}\n'
-        "Dev mode (un-sandboxed): same signature and output shape, but values arrive "
-        "as parsed pydantic models (attribute access: `default.number`) and `self` is "
-        "in scope (self.get_resources, self.emit, ...)."
+        "Dev mode (un-sandboxed): same signature and output shape; values arrive as "
+        "the same plain dicts and `self` is in scope (self.get_resources, self.emit, "
+        "...). File ports are the exception: they stay raw FileRef dicts instead of "
+        "being hydrated to DataFrames."
     )
 
     _bindings: dict[str, ResourceRef] = {}   # alias -> ResourceRef, set by node_runner

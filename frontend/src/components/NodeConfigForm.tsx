@@ -34,9 +34,9 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
             {spec.inputs.map((p) => (
               <li key={`in-${p.name}`}>
                 <span className="port-name">{p.name}</span>
-                {p.fields.length === 0 ? (
-                  <em className="muted small"> (empty)</em>
-                ) : (
+                {p.schema ? (
+                  <>: <code>{p.schema}</code></>
+                ) : p.fields && p.fields.length > 0 ? (
                   <ul className="port-fields">
                     {p.fields.map((f) => (
                       <li key={f.name}>
@@ -44,6 +44,8 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
                       </li>
                     ))}
                   </ul>
+                ) : (
+                  <em className="muted small"> (empty)</em>
                 )}
               </li>
             ))}
@@ -58,9 +60,9 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
             {spec.outputs.map((p) => (
               <li key={`out-${p.name}`}>
                 <span className="port-name">{p.name}</span>
-                {p.fields.length === 0 ? (
-                  <em className="muted small"> (empty)</em>
-                ) : (
+                {p.schema ? (
+                  <>: <code>{p.schema}</code></>
+                ) : p.fields && p.fields.length > 0 ? (
                   <ul className="port-fields">
                     {p.fields.map((f) => (
                       <li key={f.name}>
@@ -68,6 +70,8 @@ export default function NodeConfigForm({ nodeId }: { nodeId: string }) {
                       </li>
                     ))}
                   </ul>
+                ) : (
+                  <em className="muted small"> (empty)</em>
                 )}
               </li>
             ))}

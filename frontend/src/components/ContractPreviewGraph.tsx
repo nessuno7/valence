@@ -118,6 +118,10 @@ function buildRootedGraph(
       if (builtSchema.has(id)) continue;
       builtSchema.add(id);
       const entry = schemaByName.get(name);
+      // Opaque payload handles (FileRef/FolderRef/HTTP) are leaves here — shown as a
+      // bare named box, not exploded into scalar fields — matching the node palette
+      // and the run() field tree above. Their real fields live in the schema catalog.
+      const opaque = !!catalog.opaque_refs?.[name];
       nodes.push({
         id,
         type: "cpSchema",
@@ -127,10 +131,10 @@ function buildRootedGraph(
           dev: entry?.category === "developer",
           invalid: invalidSet.has(name),
           known: !!entry,
-          fields: entry?.fields ?? [],
+          fields: opaque ? [] : entry?.fields ?? [],
         } satisfies SchemaNodeData,
       });
-      if (!entry) continue;
+      if (!entry || opaque) continue;
       for (const f of entry.fields) {
         const dep = baseType(f.type);
         if (!schemaByName.has(dep) || dep === name) continue;

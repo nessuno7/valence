@@ -10,18 +10,20 @@ import json
 from .registry import all_contracts
 # reuse the node catalog's renderers: a NodeContract carries the same
 # input_ports/output_slots/config_schema shape a node's cls.contract does.
-from ..nodes.catalog import _fields_of, _config_fields
+from ..nodes.catalog import _fields_of, _config_fields, _registered_schema_name
 
 
 def _build_spec(name: str, contract) -> dict:
-    # "schema" is the port's schema name (model.__name__) — plain for leaf models
-    # ("IntBox"), readable for generics ("Collection[FileRef]"); the frontend keys
-    # role-colouring and the dev read-only view off it.
+    # "schema" is the port's REGISTERED schema name — plain for leaf models ("IntBox"),
+    # and the registered alias for generics ("FolderRef", not "Collection[FileRef]"),
+    # so the frontend can match it against the schema catalog (incl. opaque_refs, which
+    # keys off registered names). The frontend keys role-colouring + the dev read-only
+    # view off it.
     return {
         "type": name,
         "category": "developer",
-        "inputs": [{"name": port, "schema": model.__name__, "fields": _fields_of(model)} for port, model in contract.input_ports.items()],
-        "outputs": [{"name": slot, "schema": model.__name__, "fields": _fields_of(model)} for slot, model in contract.output_slots.items()],
+        "inputs": [{"name": port, "schema": _registered_schema_name(model), "fields": _fields_of(model)} for port, model in contract.input_ports.items()],
+        "outputs": [{"name": slot, "schema": _registered_schema_name(model), "fields": _fields_of(model)} for slot, model in contract.output_slots.items()],
         "config_schema": contract.config_schema.__name__ if contract.config_schema else None,
         "configFields": _config_fields(contract.config_schema),
     }

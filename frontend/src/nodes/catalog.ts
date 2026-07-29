@@ -16,9 +16,12 @@ export type ConfigField =
   | { kind: "select"; name: string; label: string; options: string[]; default?: string };
 
 // Each port carries a schema = the shape of the payload that flows through it.
-// Mirrors the backend's input_ports/output_slots Pydantic models.
+// Mirrors the backend's input_ports/output_slots Pydantic models. The palette
+// collapses a port to a single `schema` label ("file", "HttpRequestInput");
+// subgraph ports still arrive as exploded `fields` (persisted pre-collapse), so
+// both are optional and the renderers prefer `schema` when present.
 export type SchemaField = { name: string; type: string };
-export type Port = { name: string; fields: SchemaField[] };
+export type Port = { name: string; schema?: string; fields?: SchemaField[] };
 
 export type NodeSpec = {
   type: string;             // backend type string (e.g. "v1_trigger_1")

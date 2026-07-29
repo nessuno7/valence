@@ -100,28 +100,26 @@ SINK_CODE = (
 )
 
 
-def test_user_file_processor_pipeline_runs_to_completion(c):
+def test_user_file_processor_pipeline_runs_to_completion(c, fileref_sink_contract):
     svc = _bucket_b(c)
     store_ref = {"kind": "s3", "alias": "store", "id": svc["id"]}
 
-    # ── contracts (FileRef / FileFilterConfig are built-in dev schemas) ──────────
-    proc_c, sink_c = _u("FileProcC"), _u("FileSinkC")
+    # ── contracts (FileRef / FileFilterConfig are built-in dev schemas; the FileRef
+    #    sink contract is the shared catalog one) ─────────────────────────────────
+    proc_c, sink_c = "shared_FileProcC", fileref_sink_contract
     # processor: FileRef in -> FileRef out, config = {column, threshold}.
-    assert _post(c, "/contracts/", {"name": proc_c, "input_ports": {"default": "FileRef"},
-                                    "output_slots": {"default": "FileRef"},
-                                    "config_schema": "FileFilterConfig"})["valid"]
-    # sink: single FileRef port, no slots, no config.
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "FileRef"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
+    live.ensure(c, "/contracts/", {"name": proc_c, "input_ports": {"default": "FileRef"},
+                                   "output_slots": {"default": "FileRef"},
+                                   "config_schema": "FileFilterConfig"})
 
     # ── nodes ────────────────────────────────────────────────────────────────────
-    proc_n, sink_n = _u("row_filter"), _u("column_sink")
     # base type "FileProcessor" already declares the {"store": "s3"} binding; the sink's
-    # base type "sink" does not, so it must be given one explicitly at creation.
-    assert _post(c, "/nodes/", {"name": proc_n, "type": "FileProcessor", "contract": proc_c,
-                                "binding_kinds": {"store": "s3"}, "code_submission": PROC_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink", "contract": sink_c,
-                                "binding_kinds": {"store": "s3"}, "code_submission": SINK_CODE})["valid"]
+    # base type "Sink" does not, so it must be given one explicitly at creation.
+    proc_n = live.ensure(c, "/nodes/", {"name": "shared_row_filter", "type": "FileProcessor",
+                                        "contract": proc_c, "binding_kinds": {"store": "s3"},
+                                        "code_submission": PROC_CODE})
+    sink_n = live.ensure(c, "/nodes/", {"name": "shared_column_sink", "type": "Sink", "contract": sink_c,
+                                        "binding_kinds": {"store": "s3"}, "code_submission": SINK_CODE})
 
     # ── graph: file trigger -> processor -> sink, whole graph bound to bucket B ───
     graph = {

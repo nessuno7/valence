@@ -29,9 +29,51 @@ def c():
     client.close()
 
 
-# The three user-node bodies every map-pipeline test shares (run inside the sandbox):
-# trigger emits a boxed-int collection [1,2,3]; the per-element processor doubles a
-# boxed int; the sink surfaces the mapped values and their sum as named terminal fields.
+# Row names kept in the DB across runs: the reusable building blocks the catalog and the
+# stable-named per-module fixtures register. Everything else a run creates is ephemeral —
+# per-run graphs, and the uuid-named rows the CRUD/validation API tests spin up and never
+# wire into a runnable graph (their `track` fixture deletes nothing on purpose).
+_KEEP_PREFIX = "shared_"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _reap_ephemeral_rows():
+    """At the END of the whole session, delete every ephemeral row the run left behind,
+    keeping only the reusable `shared_*` catalog. Graphs are all disposable run artifacts
+    (deleted wholesale); schemas/contracts/nodes are deleted unless stably named. Runs
+    only against the live stack — a no-op when the app is unreachable (unit-only runs)."""
+    yield
+    if not live.app_reachable():
+        return
+    with httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True) as client:
+        # dependency order: graphs reference nodes → contracts → schemas.
+        for path, keep in (("/graphs/", False), ("/nodes/", True),
+                           ("/contracts/", True), ("/schemas/", True)):
+            try:
+                rows = client.get(path).json()
+            except Exception:
+                continue
+            for r in rows:
+                if keep and (r.get("name") or "").startswith(_KEEP_PREFIX):
+                    continue
+                try:
+                    client.delete(f"{path}{r['id']}")
+                except Exception:
+                    pass  # best-effort teardown — never fail the run on cleanup
+
+
+# ── shared node/contract/schema catalog ──────────────────────────────────────
+# Every building block below has a STABLE name (no uuid). The create routers 409 on a
+# duplicate name, so `live.ensure` creates each exactly once — the FIRST time any run
+# needs it — and every later run and every test just references it by that fixed name.
+# A node type is a template: one registered type backs a node in as many graphs as you
+# like. So when two tests need the same shape (same ports/slots/config, same code), they
+# share ONE catalog entry here instead of each POSTing its own uuid-named copy. Add a
+# shape here the moment a second test needs it; keep a per-test uuid row ONLY when the
+# test mutates/deletes it or deliberately creates it broken.
+_PFX = "shared_"
+
+# node bodies (run inside the sandbox)
 _COLLECTION_TRIGGER_CODE = (
     "def run(configs):\n"
     "    return {'default': {'items': [{'value': 1}, {'value': 2}, {'value': 3}]}}\n"
@@ -42,62 +84,151 @@ _COLLECTION_SINK_CODE = (
     "    vals = [box['value'] for box in default['items']]\n"
     "    return {'doubled': vals, 'total': sum(vals)}\n"
 )
+_INT_TRIGGER_CODE = "def run(configs):\n    return {'default': {'value': 5}}\n"
+_COUNT_SINK_CODE = "def run(default, configs):\n    return {'count': default['value']}\n"
+# decision (UserInput): count entries equal to the runtime-supplied `decision` flag.
+_DECISION_CODE = (
+    "def run(default, configs):\n"
+    "    decision = configs['decision']\n"
+    "    return {'default': {'value': sum(1 for b in default['numeri'] if b == decision)}}\n"
+)
+
+
+# ── schemas (built-in dev schemas like IntBox/SingleString/FileRef need NO row —
+#    they are referenced straight by name; only these user shapes need creating) ──
+@pytest.fixture(scope="session")
+def bool_list_schema(c):
+    """{numeri: list[bool]} — the bool-list payload a counting decision node consumes."""
+    return live.ensure(c, "/schemas/", {"name": _PFX + "boollist",
+                                        "fields": {"numeri": {"container": "list", "arg": "bool"}}})
 
 
 @pytest.fixture(scope="session")
+def decision_schema(c):
+    """{decision: bool} — runtime config for the counting UserInput node."""
+    return live.ensure(c, "/schemas/", {"name": _PFX + "truefalse", "fields": {"decision": "bool"}})
+
+
+@pytest.fixture(scope="session")
+def query_config_schema(c):
+    """{query: str} — the single-field config every user Database node carries."""
+    return live.ensure(c, "/schemas/", {"name": _PFX + "dbqcfg", "fields": {"query": "str"}})
+
+
+# ── contracts ────────────────────────────────────────────────────────────────
+@pytest.fixture(scope="session")
 def map_trigger_contract(c):
     """Empty-input → Collection[IntBox] trigger contract."""
-    name = live.uid("MapTrigC")
-    assert live.post(c, "/contracts/", {"name": name, "input_ports": {},
-                                        "output_slots": {"default": live.COLL_INTBOX},
-                                        "config_schema": None})["valid"]
-    return name
+    return live.ensure(c, "/contracts/", {"name": _PFX + "MapTrigC", "input_ports": {},
+                                          "output_slots": {"default": live.COLL_INTBOX},
+                                          "config_schema": None})
 
 
 @pytest.fixture(scope="session")
 def intbox_proc_contract(c):
     """IntBox → IntBox processor contract (a single A→A per-element body)."""
-    name = live.uid("IntBoxProcC")
-    assert live.post(c, "/contracts/", {"name": name, "input_ports": {"default": "IntBox"},
-                                        "output_slots": {"default": "IntBox"},
-                                        "config_schema": None})["valid"]
-    return name
+    return live.ensure(c, "/contracts/", {"name": _PFX + "IntBoxProcC",
+                                          "input_ports": {"default": "IntBox"},
+                                          "output_slots": {"default": "IntBox"},
+                                          "config_schema": None})
 
 
 @pytest.fixture(scope="session")
 def coll_sink_contract(c):
     """Collection[IntBox] → ∅ sink contract."""
-    name = live.uid("CollSinkC")
-    assert live.post(c, "/contracts/", {"name": name, "input_ports": {"default": live.COLL_INTBOX},
-                                        "output_slots": {}, "config_schema": None})["valid"]
-    return name
+    return live.ensure(c, "/contracts/", {"name": _PFX + "CollSinkC",
+                                          "input_ports": {"default": live.COLL_INTBOX},
+                                          "output_slots": {}, "config_schema": None})
 
 
 @pytest.fixture(scope="session")
+def intbox_trigger_contract(c):
+    """Empty-input → IntBox trigger contract."""
+    return live.ensure(c, "/contracts/", {"name": _PFX + "IntTrigC", "input_ports": {},
+                                          "output_slots": {"default": "IntBox"},
+                                          "config_schema": None})
+
+
+@pytest.fixture(scope="session")
+def intbox_sink_contract(c):
+    """IntBox → ∅ sink contract."""
+    return live.ensure(c, "/contracts/", {"name": _PFX + "IntSinkC",
+                                          "input_ports": {"default": "IntBox"},
+                                          "output_slots": {}, "config_schema": None})
+
+
+@pytest.fixture(scope="session")
+def singlestring_trigger_contract(c):
+    """Empty-input → SingleString trigger contract."""
+    return live.ensure(c, "/contracts/", {"name": _PFX + "StrTrigC", "input_ports": {},
+                                          "output_slots": {"default": "SingleString"},
+                                          "config_schema": None})
+
+
+@pytest.fixture(scope="session")
+def decision_contract(c, bool_list_schema, decision_schema):
+    """bool-list in → IntBox out, runtime config {decision: bool} (UserInput shape)."""
+    return live.ensure(c, "/contracts/", {"name": _PFX + "DecC",
+                                          "input_ports": {"default": bool_list_schema},
+                                          "output_slots": {"default": "IntBox"},
+                                          "config_schema": decision_schema})
+
+
+@pytest.fixture(scope="session")
+def fileref_sink_contract(c):
+    """FileRef → ∅ sink contract."""
+    return live.ensure(c, "/contracts/", {"name": _PFX + "FileSinkC",
+                                          "input_ports": {"default": "FileRef"},
+                                          "output_slots": {}, "config_schema": None})
+
+
+# ── nodes (each references a contract above by its stable name) ───────────────
+@pytest.fixture(scope="session")
 def coll_trigger(c, map_trigger_contract):
     """User Trigger emitting Collection[IntBox] [1,2,3]."""
-    name = live.uid("coll_trigger")
-    assert live.post(c, "/nodes/", {"name": name, "type": "Trigger", "contract": map_trigger_contract,
-                                    "code_submission": _COLLECTION_TRIGGER_CODE})["valid"]
-    return name
+    return live.ensure(c, "/nodes/", {"name": _PFX + "coll_trigger", "type": "Trigger",
+                                      "contract": map_trigger_contract,
+                                      "code_submission": _COLLECTION_TRIGGER_CODE})
 
 
 @pytest.fixture(scope="session")
 def intbox_doubler(c, intbox_proc_contract):
     """User Processor doubling an IntBox — the per-element map body."""
-    name = live.uid("intbox_doubler")
-    assert live.post(c, "/nodes/", {"name": name, "type": "Processor", "contract": intbox_proc_contract,
-                                    "code_submission": _DOUBLE_CODE})["valid"]
-    return name
+    return live.ensure(c, "/nodes/", {"name": _PFX + "intbox_doubler", "type": "Processor",
+                                      "contract": intbox_proc_contract,
+                                      "code_submission": _DOUBLE_CODE})
 
 
 @pytest.fixture(scope="session")
 def coll_sink(c, coll_sink_contract):
     """User sink surfacing {doubled, total} from a Collection[IntBox]."""
-    name = live.uid("coll_sink")
-    assert live.post(c, "/nodes/", {"name": name, "type": "sink", "contract": coll_sink_contract,
-                                    "code_submission": _COLLECTION_SINK_CODE})["valid"]
-    return name
+    return live.ensure(c, "/nodes/", {"name": _PFX + "coll_sink", "type": "Sink",
+                                      "contract": coll_sink_contract,
+                                      "code_submission": _COLLECTION_SINK_CODE})
+
+
+@pytest.fixture(scope="session")
+def intbox_trigger(c, intbox_trigger_contract):
+    """User Trigger emitting IntBox {value: 5}."""
+    return live.ensure(c, "/nodes/", {"name": _PFX + "intbox_trigger", "type": "Trigger",
+                                      "contract": intbox_trigger_contract,
+                                      "code_submission": _INT_TRIGGER_CODE})
+
+
+@pytest.fixture(scope="session")
+def count_sink(c, intbox_sink_contract):
+    """User sink surfacing {count: value} from an IntBox."""
+    return live.ensure(c, "/nodes/", {"name": _PFX + "count_sink", "type": "Sink",
+                                      "contract": intbox_sink_contract,
+                                      "code_submission": _COUNT_SINK_CODE})
+
+
+@pytest.fixture(scope="session")
+def count_decision(c, decision_contract):
+    """UserInput node counting bool-list entries equal to the runtime `decision` flag."""
+    return live.ensure(c, "/nodes/", {"name": _PFX + "count_decision", "type": "UserInput",
+                                      "contract": decision_contract,
+                                      "code_submission": _DECISION_CODE})
 
 
 @pytest.fixture(autouse=True)

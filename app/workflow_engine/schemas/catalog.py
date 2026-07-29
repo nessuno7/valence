@@ -10,7 +10,7 @@ import json
 from sqlalchemy.orm import Session
 from .registry import all_schemas, SCALARS, CONTAINERS
 from app.db.repositories.schemas import list_all_schemas, collection_schema_version
-from app.workflow_engine.nodes.catalog import _fields_of  # reuse: BaseModel -> [{name,type}]
+from app.workflow_engine.nodes.catalog import _fields_full, _OPAQUE_REFS  # full-field render + opaque handle names
 
 
 def _spec_name(spec) -> str:
@@ -26,7 +26,9 @@ def _spec_name(spec) -> str:
 
 
 def _build_dev_spec(name: str, cls) -> dict:
-    return {"name": name, "fields": _fields_of(cls), "category": "developer"}
+    # Full fields here (id/bucket/key/... for FileRef): the schema-creation view
+    # inspects the real shape. Node-facing views collapse via _OPAQUE_REFS instead.
+    return {"name": name, "fields": _fields_full(cls), "category": "developer"}
 
 
 def _build_user_spec(name: str, fields: dict) -> dict:
@@ -51,6 +53,10 @@ def build_static_schema_catalog() -> dict:
         "schemas": schemas,
         "scalars": list(SCALARS),
         "containers": list(CONTAINERS),
+        # Opaque payload handles (schema name -> palette label). The schema fields
+        # above are full; node-facing views (e.g. the code editor's field tree)
+        # use this to collapse these back to a single handle instead of exploding.
+        "opaque_refs": dict(_OPAQUE_REFS),
     }
 
 

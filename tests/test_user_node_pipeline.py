@@ -9,25 +9,26 @@ route -> sink.
 
 Pipeline (trigger -> processor -> gate -> sink):
   trigger   ()                    -> {numeri: [1,4,5,6,8,9]}     (procintinput, list[int])
-  processor (numeri, condition)   -> {numeri: [n > condition]}   (procoutinput, list[bool])
+  processor (numeri, condition)   -> {numeri: [n > condition]}   (bool-list, list[bool])
   gate      (numeri: list[bool])  -> routes yes/no, value=#True  (IntBox, {value:int})
-  sink      (value: int)          -> terminal message string
+  sink      (value: int)          -> {count: value}              (shared count_sink)
 
-Schemas: procintinput {numeri: list[int]}, procoutinput {numeri: list[bool]},
-cond_schema {condition: int} (shared by processor AND gate config), and the built-in
-dev schema IntBox {value:int} for the gate's output slots and the sink's input.
+Schemas: procintinput {numeri: list[int]}, the shared catalog bool-list schema
+{numeri: list[bool]}, cond_schema {condition: int} (shared by processor AND gate
+config), and the built-in dev schema IntBox {value:int} for the gate's output slots
+and the sink's input.
 
 The gate needs >=2 slots, so it has `yes`/`no` (both IntBox); both are wired to the
 sink so neither is left unconnected. Data is chosen so the run deterministically takes
 `yes`: numeri=[1,4,5,6,8,9], processor condition=4 -> [F,F,T,T,T,T] -> 4 True; gate
-condition=2 -> 4 > 2 -> routes `yes` with value=4 -> sink prints the message.
+condition=2 -> 4 > 2 -> routes `yes` with value=4 -> sink surfaces the count.
 
 Needs the full stack up (`make up`, sandbox image built): app + worker + temporal +
 minio. Skips if the app is unreachable.
 """
-import json
 import time
 
+import pytest
 
 from tests import live
 from tests.live import uid as _u, post as _post
@@ -35,7 +36,7 @@ from tests.live import uid as _u, post as _post
 pytestmark = live.skip_if_offline
 
 
-# ── the four node bodies (run inside the sandbox) ─────────────────────────────
+# ── the node bodies (run inside the sandbox) ──────────────────────────────────
 # trigger: no input ports, no config → just emits the number list on its default slot.
 TRIGGER_CODE = "def run(configs):\n    return {'default': {'numeri': [1, 4, 5, 6, 8, 9]}}\n"
 # processor: each number > condition becomes True, else False.
@@ -51,43 +52,35 @@ GATE_CODE = (
     "    slot = 'yes' if count > configs['condition'] else 'no'\n"
     "    return {slot: {'value': count}}\n"
 )
-# sink: terminal — return the message string with the incoming count.
-SINK_CODE = (
-    "def run(default, configs):\n"
-    "    return {'message': f\"Nicola ahs seen these many Trues: {default['value']}\"}\n"
-)
 
 
-def test_user_node_pipeline_runs_to_completion(c):
-    # ── schemas ───────────────────────────────────────────────────────────────
-    procintinput, procoutinput, cond_schema = _u("procintinput"), _u("procoutinput"), _u("cond_schema")
-    assert _post(c, "/schemas/", {"name": procintinput,
-                                  "fields": {"numeri": {"container": "list", "arg": "int"}}})["valid"]
-    assert _post(c, "/schemas/", {"name": procoutinput,
-                                  "fields": {"numeri": {"container": "list", "arg": "bool"}}})["valid"]
-    assert _post(c, "/schemas/", {"name": cond_schema, "fields": {"condition": "int"}})["valid"]
+def test_user_node_pipeline_runs_to_completion(c, bool_list_schema, count_sink):
+    # Stable names (no uuid) so this stack is created once and reused every run; the
+    # list[bool] schema and the count sink come from the shared catalog.
+    # ── schemas (IntBox is a built-in dev schema {value:int}) ─────────────────
+    procintinput = live.ensure(c, "/schemas/", {"name": "shared_int_list",
+                                                "fields": {"numeri": {"container": "list", "arg": "int"}}})
+    cond_schema = live.ensure(c, "/schemas/", {"name": "shared_condition", "fields": {"condition": "int"}})
 
-    # ── contracts (IntBox is a built-in dev schema {value:int}) ───────────────
-    trg_c, proc_c, gate_c, sink_c = _u("TrigCnt"), _u("ProcCnt"), _u("GateCnt"), _u("SinkCnt")
-    # trigger: no input, no config, default slot = procintinput (list[int]).
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": procintinput}, "config_schema": None})["valid"]
-    # processor: default port procintinput -> default slot procoutinput, config cond_schema.
-    assert _post(c, "/contracts/", {"name": proc_c, "input_ports": {"default": procintinput},
-                                    "output_slots": {"default": procoutinput}, "config_schema": cond_schema})["valid"]
-    # gate: default port procoutinput -> yes/no slots (both IntBox), config cond_schema.
-    assert _post(c, "/contracts/", {"name": gate_c, "input_ports": {"default": procoutinput},
-                                    "output_slots": {"yes": "IntBox", "no": "IntBox"}, "config_schema": cond_schema})["valid"]
-    # sink: single default port IntBox, no slots, no config.
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
+    # ── contracts ─────────────────────────────────────────────────────────────
+    # trigger: no input, no config, default slot = int-list.
+    trg_c = live.ensure(c, "/contracts/", {"name": "shared_IntListTrigC", "input_ports": {},
+                                           "output_slots": {"default": procintinput}, "config_schema": None})
+    # processor: int-list in -> bool-list out, config {condition}.
+    proc_c = live.ensure(c, "/contracts/", {"name": "shared_IntListToBoolC",
+                                            "input_ports": {"default": procintinput},
+                                            "output_slots": {"default": bool_list_schema},
+                                            "config_schema": cond_schema})
+    # gate: bool-list in -> yes/no slots (both IntBox), config {condition}.
+    gate_c = live.ensure(c, "/contracts/", {"name": "shared_BoolListGateC",
+                                            "input_ports": {"default": bool_list_schema},
+                                            "output_slots": {"yes": "IntBox", "no": "IntBox"},
+                                            "config_schema": cond_schema})
 
-    # ── nodes (each carries its own sandbox code) ─────────────────────────────
-    trg_n, proc_n, gate_n, sink_n = _u("trigger"), _u("num_to_boll_node"), _u("bool_list_gate"), _u("user_sink_code")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": TRIGGER_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": proc_n, "type": "Processor", "contract": proc_c, "code_submission": PROCESSOR_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": gate_n, "type": "Gate",      "contract": gate_c, "code_submission": GATE_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": SINK_CODE})["valid"]
+    # ── nodes (each carries its own sandbox code; the sink is the shared one) ──
+    trg_n = live.ensure(c, "/nodes/", {"name": "shared_int_list_trigger", "type": "Trigger",   "contract": trg_c,  "code_submission": TRIGGER_CODE})
+    proc_n = live.ensure(c, "/nodes/", {"name": "shared_num_to_bool_node", "type": "Processor", "contract": proc_c, "code_submission": PROCESSOR_CODE})
+    gate_n = live.ensure(c, "/nodes/", {"name": "shared_bool_list_gate",  "type": "Gate",      "contract": gate_c, "code_submission": GATE_CODE})
 
     # ── graph: trigger -> processor -> gate -> sink ───────────────────────────
     graph = {
@@ -96,7 +89,7 @@ def test_user_node_pipeline_runs_to_completion(c):
             "trg":  {"id": "trg",  "type": trg_n},
             "proc": {"id": "proc", "type": proc_n, "config": {"condition": 4}},
             "gate": {"id": "gate", "type": gate_n, "config": {"condition": 2}},
-            "sink": {"id": "sink", "type": sink_n},
+            "sink": {"id": "sink", "type": count_sink},
         },
         "edges": [
             {"from_node_id": "trg",  "from_slot": "default", "to_node_id": "proc", "to_port": "default"},
@@ -112,8 +105,8 @@ def test_user_node_pipeline_runs_to_completion(c):
     workflow_id = live.start_run(created["id"])
     status = live.poll_for_phase(workflow_id, "completed", timeout=live.LOOP_POLL_TIMEOUT)
 
-    # 4 of the 6 numbers exceed condition=4 → gate routes "yes" (4 > 2) → sink message.
-    assert "Nicola ahs seen these many Trues: 4" in json.dumps(status.get("result")), status
+    # 4 of the 6 numbers exceed condition=4 → gate routes "yes" (4 > 2) → sink count.
+    assert (status.get("result") or {}).get("sink", {}).get("count") == 4, status
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -126,12 +119,12 @@ def test_user_node_pipeline_runs_to_completion(c):
 #   words   ─► pw (Processor: str->bool, len>3)  ─► dw (UserInput) ─► sw (sink)
 #   letters ─► pl (same Processor)               ─► dl (UserInput) ─► sl (sink)
 #
-# The "decision" node is the plan's user-input node (base type UserInput): input
-# procoutinput (list[bool]), output IntBox {value:int}, config truefalse {decision:bool}.
-# Its config is NOT fixed at build time — the run PARKS awaiting input, and the test
-# supplies {decision: True} to dw and {decision: False} to dl over the /input signal.
-# It counts Trues when decision=True and Falses when decision=False. Reused across both
-# branches, as is the str->bool processor.
+# The "decision" node is the shared catalog count_decision (base type UserInput):
+# input bool-list, output IntBox {value:int}, config {decision: bool}. Its config is
+# NOT fixed at build time — the run PARKS awaiting input, and the test supplies
+# {decision: True} to dw and {decision: False} to dl over the /input signal. It counts
+# Trues when decision=True and Falses when decision=False. Reused across both
+# branches, as is the str->bool processor and the shared count_sink.
 #
 # Reused built-in dev schemas by name: SingleString (LLM input), IntBox (decision
 # output + sink input), LlmModelConfig ({model, prompt} — satisfies the Llm family's
@@ -146,57 +139,37 @@ LEN_GT3_CODE = (
     "def run(default, configs):\n"
     "    return {'default': {'numeri': [len(s) > 3 for s in default['items']]}}\n"
 )
-# decision (the user-input node): count Trues or Falses per the config `decision`.
-DECISION_CODE = (
-    "def run(default, configs):\n"
-    "    decision = configs['decision']\n"
-    "    return {'default': {'value': sum(1 for b in default['numeri'] if b == decision)}}\n"
-)
-# sink: terminal — surface the count.
-COUNT_SINK_CODE = "def run(default, configs):\n    return {'count': default['value']}\n"
 
 
-def _build_branch_stack(c) -> tuple[str, str, str, str, str]:
-    """Create the user schemas, contracts and nodes for the LLM-branch pipeline and
-    return the five graph-level node type names (trigger, llm, conv, decision, sink).
-    Shared by the flat-graph and the subgraph-wrapped variants below."""
-    # ── schemas (procoutinput/truefalse/multiplesentences are user-defined; the rest
-    #    are built-in dev schemas referenced by name) ──────────────────────────────
-    procoutinput, truefalse, multiplesentences = _u("procoutinput"), _u("truefalse"), _u("multiplesentences")
-    assert _post(c, "/schemas/", {"name": procoutinput,
-                                  "fields": {"numeri": {"container": "list", "arg": "bool"}}})["valid"]
-    assert _post(c, "/schemas/", {"name": truefalse, "fields": {"decision": "bool"}})["valid"]
-    assert _post(c, "/schemas/", {"name": multiplesentences,
-                                  "fields": {"items": {"container": "list", "arg": "str"}}})["valid"]
+@pytest.fixture(scope="module")
+def branch_stack(c, singlestring_trigger_contract, bool_list_schema,
+                 count_decision, count_sink) -> tuple[str, str, str, str, str]:
+    """The user schema, contracts and nodes for the LLM-branch pipeline, registered
+    ONCE for the module: both the flat-graph and the subgraph-wrapped tests reference
+    the same five node types. Trigger contract, decision node and sink come from the
+    shared catalog; only the LLM/converter pieces are this module's own."""
+    multiplesentences = live.ensure(c, "/schemas/", {"name": "shared_str_list",
+                                                     "fields": {"items": {"container": "list", "arg": "str"}}})
 
     # ── contracts ─────────────────────────────────────────────────────────────
-    trg_c, llm_c, conv_c, dec_c, sink_c = _u("TrigC"), _u("LlmC"), _u("ConvC"), _u("DecC"), _u("SinkC")
-    # trigger: no input/config, emits a SingleString.
-    assert _post(c, "/contracts/", {"name": trg_c, "input_ports": {},
-                                    "output_slots": {"default": "SingleString"}, "config_schema": None})["valid"]
-    # llm: SingleString in -> two multiplesentences slots (the branch), config = model+prompt.
-    assert _post(c, "/contracts/", {"name": llm_c, "input_ports": {"input": "SingleString"},
-                                    "output_slots": {"words": multiplesentences, "letters": multiplesentences},
-                                    "config_schema": "LlmModelConfig"})["valid"]
-    # str->bool processor: multiplesentences in -> procoutinput out, no config.
-    assert _post(c, "/contracts/", {"name": conv_c, "input_ports": {"default": multiplesentences},
-                                    "output_slots": {"default": procoutinput}, "config_schema": None})["valid"]
-    # decision counter (user-input): procoutinput in -> IntBox out, runtime config = truefalse.
-    assert _post(c, "/contracts/", {"name": dec_c, "input_ports": {"default": procoutinput},
-                                    "output_slots": {"default": "IntBox"}, "config_schema": truefalse})["valid"]
-    # sink: single IntBox port, no slots, no config.
-    assert _post(c, "/contracts/", {"name": sink_c, "input_ports": {"default": "IntBox"},
-                                    "output_slots": {}, "config_schema": None})["valid"]
+    # llm: SingleString in -> two str-list slots (the branch), config = model+prompt.
+    llm_c = live.ensure(c, "/contracts/", {"name": "shared_LlmBranchC",
+                                           "input_ports": {"input": "SingleString"},
+                                           "output_slots": {"words": multiplesentences, "letters": multiplesentences},
+                                           "config_schema": "LlmModelConfig"})
+    # str->bool processor: str-list in -> shared bool-list out, no config.
+    conv_c = live.ensure(c, "/contracts/", {"name": "shared_StrListToBoolC",
+                                            "input_ports": {"default": multiplesentences},
+                                            "output_slots": {"default": bool_list_schema}, "config_schema": None})
 
     # ── nodes ─────────────────────────────────────────────────────────────────
-    trg_n, llm_n, conv_n, dec_n, sink_n = _u("str_trigger"), _u("word_letter_llm"), _u("len_gt3"), _u("count_decision"), _u("count_sink")
-    assert _post(c, "/nodes/", {"name": trg_n,  "type": "Trigger",   "contract": trg_c,  "code_submission": LLM_TRIGGER_CODE})["valid"]
+    trg_n = live.ensure(c, "/nodes/", {"name": "shared_sentence_trigger", "type": "Trigger",
+                                       "contract": singlestring_trigger_contract,
+                                       "code_submission": LLM_TRIGGER_CODE})
     # LLM family takes no code; it needs an "llm" binding to reach a provider.
-    assert _post(c, "/nodes/", {"name": llm_n,  "type": "Llm",       "contract": llm_c,  "binding_kinds": {"llm": "llm"}})["valid"]
-    assert _post(c, "/nodes/", {"name": conv_n, "type": "Processor", "contract": conv_c, "code_submission": LEN_GT3_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": dec_n,  "type": "UserInput", "contract": dec_c,  "code_submission": DECISION_CODE})["valid"]
-    assert _post(c, "/nodes/", {"name": sink_n, "type": "sink",      "contract": sink_c, "code_submission": COUNT_SINK_CODE})["valid"]
-    return trg_n, llm_n, conv_n, dec_n, sink_n
+    llm_n = live.ensure(c, "/nodes/", {"name": "shared_word_letter_llm", "type": "Llm", "contract": llm_c, "binding_kinds": {"llm": "llm"}})
+    conv_n = live.ensure(c, "/nodes/", {"name": "shared_len_gt3", "type": "Processor", "contract": conv_c, "code_submission": LEN_GT3_CODE})
+    return trg_n, llm_n, conv_n, count_decision, count_sink
 
 
 def _branch_nodes_edges(types: tuple[str, str, str, str, str]) -> tuple[dict, list]:
@@ -230,8 +203,8 @@ def _branch_nodes_edges(types: tuple[str, str, str, str, str]) -> tuple[dict, li
     return nodes, edges
 
 
-def test_user_llm_branch_pipeline_runs_to_completion(c):
-    nodes, edges = _branch_nodes_edges(_build_branch_stack(c))
+def test_user_llm_branch_pipeline_runs_to_completion(c, branch_stack):
+    nodes, edges = _branch_nodes_edges(branch_stack)
     created = _post(c, "/graphs/", {"name": _u("llm_branch_pipeline"), "nodes": nodes, "edges": edges})
     assert created["valid"] is True, created["validation_errors"]
 
@@ -257,12 +230,12 @@ def test_user_llm_branch_pipeline_runs_to_completion(c):
     assert isinstance(result["sl"].get("count"), int), result["sl"]
 
 
-def test_user_llm_branch_subgraph_runs_to_completion(c):
+def test_user_llm_branch_subgraph_runs_to_completion(c, branch_stack):
     # SAME branching pipeline, this time wrapped as a SUBGRAPH and run from a parent
     # graph whose only node references it. This is the user-input-inside-a-subgraph
     # path: dw/dl live in the child workflow and relay their input requests up to the
     # root, which validates them via _await_subgraph_input (the fix in graph_executor).
-    nodes, edges = _branch_nodes_edges(_build_branch_stack(c))
+    nodes, edges = _branch_nodes_edges(branch_stack)
     sub = _post(c, "/subgraphs/", {"name": _u("llm_branch_sg"), "nodes": nodes, "edges": edges})
     assert sub["valid"] is True, sub
     sub_id = sub["id"]

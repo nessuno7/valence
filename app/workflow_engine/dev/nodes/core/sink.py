@@ -14,7 +14,7 @@ from ...file_schemas import v1_file_head_sink_cntr, v1_file_download_sink_cntr, 
 from ....core.contract import NodeContract
 
 
-@register_type("sink")
+@register_type("Sink")
 class BaseSinkNode(BaseNode):
     category = "sink"
     color = "#c53030"
@@ -36,7 +36,6 @@ class BaseSinkNode(BaseNode):
         return []
     
     async def execute(self, inputs: dict, configs: dict, code_submission: str):
-        from temporalio.exceptions import ApplicationError
 
         code_output = await self._run_user_code(inputs, configs, code_submission)
 
