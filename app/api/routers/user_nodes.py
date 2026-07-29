@@ -21,6 +21,7 @@ class NodeDefinitionPayload(BaseModel):
     config_labels: dict | None = None
     binding_kinds: dict | None = None
     code_submission: str | None = None   # required for every base type except LLM (see requires_code)
+    dev: bool = False   # run code on the worker WITHOUT the docker sandbox (in-process)
 
     # `name` is the graph-level node type string; resolve() splits it on '.' for the
     # base_subgraph.{id} convention, so it must be dot-free. `type` is validated against
@@ -143,7 +144,7 @@ def get_node(node_id: str, db: Session = Depends(get_db)):
         "id": row.id, "name": row.name, "type": row.type, "contract": row.contract,
         "label": row.label, "description": row.description,
         "config_labels": row.config_labels, "binding_kinds": row.binding_kinds,
-        "code_submission": row.code_submission,
+        "code_submission": row.code_submission, "dev": row.dev,
         "valid": valid, "validation_errors": validation_errors,
     }
 

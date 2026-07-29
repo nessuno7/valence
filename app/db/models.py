@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from pydantic import TypeAdapter
-from sqlalchemy import String, JSON, DateTime, Integer, func, UniqueConstraint
+from sqlalchemy import String, JSON, DateTime, Integer, Boolean, func, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -254,6 +254,7 @@ class NodeUserDefinition(Base):
     config_labels: Mapped[dict | None] = mapped_column(JSON)  # nullable when there is no config field
     binding_kinds: Mapped[dict | None] = mapped_column(JSON)  # when no bindings needed
     code_submission: Mapped[str | None] = mapped_column(String)  # user snippet; null for LLM nodes (requires_code=False)
+    dev: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # run code on the worker WITHOUT the docker sandbox
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_node_user_name"),)

@@ -40,6 +40,7 @@ def get_nodes_dict(db: Session, *, user_id: str) -> dict[str, dict]: # dict[name
         "config_labels": row.config_labels,
         "binding_kinds": row.binding_kinds,
         "code_submission": row.code_submission,
+        "dev": row.dev,
     } for row in rows}
 
 

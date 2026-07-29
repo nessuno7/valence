@@ -9,6 +9,8 @@ from .other_functions._sandbox import run_sandbox, RUNNER_TEMPLATE
 import shutil
 import json
 import os
+import inspect
+import traceback
 from pathlib import Path
 import asyncio
 from ..file_schemas import FileRef
@@ -52,6 +54,12 @@ class BaseNode(ABC):
     # True for every code-driven family (processor, gate, sink, trigger, loop, db);
     # the LLM family overrides to False (its execute is fixed, driven by config).
     requires_code: bool = True
+
+    # Dev escape hatch: when True, this node's user code runs directly on the worker
+    # (run_local) instead of the locked-down docker sandbox — NO isolation, full host
+    # access. Set per-node via the `dev` flag at creation; default off. Never enable
+    # for untrusted code.
+    dev: bool = False
 
     # Author-facing guidance for the code editor: how to write this base type's
     # `code_submission`. Surfaced via GET /base-types and per node in the catalog
@@ -217,7 +225,30 @@ class BaseNode(ABC):
             raise ApplicationError(helper["error"], non_retryable=True)
         return helper["result"]
 
+    async def _run_dev(self, inputs: dict, configs: dict, code_submission: str, run_count: int | None = None) -> dict:
+        """Dev escape hatch (node flagged dev=True): exec the snippet in-process with
+        `self` in scope so it runs as if it were this node's execute body — full
+        access to self.parse_inputs, self.get_resources, self.emit, etc. NO docker,
+        NO isolation, NO feather round-trip: `inputs`/`configs` arrive RAW and the
+        snippet parses them itself. The snippet defines `def run(inputs, configs)`
+        (add `run_count` for loops); it may be sync or async. Returns the same
+        {status, result, error} shape the sandbox path does."""
+        ns: dict = {"self": self}
+        kwargs: dict = {"inputs": inputs, "configs": configs}
+        if run_count is not None:
+            kwargs["run_count"] = run_count
+        try:
+            exec(code_submission, ns)
+            result = ns["run"](**kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+            return {"status": "ok", "result": result, "error": None}
+        except Exception:
+            return {"status": "error", "result": None, "error": traceback.format_exc()}
+
     async def user_node_helper(self, inputs: dict, configs: dict, code_submission: str, run_count: int | None = None):
+        if self.dev:
+            return await self._run_dev(inputs, configs, code_submission, run_count=run_count)
         # Job scratch root. In compose this is a dir bind-mounted at the SAME absolute
         # path on host and worker, so the sandbox's `docker run -v <job>:...` mounts
         # resolve on the host daemon. On a bare host it defaults to /tmp (the daemon is

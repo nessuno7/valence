@@ -329,7 +329,8 @@ async def start_run(
             "type": node_row["type"],
             "contract": contract_name,
             "code_submission": node_row["code_submission"],
-            "binding_kinds": node_row["binding_kinds"]
+            "binding_kinds": node_row["binding_kinds"],
+            "dev": node_row["dev"],
         }
 
         if contract_name in contract_registry:
