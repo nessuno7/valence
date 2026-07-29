@@ -62,7 +62,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         dev \
         db-shell db-reset \
         start-test-db terminate-test-db seed-all terminate-all \
-        test test-sandbox test-cov lint format typecheck \
+        test test-sandbox test-cov worker-stats lint format typecheck \
         venv venv-install venv-test venv-test-ls venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
         open-ui open-api \
@@ -233,6 +233,9 @@ test-cov: ## Run tests and generate an HTML coverage report
 	$(COMPOSE) exec $(APP_SERVICE) \
 	  pytest tests/ -v --cov=app --cov-report=term-missing --cov-report=html
 	@echo "Coverage report → htmlcov/index.html"
+
+worker-stats: ## Measure a run's worker RAM + ms (graph_id=<id> for a prebuilt/test graph; omit to build a demo file pipeline). Runs on the HOST.
+	@python3 scripts/measure_workflow_ram.py $(if $(graph_id),--graph-id $(graph_id))
 
 lint:   ## Lint with ruff (fast Python linter)
 	$(COMPOSE) exec $(APP_SERVICE) ruff check app/ tests/

@@ -130,8 +130,9 @@ caso reale:
 
 28- user should be able to decide between optional and necessary node bindings
 
+29- dowbnlaod the grapgh json format and run on different machine
 
-
+30- update UI wit impeccable skills (improve UX)
 
 
 26- issue t fix-> pd.Dataframe in python sandbox ony if it is a certain extension (.xls, .csv)

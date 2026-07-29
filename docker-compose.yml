@@ -169,9 +169,10 @@ services:
     depends_on:
       - app
     environment:
-      # Vite reads VITE_* at build/dev time. The browser talks to the host port
-      # the app container publishes, so use localhost from the user's POV.
-      VITE_API_URL: "http://localhost:${APP_PORT}"
+      # No VITE_API_URL: the frontend defaults the API to the same host the browser
+      # loaded it from, on the app port (see client.ts) — so localhost and any LAN IP
+      # both work without a rebuild. Set VITE_API_URL only to pin a specific
+      # host/domain (e.g. behind a reverse proxy).
     ports:
       - "5173:5173"
     volumes:

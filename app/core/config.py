@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     temporal_host: str
     temporal_port: int = 7233
     mock_user_id: str = "user_dev_001"  # removed when real auth added
+    # Browser origins allowed by CORS (comma-separated, no spaces needed). Add your
+    # LAN IP origin (e.g. http://192.168.0.235:5173) to reach the dev API from
+    # another device on the network.
+    cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     s3_endpoint_url: str
     # Browser-facing endpoint, used ONLY to sign presigned URLs. Lets the app sign
     # localhost:9000 (reachable by the browser) while its own server-side calls use

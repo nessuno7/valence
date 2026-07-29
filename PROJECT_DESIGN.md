@@ -374,6 +374,38 @@ verification is signature-only (no timestamp/replay window yet).
   (graphs, schemas, contracts). Use plain `pytest`/`.venv/bin/pytest` to run without the
   reset.
 
+### Profiling a run's RAM + wall-time (`make worker-stats`)
+
+`scripts/measure_workflow_ram.py` (target: `make worker-stats`) measures what a run
+actually costs. It drives a run over the HTTP API exactly like the frontend
+(`POST /runs` + poll status), then reads memory from **cgroup v2** counters around it —
+so the numbers come from the containers that do the work, not from this script. Runs on
+the **host** with the stack up.
+
+- `make worker-stats` — builds a demo file pipeline (`v1_file_trigger` →
+  `v1_file_head_sink`), uploads a CSV (presign → PUT → complete), and runs it.
+- `make worker-stats graph_id=<id>` — runs an existing, ready-to-run graph (e.g. one a
+  live-HTTP test left in the DB). A file graph must already have its file uploaded.
+
+Method: one **warm-up** run loads the one-time imports (pandas/pyarrow, ~230 MiB that
+stay resident for the worker's life and are shared by every node — so they're *excluded*
+from the figures), then three measured runs report the **marginal** cost and the median.
+
+**What's counted.** The worker's own delta is read from *inside* the
+`ai-pipeline-worker` cgroup (`/sys/fs/cgroup/memory.current`). Because a **code/user
+node** runs its code in a **separate `sandbox-<uuid>` container** (`docker run -m 256m`
+on the host daemon — see `_sandbox.run_sandbox`), its RAM is *not* in the worker's
+cgroup. The sampler therefore also polls live `sandbox-*` containers each tick and sums
+the worker with every **co-resident** sandbox, keeping the **max over the run** — the
+peak RAM actually resident at one instant. Sequential nodes (each spawning a short-lived
+sandbox in turn) are correctly counted as one-at-a-time, not summed. `total` is reported
+with its worker/sandbox split at that peak instant.
+
+Caveats: wall-time is end-to-end (includes Temporal scheduling latency, and for code
+nodes the dominant cost is the per-node `docker run` cold start, not compute); RAM is
+sampled (default 50 ms), so a sandbox that allocates and frees between ticks can be
+undersampled — lower `--interval` for very short nodes.
+
 ---
 
 ## Resource bindings (credentials) & the demo databases

@@ -446,7 +446,7 @@ async def download_output(
     if store.stat(file_ref["key"]) is None:
         raise HTTPException(status_code=410, detail="Output file has expired and is no longer available")
 
-    url = store.presign_get(file_ref["key"], file_ref.get("filename", "download"))
+    url = store.presign_get(file_ref["key"], file_ref.get("filename", "download"), request_host=request.url.hostname)
     return {"url": url}
 
 

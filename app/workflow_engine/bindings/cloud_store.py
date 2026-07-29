@@ -11,6 +11,7 @@ nodes/base.py -> bindings/__init__.py), so keeping the top light avoids dragging
 boto3 and a constructed Settings into that import path.
 """
 import threading
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy.orm import Session
 
@@ -20,11 +21,39 @@ from ..core.binding import ResourceRef, DEFAULT_S3_REF, DEFAULT_S3_ID
 _stores: dict[str, object] = {}   # ref.id -> ObjectStore
 _lock = threading.Lock()
 
+# Hosts that mean "this machine" — a presign endpoint pointing at one of these is a
+# placeholder for "wherever the app is reachable", so we swap in the request's host
+# (see _adjust_presign_endpoint). A real endpoint (R2, AWS, a DNS-named MinIO) never
+# matches these and is signed verbatim.
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
+
+
+def _adjust_presign_endpoint(endpoint: str | None, request_host: str | None) -> str | None:
+    """Return the endpoint to presign against for a given request.
+
+    Presigned URLs are SigV4-signed over the `Host` header, so the browser must hit
+    the exact host baked into the signature. A configured *local* endpoint
+    (localhost:9000) only works for a browser on the same machine. When the request
+    arrived on a different host (e.g. a LAN IP), re-sign against that host — keeping
+    the configured scheme and port — so the URL is reachable. Non-local endpoints are
+    returned unchanged, so user-supplied R2/AWS/DNS endpoints are never rewritten."""
+    if endpoint is None or not request_host:
+        return endpoint
+    parts = urlsplit(endpoint)
+    if parts.hostname not in _LOCAL_HOSTS or request_host in _LOCAL_HOSTS:
+        return endpoint
+    netloc = f"{request_host}:{parts.port}" if parts.port else request_host
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
 
     
 class ObjectStore:
     def __init__(self, endpoint_url: str|None, access_key_id:str, secret_access_key:str, region_name:str|None, bucket: str, public_endpoint_url: str | None = None):
         self._bucket = bucket
+        # Kept so presign clients can be rebuilt per request host (see _presign_client_for).
+        self._access_key_id = access_key_id
+        self._secret_access_key = secret_access_key
+        self._region_name = region_name
 
         # Addressing style: real AWS S3 (no custom endpoint) wants virtual-hosted;
         # any custom endpoint (MinIO/R2/S3-compatible) gets path-style — MinIO
@@ -35,13 +64,15 @@ class ObjectStore:
         # endpoint is the MinIO service name; on the host it's localhost.
         self.client = self._make_client(endpoint_url, access_key_id, secret_access_key, region_name)
 
-        # Presign client — signs URLs the *browser* must reach. When the app runs in
+        # Presign clients — sign URLs the *browser* must reach. When the app runs in
         # a container, the internal endpoint (minio:9000) isn't resolvable from the
         # browser, so presign with the public endpoint instead. Falls back to the
-        # internal endpoint when unset (e.g. everything running on the host).
-
-        presign_endpoint = public_endpoint_url or endpoint_url
-        self._presign_client = self._make_client(presign_endpoint, access_key_id, secret_access_key, region_name)
+        # internal endpoint when unset (e.g. everything running on the host). A local
+        # public endpoint is rewritten to the request host at presign time, so clients
+        # are cached per resolved endpoint rather than built once here.
+        self._presign_endpoint = public_endpoint_url or endpoint_url
+        self._presign_clients: dict[str | None, object] = {}
+        self._presign_lock = threading.Lock()
 
     @property
     def bucket(self) -> str:
@@ -77,24 +108,42 @@ class ObjectStore:
             ContentType=content_type,
         )
 
-    def presign_put(self, key: str, content_type: str, expires: int = 3600) -> str:
+    def _presign_client_for(self, request_host: str | None):
+        """Presign client bound to the endpoint the browser will actually reach.
+        A local public endpoint is rewritten to `request_host`; anything else is used
+        verbatim. Clients are cached (and built lazily) per resolved endpoint."""
+        endpoint = _adjust_presign_endpoint(self._presign_endpoint, request_host)
+        client = self._presign_clients.get(endpoint)
+        if client is not None:
+            return client
+        with self._presign_lock:
+            client = self._presign_clients.get(endpoint)   # re-check inside the lock
+            if client is None:
+                client = self._make_client(
+                    endpoint, self._access_key_id, self._secret_access_key, self._region_name
+                )
+                self._presign_clients[endpoint] = client
+            return client
+
+    def presign_put(self, key: str, content_type: str, expires: int = 3600, request_host: str | None = None) -> str:
         """Return a presigned URL the client PUTs the bytes to directly.
 
         The client MUST send the same `Content-Type` header on its PUT as the
         `content_type` baked in here, or S3/MinIO rejects it with a signature
-        mismatch.
+        mismatch. `request_host` re-signs a local endpoint against the host the
+        browser used (see _adjust_presign_endpoint).
         """
-        return self._presign_client.generate_presigned_url(
+        return self._presign_client_for(request_host).generate_presigned_url(
             "put_object",
             Params={"Bucket": self._bucket, "Key": key, "ContentType": content_type},
             ExpiresIn=expires,
         )
 
-    def presign_get(self, key: str, filename: str, expires: int = 3600) -> str:
+    def presign_get(self, key: str, filename: str, expires: int = 3600, request_host: str | None = None) -> str:
         """Presigned GET URL the browser downloads from directly. Forces a
         download (Content-Disposition: attachment) with the original filename.
         Signed with the browser-facing endpoint, same as presign_put."""
-        return self._presign_client.generate_presigned_url(
+        return self._presign_client_for(request_host).generate_presigned_url(
             "get_object",
             Params={
                 "Bucket": self._bucket,

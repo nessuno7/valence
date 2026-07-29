@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Iterable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -79,7 +79,7 @@ def _safe_relpath(name: str) -> str:
     return norm
 
 
-def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: ObjectStore, file_id, node_id, graph_id, batch_id: str | None = None) -> FilePresignResponse:
+def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: ObjectStore, file_id, node_id, graph_id, request_host: str | None = None, batch_id: str | None = None) -> FilePresignResponse:
     row = files_repo.save_file_req(
         db,
         file_id=file_id,
@@ -94,7 +94,7 @@ def _presign_helper(body: FileUploadRequest, key:str, db: Session, client: Objec
         bucket = client.bucket,
     )
 
-    upload_url = client.presign_put(key, body.content_type)
+    upload_url = client.presign_put(key, body.content_type, request_host=request_host)
     return FilePresignResponse(file_id=row.id, bucket=row.bucket, key=row.key, upload_url=upload_url)
 
 
@@ -103,10 +103,12 @@ def presign_upload(
     graph_id: str,
     node_id: str,
     body: FileUploadRequest | FolderUploadRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Step 1: validate, reserve a 'pending' DB row, hand back a presigned PUT URL.
     The frontend then PUTs the bytes straight to the graph's store using `upload_url`."""
+    request_host = request.url.hostname
     # first confirm that graph_id exists and node_id exixtx in graph_id.
     # check for extension (pull allowed)
 
@@ -142,7 +144,7 @@ def presign_upload(
             file_id = uuid.uuid4().hex
 
             key = f"uploads/{MOCK_USER_ID}/{graph_id}/{node_id}/{batch_id}/{_safe_relpath(file.filename)}" # folder upload sends the relative path as filename
-            presign_response: FilePresignResponse = _presign_helper(file, key, db=db, client=client, file_id=file_id, node_id=node_id, graph_id=graph_id, batch_id=batch_id)
+            presign_response: FilePresignResponse = _presign_helper(file, key, db=db, client=client, file_id=file_id, node_id=node_id, graph_id=graph_id, request_host=request_host, batch_id=batch_id)
             responses.append(presign_response)
 
         # deletes all other pending files for that node id, does not need batch id
@@ -165,7 +167,7 @@ def presign_upload(
 
         file_id = uuid.uuid4().hex
         key = f"uploads/{MOCK_USER_ID}/{graph_id}/{node_id}/{file_id}/{_safe_relpath(body.filename)}"
-        presign_response: FilePresignResponse = _presign_helper(body, key, db=db, client=client, file_id=file_id, node_id=node_id, graph_id=graph_id)
+        presign_response: FilePresignResponse = _presign_helper(body, key, db=db, client=client, file_id=file_id, node_id=node_id, graph_id=graph_id, request_host=request_host)
         
         # deletes all other pending files for that node id, does not need batch id
         _purge(client, files_repo.delete_pending_for_node(

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from pathlib import Path
 
 from app.workflow_engine.engine.graph_executor import GraphExecutor
+from app.core.config import settings
 from app.db.session import create_tables
 from app.api.routers.graphs import router as graphs_router
 from app.api.routers.workflow_runs import router as runs_router
@@ -52,7 +53,7 @@ app = FastAPI(lifespan=lifespan)
 # Access-Control-Allow-Origin header on the response.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[o.strip() for o in settings.cors_allow_origins.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
