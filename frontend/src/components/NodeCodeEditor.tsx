@@ -6,15 +6,22 @@ import ContractPreviewGraph from "./ContractPreviewGraph";
 import { baseType, schemaFields } from "../lib/schemaTypes";
 import type { SchemaCatalog } from "../api/types";
 
-// Display label for a port/config schema. Opaque payload handles collapse to their
-// catalog label ("FileRef" → "file", "FolderRef" → "folder", HTTP → its own name),
-// exactly as the node palette shows them; every other schema shows its own name.
-function schemaLabel(schema: string, catalog: SchemaCatalog | null): string {
-  return catalog?.opaque_refs?.[baseType(schema)] ?? schema;
+// FileRef is the one schema that collapses in the code preview — a file input
+// arrives as a single value, not a dict of fields, so it reads as one leaf.
+const FILE_REF = "FileRef";
+
+// Header label for a port/config schema: its real name ("FileRef", "FolderRef",
+// "HttpRequestInput", "IntBox"). The code preview unpacks everything below the
+// header, so — unlike the node palette — it never collapses to an opaque handle.
+function schemaLabel(schema: string): string {
+  return schema;
 }
 
-// Recursive field tree: any field whose type is itself a catalog schema expands
-// inline, so nested models are shown to their leaves. `path` guards schema cycles.
+// Recursive field tree: how each field is reached in run()'s code. Every schema
+// unpacks to its leaves — Collection to `items`, FolderRef (a Collection) and
+// HTTP request/response to their fields. FileRef is the sole exception: it shows a
+// single `file` leaf (a nested Collection[FileRef]/list[FileRef] bottoms out here
+// too, since its baseType is FileRef). `path` guards schema cycles.
 function SchemaTree({
   schema,
   catalog,
@@ -24,11 +31,15 @@ function SchemaTree({
   catalog: SchemaCatalog | null;
   path: string[];
 }) {
-  const opaque = catalog?.opaque_refs ?? {};
-  // An opaque payload handle (FileRef/FolderRef/HTTP) is NOT wired field-by-field —
-  // you reach it through the port. The port header already shows its collapsed label
-  // (see schemaLabel), so render no field tree at all — matching the node palette.
-  if (opaque[baseType(schema)]) return null;
+  if (baseType(schema) === FILE_REF) {
+    return (
+      <ul className="nce-tree">
+        <li className="nce-tree-row">
+          <span className="nce-field-name">{catalog?.opaque_refs?.[FILE_REF] ?? "file"}</span>
+        </li>
+      </ul>
+    );
+  }
   const fields = schemaFields(schema, catalog);
   if (!fields || fields.length === 0) return null;
   const here = baseType(schema);
@@ -36,9 +47,9 @@ function SchemaTree({
     <ul className="nce-tree">
       {fields.map((f) => {
         const child = baseType(f.type);
-        // Stop at opaque handles too — a FileRef-typed field shows as `name: FileRef`
-        // with no children, same reasoning as above.
-        const expand = !opaque[child] && !!schemaFields(f.type, catalog) && !path.includes(child);
+        // Expand a FileRef-typed field into its `file` leaf; expand any other schema
+        // field with fields, unless it would revisit an ancestor (cycle guard).
+        const expand = child === FILE_REF || (!!schemaFields(f.type, catalog) && !path.includes(child));
         return (
           <li key={f.name} className="nce-tree-row">
             <span className="nce-field-name">{f.name}</span>
@@ -169,7 +180,7 @@ export default function NodeCodeEditor() {
                     <div key={p.name} className="nce-block">
                       <span className="nce-field-name">{p.name}</span>
                       <span className="nce-field-type">
-                        : <code>{schemaLabel(p.schema, catalog)}</code>
+                        : <code>{schemaLabel(p.schema)}</code>
                       </span>
                       <SchemaTree schema={p.schema} catalog={catalog} path={[]} />
                     </div>
@@ -179,7 +190,7 @@ export default function NodeCodeEditor() {
                   <div className="nce-block">
                     <span className="nce-field-name">configs</span>
                     <span className="nce-field-type">
-                      : <code>{schemaLabel(structure.config, catalog)}</code>
+                      : <code>{schemaLabel(structure.config)}</code>
                     </span>
                     <SchemaTree schema={structure.config} catalog={catalog} path={[]} />
                   </div>
@@ -194,7 +205,7 @@ export default function NodeCodeEditor() {
                     <div key={p.name} className="nce-block">
                       <span className="nce-field-name">{p.name}</span>
                       <span className="nce-field-type">
-                        : <code>{schemaLabel(p.schema, catalog)}</code>
+                        : <code>{schemaLabel(p.schema)}</code>
                       </span>
                       <SchemaTree schema={p.schema} catalog={catalog} path={[]} />
                     </div>

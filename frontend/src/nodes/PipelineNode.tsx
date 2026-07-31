@@ -1,19 +1,39 @@
 import { useEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from "@xyflow/react";
-import { specColor, getSpec, type NodeSpec, type Port } from "./catalog";
+import { specColor, getSpec, SCHEMA_CATALOG, type NodeSpec, type Port } from "./catalog";
+import { realSchemaName, schemaFields } from "../lib/schemaTypes";
 import { useGraphStore } from "../store/useGraphStore";
 import { parseInvalidNodeIds } from "../components/ValidationErrors";
 import type { ResourceRef } from "../api/types";
 import BindingSlots from "../components/BindingSlots";
 
-// A port's shape: the collapsed `schema` label when present ("file",
-// "HttpRequestInput"), else the exploded field list (subgraph ports, persisted
-// pre-collapse), else "(empty)".
+// Opaque payload handles reached whole, shown as their name with no fields — a
+// FileRef or an HTTP request/response. FolderRef is deliberately absent: it's a
+// Collection, so it unpacks one level to `items` like any other Collection.
+const NAME_ONLY = new Set(["FileRef", "HttpRequestInput", "HttpRequestOutput"]);
+
+// A port's shape: `portname: SchemaName` plus the schema's fields ONE level
+// (nested schemas stay as type names). The backend emits ports as an opaque
+// `schema` handle, so recover the real name and resolve its fields from the schema
+// catalog; FileRef/HTTP show the name only. Subgraph ports arrive as exploded
+// `fields` (no `schema`) and render those directly. Empty ⇒ "(empty)".
 function PortShape({ port }: { port: Port }) {
   if (port.schema) {
+    const catalog = SCHEMA_CATALOG.current;
+    const name = realSchemaName(port.schema, catalog);
+    const fields = NAME_ONLY.has(name) ? null : schemaFields(name, catalog);
     return (
       <div className="port-tooltip-schema">
-        <code>{port.schema}</code>
+        <code>{name}</code>
+        {fields && fields.length > 0 && (
+          <ul className="port-tooltip-list">
+            {fields.map((f) => (
+              <li key={f.name}>
+                {f.name}: <code>{f.type}</code>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   }

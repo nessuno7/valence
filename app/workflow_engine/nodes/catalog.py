@@ -52,13 +52,13 @@ def _type_name(annotation) -> str:
 
 # Opaque payload handles: schemas a node interacts with whole, not field-by-field.
 # In node-facing views (palette + code editor) each reads as a single label — a
-# file port as "file", a folder as "folder", an HTTP request/response as its own
-# name — never exploded into scalar fields. You reach the payload through the PORT.
+# file port as "file", an HTTP request/response as its own name — never exploded
+# into scalar fields. You reach the payload through the PORT. FolderRef is NOT here:
+# it's a Collection[FileRef], so it unpacks to `items` like any other Collection.
 # The SCHEMA catalog, by contrast, always shows the real fields (see _fields_full):
 # that's where the user inspects the shape itself.
 _OPAQUE_REFS = {
     "FileRef": "file",
-    "FolderRef": "folder",
     "HttpRequestInput": "HttpRequestInput",
     "HttpRequestOutput": "HttpRequestOutput",
 }
@@ -95,8 +95,8 @@ def _registered_schema_name(model) -> str:
 
 
 def _port_label(model) -> str:
-    """One-line label for a node-palette port: the opaque handle ('file'/'folder')
-    for FileRef/FolderRef, otherwise the schema's name ('HttpRequestInput', 'IntBox').
+    """One-line label for a node-palette port: the opaque handle ('file') for
+    FileRef, otherwise the schema's name ('FolderRef', 'HttpRequestInput', 'IntBox').
     The palette shows a port's shape by NAME, not its exploded fields."""
     name = _registered_schema_name(model)
     return _OPAQUE_REFS.get(name, name)

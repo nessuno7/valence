@@ -518,6 +518,9 @@ code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
   color: var(--muted);
   margin: 8px 0 4px;
 }
+/* Fields / Collection segmented toggle: two equal-width buttons sharing a row. */
+.schema-mode-toggle { display: flex; gap: 6px; margin: 8px 0 4px; }
+.schema-mode-toggle > button { flex: 1; }
 .schema-fields { display: flex; flex-direction: column; gap: 6px; }
 .schema-field-row { display: flex; align-items: center; gap: 6px; }
 .schema-field-row > select { min-width: 0; flex: 1; }

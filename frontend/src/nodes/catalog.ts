@@ -3,7 +3,8 @@
 // source of truth, so adding a node in Python needs no frontend edit.
 // Call loadCatalog() once before rendering; the exported state is populated then.
 
-import { getNodeTypes } from "../api/client";
+import { getNodeTypes, getSchemaTypes } from "../api/client";
+import type { SchemaCatalog } from "../api/types";
 
 // A category is just whatever string the backend emits (e.g. "trigger", "user").
 export type Category = string;
@@ -60,6 +61,13 @@ export const NODE_CATALOG: NodeSpec[] = [];
 export const CATEGORY_ORDER: Category[] = [];
 const SPEC_BY_TYPE: Record<string, NodeSpec> = {};
 
+// The schema catalog (GET /schema-types) alongside the node catalog, so the graph
+// editor's palette (#3) and canvas tooltips (#4) can recover a port's real schema
+// name from its opaque handle and unpack one level of fields. Mutated in place
+// (a stable holder) for the same freshness reason as NODE_CATALOG above; loaded by
+// loadCatalog(). Consumers read SCHEMA_CATALOG.current and re-render on catalogVersion.
+export const SCHEMA_CATALOG: { current: SchemaCatalog | null } = { current: null };
+
 export function getSpec(type: string): NodeSpec | undefined {
   return SPEC_BY_TYPE[type];
 }
@@ -92,7 +100,8 @@ let catalogEtag: string | null = null;
 // Fetch the catalog and populate module state. Throws on network/HTTP error so
 // the caller (main.tsx) can surface it instead of rendering an empty palette.
 export async function loadCatalog(): Promise<void> {
-  const res = await getNodeTypes(catalogEtag);
+  const [res, schema] = await Promise.all([getNodeTypes(catalogEtag), getSchemaTypes()]);
+  SCHEMA_CATALOG.current = schema; // refresh unconditionally (node catalog may 304 below)
   if (res.notModified || !res.data) return; // unchanged → keep current catalog
   catalogEtag = res.etag;
   const data = res.data as CatalogResponse;

@@ -206,6 +206,10 @@ export type SchemaCatalogEntry = {
   name: string;
   fields: SchemaCatalogField[];
   category: string; // "developer" | "user"
+  // Set when this schema is a registered alias of a generic (FolderRef =
+  // "Collection[FileRef]"): the underlying display type. The dependency graph reads
+  // it to draw the is-a edges (→ Collection, → the arg) that `fields` can't express.
+  alias?: string;
 };
 export type SchemaCatalog = {
   categories: string[];

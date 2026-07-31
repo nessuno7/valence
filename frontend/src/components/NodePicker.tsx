@@ -4,9 +4,11 @@ import {
   specColor,
   CATEGORY_ORDER,
   NODE_CATALOG,
+  SCHEMA_CATALOG,
   loadCatalog,
   type Port,
 } from "../nodes/catalog";
+import { realSchemaName } from "../lib/schemaTypes";
 import { useGraphStore } from "../store/useGraphStore";
 
 // Inline schema row per port. Compact layout: one line per port, fields joined
@@ -22,7 +24,7 @@ function PortsBlock({ label, ports }: { label: string; ports: Port[] }) {
           {p.schema ? (
             <>
               {": "}
-              <code>{p.schema}</code>
+              <code>{realSchemaName(p.schema, SCHEMA_CATALOG.current)}</code>
             </>
           ) : p.fields && p.fields.length > 0 ? (
             <>

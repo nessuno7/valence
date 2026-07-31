@@ -39,6 +39,21 @@ export function collectionEntry(): SchemaCatalogEntry {
   return { name: COLLECTION, category: "developer", fields: [] };
 }
 
+// Recover the real schema name the backend collapsed to an opaque palette label.
+// The node catalog emits ports as their opaque handle ("file"/"folder"); node-facing
+// views that want the real name ("FileRef"/"FolderRef") invert catalog.opaque_refs
+// (schema name -> label). HTTP labels already equal their names, and any non-opaque
+// label (a normal schema name) passes straight through.
+export function realSchemaName(label: string, catalog: SchemaCatalog | null): string {
+  const refs = catalog?.opaque_refs;
+  if (refs) {
+    for (const [name, lbl] of Object.entries(refs)) {
+      if (lbl === label) return name;
+    }
+  }
+  return label;
+}
+
 // The catalog's schemas plus Collection (appended once, if the backend hasn't
 // already surfaced it as a real schema).
 export function schemasWithCollection(catalog: SchemaCatalog): SchemaCatalogEntry[] {
@@ -84,6 +99,32 @@ export function isSchemaReference(
   if (names.has(dep)) return true; // a registered schema
   if (scalars.has(dep) || NON_REFERENCE_PRIMITIVES.has(dep)) return false;
   return /^[A-Za-z_]\w*$/.test(dep); // a bare identifier ⇒ a (possibly missing) schema name
+}
+
+// Every schema this display type references, at ALL generic levels — unlike
+// baseType (one base), it keeps both a Collection wrapper and its arg:
+// "Collection[IntBox]" → ["Collection", "IntBox"], "list[FileRef]" → ["FileRef"],
+// "Collection[Collection[IntBox]]" → ["Collection", "Collection", "IntBox"].
+// Transparent containers (list/set/…) contribute no node; Collection does (it's a
+// real schema). Scalars/enums/mappings and multi-type unions resolve to no refs.
+export function schemaReferences(
+  display: string,
+  names: Set<string>,
+  scalars: Set<string>,
+): string[] {
+  let t = display.trim();
+  // Optional "X | None": keep the inner arm; a real multi-type union is a leaf.
+  const arms = t.split("|").map((p) => p.trim()).filter((p) => p !== "None" && p !== "NoneType");
+  if (arms.length !== 1) return [];
+  t = arms[0];
+  const refs: string[] = [];
+  let m: RegExpMatchArray | null;
+  while ((m = t.match(/^(\w+)\[(.*)\]$/))) {
+    if (m[1] === COLLECTION) refs.push(COLLECTION);
+    t = m[2].trim();
+  }
+  if (isSchemaReference(t, names, scalars)) refs.push(t); // innermost base type
+  return refs;
 }
 
 // Fields to preview for a display type, resolving Collection to its real generic

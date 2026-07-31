@@ -7,9 +7,26 @@ import type { SchemaTypeSpec } from "../api/types";
 // from the catalog and are appended to the type picker at render time.
 const SCALARS = ["str", "int", "float", "bool"];
 
-// The wrapper types the backend accepts (registry.CONTAINERS). "" = no wrapper.
-// Keep in sync with the backend; unknown containers are rejected on save.
-const CONTAINERS = ["list", "Collection"];
+// Per-field wrapper types offered in the row editor. "" = no wrapper. "Collection"
+// is deliberately NOT here: a Collection is a whole-schema shape now (the mode
+// toggle below), not a per-field container. The backend still accepts Collection
+// specs (for built-ins like FolderRef), the form just doesn't author them per-field.
+const CONTAINERS = ["list"];
+
+// Whole-schema Collection: exactly one field `items: list[T]`, T a schema. Building
+// and detecting that shape both go through here so they can't drift apart.
+const COLLECTION_ITEMS = "items";
+const isCollectionShape = (
+  fields: Record<string, SchemaTypeSpec>,
+): string | null => {
+  const entries = Object.entries(fields);
+  if (entries.length !== 1) return null;
+  const [key, spec] = entries[0];
+  if (key !== COLLECTION_ITEMS || typeof spec !== "object" || spec === null) return null;
+  // list[<schema>] — a scalar arg (list[int]) is a plain field, not a Collection.
+  if (spec.container !== "list" || typeof spec.arg !== "string" || SCALARS.includes(spec.arg)) return null;
+  return spec.arg;
+};
 
 type Row = { key: string; name: string; base: string; container: string };
 
@@ -43,6 +60,9 @@ export default function SchemaForm() {
 
   const [name, setName] = useState("");
   const [rows, setRows] = useState<Row[]>([blankRow()]);
+  // "fields" = the row editor; "collection" = a single schema T ⇒ {items: list[T]}.
+  const [mode, setMode] = useState<"fields" | "collection">("fields");
+  const [collectT, setCollectT] = useState("");
   const [busy, setBusy] = useState(false);
   // Only for the thrown-error path (422 unknown ref / 409 name clash) on a draft
   // that never saved. A saved schema's validity is read from `editing` instead.
@@ -60,22 +80,38 @@ export default function SchemaForm() {
     if (selectedId === null) {
       setName("");
       setRows([blankRow()]);
+      setMode("fields");
+      setCollectT("");
     } else if (editing && editing.id === selectedId) {
       setName(editing.name);
-      const rs = Object.entries(editing.fields).map(([n, sp]) => specToRow(n, sp));
-      setRows(rs.length ? rs : [blankRow()]);
+      const collectOf = isCollectionShape(editing.fields);
+      if (collectOf !== null) {
+        setMode("collection");
+        setCollectT(collectOf);
+        setRows([blankRow()]);
+      } else {
+        setMode("fields");
+        setCollectT("");
+        const rs = Object.entries(editing.fields).map(([n, sp]) => specToRow(n, sp));
+        setRows(rs.length ? rs : [blankRow()]);
+      }
     }
   }, [selectedId, editing]);
 
-  // Type picker options: scalars + every schema name in the catalog, minus this
-  // schema's own name (a self-reference is always an invalid cycle).
-  const typeOptions = useMemo(() => {
-    const models = (catalog?.schemas ?? []).map((s) => s.name).filter((n) => n !== name);
-    return [...SCALARS, ...models];
-  }, [catalog, name]);
+  // Schema names in the catalog, minus this schema's own name (a self-reference is
+  // always an invalid cycle). Used as the Collection element (T) options and, with
+  // scalars prepended, as the per-field type options.
+  const models = useMemo(
+    () => (catalog?.schemas ?? []).map((s) => s.name).filter((n) => n !== name),
+    [catalog, name],
+  );
+  const typeOptions = useMemo(() => [...SCALARS, ...models], [models]);
 
   const namedRows = rows.filter((r) => r.name.trim());
-  const canSave = name.trim().length > 0 && namedRows.length > 0 && !busy;
+  const canSave =
+    name.trim().length > 0 &&
+    !busy &&
+    (mode === "collection" ? collectT.length > 0 : namedRows.length > 0);
 
   const setRow = (key: string, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -88,8 +124,10 @@ export default function SchemaForm() {
     setFormError(null);
     setDraftErrors([]);
     try {
-      const fields: Record<string, SchemaTypeSpec> = {};
-      for (const r of namedRows) fields[r.name.trim()] = rowToSpec(r);
+      const fields: Record<string, SchemaTypeSpec> =
+        mode === "collection"
+          ? { [COLLECTION_ITEMS]: { container: "list", arg: collectT } }
+          : Object.fromEntries(namedRows.map((r) => [r.name.trim(), rowToSpec(r)]));
       // On success the store re-selects the saved schema; its validity is then
       // shown from `saved` (editing). Nothing more to set here.
       await save({ name: name.trim(), fields });
@@ -162,59 +200,113 @@ export default function SchemaForm() {
         </div>
       )}
 
-      <div className="schema-fields-title">Fields</div>
-      <div className="schema-fields">
-        {rows.map((r) => (
-          <div key={r.key} className="schema-field-row">
-            <input
-              className="schema-field-name"
-              value={r.name}
-              placeholder="field"
-              onChange={(e) => setRow(r.key, { name: e.target.value })}
-            />
-            <select value={r.base} onChange={(e) => setRow(r.key, { base: e.target.value })}>
-              {/* A reference to a type that no longer exists (deleted/renamed) has
-                  no matching option; keep it selected + visible so it isn't
-                  silently coerced to another type on save. */}
-              {!typeOptions.includes(r.base) && (
-                <option value={r.base}>{r.base} (unknown)</option>
-              )}
-              {typeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-            <select
-              className="schema-field-container"
-              value={r.container}
-              title="Wrap the type in a container"
-              onChange={(e) => setRow(r.key, { container: e.target.value })}
-            >
-              <option value="">—</option>
-              {CONTAINERS.map((c) => (
-                <option key={c} value={c}>
-                  {c}[ ]
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="secondary schema-field-del"
-              disabled={rows.length <= 1}
-              onClick={() => removeRow(r.key)}
-              title="Remove field"
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+      <div className="schema-mode-toggle">
+        <button
+          type="button"
+          className={mode === "fields" ? "" : "secondary"}
+          onClick={() => setMode("fields")}
+        >
+          Fields
+        </button>
+        <button
+          type="button"
+          className={mode === "collection" ? "" : "secondary"}
+          disabled={models.length === 0}
+          title={
+            models.length === 0
+              ? "Create a schema first — a Collection collects a schema"
+              : "A Collection of one schema (stored as items: list[T])"
+          }
+          onClick={() => {
+            setMode("collection");
+            if (!collectT) setCollectT(models[0] ?? "");
+          }}
+        >
+          Collection
+        </button>
       </div>
 
+      {mode === "collection" ? (
+        <label className="field">
+          <span>Collection of</span>
+          <select value={collectT} onChange={(e) => setCollectT(e.target.value)}>
+            {/* Keep a now-missing element type selected + visible, same as the row
+                type picker, so it isn't silently swapped on save. */}
+            {collectT && !models.includes(collectT) && (
+              <option value={collectT}>{collectT} (unknown)</option>
+            )}
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">
+            Stored as <code>items: list[{collectT || "T"}]</code>.
+          </span>
+        </label>
+      ) : (
+        <>
+          <div className="schema-fields-title">Fields</div>
+          <div className="schema-fields">
+            {rows.map((r) => (
+              <div key={r.key} className="schema-field-row">
+                <input
+                  className="schema-field-name"
+                  value={r.name}
+                  placeholder="field"
+                  onChange={(e) => setRow(r.key, { name: e.target.value })}
+                />
+                <select value={r.base} onChange={(e) => setRow(r.key, { base: e.target.value })}>
+                  {/* A reference to a type that no longer exists (deleted/renamed) has
+                      no matching option; keep it selected + visible so it isn't
+                      silently coerced to another type on save. */}
+                  {!typeOptions.includes(r.base) && (
+                    <option value={r.base}>{r.base} (unknown)</option>
+                  )}
+                  {typeOptions.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="schema-field-container"
+                  value={r.container}
+                  title="Wrap the type in a container"
+                  onChange={(e) => setRow(r.key, { container: e.target.value })}
+                >
+                  <option value="">—</option>
+                  {/* A legacy per-field Collection spec still round-trips: show it so
+                      it isn't dropped, even though new fields can't author it. */}
+                  {r.container === "Collection" && <option value="Collection">Collection[ ]</option>}
+                  {CONTAINERS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}[ ]
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="secondary schema-field-del"
+                  disabled={rows.length <= 1}
+                  onClick={() => removeRow(r.key)}
+                  title="Remove field"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
       <div className="button-row">
-        <button type="button" className="secondary" onClick={addRow}>
-          + Field
-        </button>
+        {mode === "fields" && (
+          <button type="button" className="secondary" onClick={addRow}>
+            + Field
+          </button>
+        )}
         <button type="button" onClick={onSubmit} disabled={!canSave}>
           {isEditing ? "Save changes" : "Create schema"}
         </button>

@@ -18,7 +18,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useSchemaStore } from "../store/useSchemaStore";
 import { layoutWithDagre } from "../lib/layout";
-import { baseType, isSchemaReference, schemasWithCollection } from "../lib/schemaTypes";
+import { schemaReferences, schemasWithCollection } from "../lib/schemaTypes";
 import type { SchemaCatalog, SchemaCatalogField, SchemaListItem } from "../api/types";
 
 // Fallback node size (mirrors layout.ts) for packing math before React Flow has
@@ -150,29 +150,39 @@ function buildTopology(
   const dependsOn = (a: string, b: string) =>
     (deps.get(a) ?? deps.set(a, new Set()).get(a)!).add(b);
 
+  // Draw a dependency edge dep → s (dep on the left). Registered deps link node to
+  // node; an unknown name spawns a red phantom, matching the edit-panel error.
+  const addDep = (s: string, dep: string) => {
+    if (dep === s) return; // a schema referencing itself draws no edge
+    if (names.has(dep)) {
+      dependsOn(s, dep);
+      const key = `${dep}->${s}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      edges.push({ id: key, source: dep, target: s, ...edgeMarker(false) });
+      link(dep, s);
+    } else {
+      const missId = `${MISSING_PREFIX}${dep}`;
+      dependsOn(s, missId);
+      const key = `miss:${s}->${dep}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      edges.push({ id: key, source: s, target: missId, ...edgeMarker(true) });
+      missingTypes.add(dep);
+      link(s, missId);
+    }
+  };
+
   for (const s of schemas) {
+    // A field contributes an edge per schema it references at ANY generic level
+    // (Collection[IntBox] → both Collection and IntBox); scalars/enums add none.
     for (const f of s.fields) {
-      const dep = baseType(f.type);
-      // Skip self-references and any leaf type (scalar/dict/Any/enum) — only real
-      // references to another schema (registered or genuinely missing) draw edges.
-      if (dep === s.name || !isSchemaReference(f.type, names, scalars)) continue;
-      if (names.has(dep)) {
-        dependsOn(s.name, dep);
-        const key = `${dep}->${s.name}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push({ id: key, source: dep, target: s.name, ...edgeMarker(false) });
-        link(dep, s.name);
-      } else {
-        const missId = `${MISSING_PREFIX}${dep}`;
-        dependsOn(s.name, missId);
-        const key = `miss:${s.name}->${dep}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push({ id: key, source: s.name, target: missId, ...edgeMarker(true) });
-        missingTypes.add(dep);
-        link(s.name, missId);
-      }
+      for (const dep of schemaReferences(f.type, names, scalars)) addDep(s.name, dep);
+    }
+    // An alias schema IS its generic (FolderRef = Collection[FileRef]): draw the
+    // is-a edges its flattened `fields` can't express (→ Collection, → FileRef).
+    if (s.alias) {
+      for (const dep of schemaReferences(s.alias, names, scalars)) addDep(s.name, dep);
     }
   }
 

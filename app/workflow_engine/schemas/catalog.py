@@ -10,7 +10,7 @@ import json
 from sqlalchemy.orm import Session
 from .registry import all_schemas, SCALARS, CONTAINERS
 from app.db.repositories.schemas import list_all_schemas, collection_schema_version
-from app.workflow_engine.nodes.catalog import _fields_full, _OPAQUE_REFS  # full-field render + opaque handle names
+from app.workflow_engine.nodes.catalog import _fields_full, _OPAQUE_REFS, _type_name  # full-field render + opaque handle names + display type
 
 
 def _spec_name(spec) -> str:
@@ -28,7 +28,15 @@ def _spec_name(spec) -> str:
 def _build_dev_spec(name: str, cls) -> dict:
     # Full fields here (id/bucket/key/... for FileRef): the schema-creation view
     # inspects the real shape. Node-facing views collapse via _OPAQUE_REFS instead.
-    return {"name": name, "fields": _fields_full(cls), "category": "developer"}
+    spec = {"name": name, "fields": _fields_full(cls), "category": "developer"}
+    # A schema registered as an alias of a generic — FolderRef = Collection[FileRef]
+    # — has a class __name__ ("Collection[FileRef]") that differs from its registered
+    # name. Surface that display type: _fields_full flattened it to `items: list[FileRef]`,
+    # which loses the is-a-Collection relationship the dependency graph draws from.
+    display = _type_name(cls)
+    if display != name:
+        spec["alias"] = display
+    return spec
 
 
 def _build_user_spec(name: str, fields: dict) -> dict:
