@@ -15,6 +15,11 @@ def _has_error(result, keyword: str) -> bool:
     return any(keyword in e for e in _errs(result))
 
 
+def _has_warning(builder, keyword: str) -> bool:
+    """Returns True if any non-blocking warning collected on the builder contains the keyword."""
+    return any(keyword in w for w in builder._warnings)
+
+
 def test_invalid_input_port():
     # edge connects to a port name that doesn't exist on the destination node
     builder = (
@@ -179,6 +184,38 @@ def test_folder_to_file_port_schema_mismatch():
     assert _has_error(errors, "schema mismatch"), f"Expected 'schema mismatch' in errors: {errors}"
     assert _has_error(errors, "Collection[FileRef]"), f"Expected 'Collection[FileRef]' in errors: {errors}"
     assert _has_error(errors, "FileRef"), f"Expected 'FileRef' in errors: {errors}"
+
+
+def test_file_format_incompatible_warns():
+    # v1_file_trigger may emit .xls/.csv/.xlsx; grouping_apply_decisions accepts only
+    # .xls/.xlsx. The .csv it could emit is not accepted downstream — a non-blocking
+    # warning, not an error (the port schemas still match: FileRef -> FileRef).
+    builder = (
+        GraphBuilder(no_subgraph_lookup, all_refs_valid, registry)
+        .add_node("ft", "v1_file_trigger")
+        .add_node("ga", "grouping_apply_decisions")
+        .add_edge("ft", "default", "ga", "default")
+    )
+    builder.validate_with_errors()
+    assert _has_warning(builder, ".csv"), f"Expected format warning about .csv: {builder._warnings}"
+    assert _has_warning(builder, "does not accept"), f"Expected format warning: {builder._warnings}"
+    # the incompatibility is a warning, never an edge error
+    assert not _has_error(builder.validate_with_errors(), "does not accept")
+
+
+def test_file_format_compatible_no_warning():
+    # v1_file_trigger emits .xls/.csv/.xlsx; v1_file_filter accepts
+    # .csv/.xls/.xlsx/.feather, a superset — every emitted format is accepted, so no
+    # format warning is raised.
+    builder = (
+        GraphBuilder(no_subgraph_lookup, all_refs_valid, registry)
+        .add_node("ft", "v1_file_trigger")
+        .add_node("ff", "v1_file_filter")
+        .add_edge("ft", "default", "ff", "default")
+    )
+    builder.validate_with_errors()
+    assert not _has_warning(builder, "does not accept"), \
+        f"Expected no format warning for a superset acceptor: {builder._warnings}"
 
 
 @skip_if_offline
