@@ -91,13 +91,14 @@ export type LangfuseProject = {
 // kind "http_auth". A discriminated union on `type`; the secret field (token /
 // password / key) is sent plaintext once, encrypted server-side, never returned.
 // Mirrors AuthConfig in app/workflow_engine/dev/http_schemas.py.
-export type HttpAuthType = "bearer" | "basic" | "api_key" | "digest";
+export type HttpAuthType = "bearer" | "basic" | "api_key" | "digest" | "oauth2";
 
 export type HttpAuthConfig =
   | { type: "bearer"; token: string }
   | { type: "basic"; username: string; password: string }
   | { type: "api_key"; key: string; name: string; location: "header" | "query" | "cookie" }
-  | { type: "digest"; username: string; password: string };
+  | { type: "digest"; username: string; password: string }
+  | { type: "oauth2"; token_url: string; client_id: string; client_secret: string; scope?: string };
 
 export type HttpAuthCreate = { name: string; config: HttpAuthConfig };
 

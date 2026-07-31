@@ -154,11 +154,18 @@ function httpAuthConfig(f: Form): HttpAuthConfig {
       name: f.header_name?.trim() || "X-API-Key",   // config.name = the header/param name
       location: (f.location as "header" | "query" | "cookie") || "header",
     };
+    case "oauth2": return {
+      type: "oauth2",
+      token_url: f.token_url.trim(),
+      client_id: f.client_id.trim(),
+      client_secret: f.client_secret,
+      scope: f.scope?.trim() || undefined,
+    };
     default: throw new Error(`unknown auth type: ${f.type}`);
   }
 }
 
-const AUTH_TYPES = ["bearer", "basic", "api_key", "digest"];
+const AUTH_TYPES = ["bearer", "basic", "api_key", "digest", "oauth2"];
 
 const http_auth: KindDef<HttpAuth> = {
   kind: "http_auth",
@@ -177,6 +184,11 @@ const http_auth: KindDef<HttpAuth> = {
     { name: "key", label: "API key", type: "password", required: true, showIf: { field: "type", in: ["api_key"] } },
     { name: "header_name", label: "Header / param name", type: "text", placeholder: "X-API-Key", showIf: { field: "type", in: ["api_key"] } },
     { name: "location", label: "Send in", type: "select", options: ["header", "query", "cookie"], showIf: { field: "type", in: ["api_key"] } },
+    // oauth2 (client credentials)
+    { name: "token_url", label: "Token URL", type: "text", required: true, placeholder: "https://issuer/oauth/token", showIf: { field: "type", in: ["oauth2"] } },
+    { name: "client_id", label: "Client ID", type: "text", required: true, showIf: { field: "type", in: ["oauth2"] } },
+    { name: "client_secret", label: "Client secret", type: "password", required: true, showIf: { field: "type", in: ["oauth2"] } },
+    { name: "scope", label: "Scope", type: "text", placeholder: "read:data", showIf: { field: "type", in: ["oauth2"] } },
   ],
   list: listHttpAuth,
   create: (f) => createHttpAuth({ name: f.name.trim(), config: httpAuthConfig(f) }),

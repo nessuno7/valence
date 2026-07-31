@@ -58,8 +58,19 @@ load_dotenv()  # nothing else loads .env for the test process → do it here so 
 
 HTTPBINGO_URL = "https://httpbingo.org/get"
 HTTPBINGO_PNG_URL = "https://httpbingo.org/image/png"
+HTTPBINGO_BEARER_URL = "https://httpbingo.org/bearer"   # 401 without a Bearer, 200 (echoes it) with any
 OWM_URL = "https://api.openweathermap.org/data/2.5/weather?q=London"
 OWM_API_KEY = os.environ.get("OWM_API_KEY")
+
+# A real OAuth2 client-credentials app's creds. The provider must accept the grant with
+# the credentials in the POST BODY (client_secret_post) and NOT require an audience/
+# resource param — that's all get_access_token sends. Duende's public demo works with no
+# signup: OAUTH2_TOKEN_URL=https://demo.duendesoftware.com/connect/token,
+# OAUTH2_CLIENT_ID=m2m, OAUTH2_CLIENT_SECRET=secret, OAUTH2_SCOPE=api.
+OAUTH2_TOKEN_URL = os.environ.get("OAUTH2_TOKEN_URL")
+OAUTH2_CLIENT_ID = os.environ.get("OAUTH2_CLIENT_ID")
+OAUTH2_CLIENT_SECRET = os.environ.get("OAUTH2_CLIENT_SECRET")
+OAUTH2_SCOPE = os.environ.get("OAUTH2_SCOPE")
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"   # first 8 bytes of every PNG file
 
@@ -83,6 +94,14 @@ skip_if_no_owm_key = pytest.mark.skipif(
 skip_if_png_down = pytest.mark.skipif(
     not _reachable(HTTPBINGO_PNG_URL),
     reason=f"public test API {HTTPBINGO_PNG_URL} unreachable — skipping",
+)
+skip_if_bearer_down = pytest.mark.skipif(
+    not _reachable(HTTPBINGO_BEARER_URL),
+    reason=f"public test API {HTTPBINGO_BEARER_URL} unreachable — skipping",
+)
+skip_if_no_oauth2_creds = pytest.mark.skipif(
+    not (OAUTH2_TOKEN_URL and OAUTH2_CLIENT_ID and OAUTH2_CLIENT_SECRET),
+    reason="OAUTH2_TOKEN_URL/CLIENT_ID/CLIENT_SECRET not set — add a client-credentials app's creds to run this",
 )
 
 
@@ -235,6 +254,46 @@ def test_http_node_injects_api_key_binding_against_openweathermap(http_req_contr
     assert result["ok"] is True, result
     assert result["body"]["name"] == "London", result["body"]
     assert result["body"]["cod"] == 200, result["body"]
+
+
+@skip_if_offline
+@skip_if_bearer_down
+@skip_if_no_oauth2_creds
+def test_http_node_injects_oauth2_bearer_binding(http_req_contract, http_resp_sink):
+    # ── 0. sanity: /bearer truly requires a token — no Authorization ⇒ 401 ──────
+    keyless = httpx.get(HTTPBINGO_BEARER_URL, timeout=10)
+    assert keyless.status_code == 401, (
+        f"expected 401 without a token, got {keyless.status_code}: {keyless.text}"
+    )
+
+    # ── 1. store the client-credentials app as an oauth2 http_auth credential ───
+    # (client_secret encrypted server-side; POST returns 200 with just id/name/type).
+    config = {
+        "type": "oauth2",
+        "token_url": OAUTH2_TOKEN_URL,
+        "client_id": OAUTH2_CLIENT_ID,
+        "client_secret": OAUTH2_CLIENT_SECRET,
+    }
+    if OAUTH2_SCOPE:
+        config["scope"] = OAUTH2_SCOPE
+    auth = _create("/resources/http-auth", {"name": _name("oauth2_app"), "config": config}, expect=200)
+    auth_id = auth["id"]
+
+    # ── 2. trigger emits the request WITHOUT any token — the binding must run the
+    #       client-credentials grant and attach the resulting Bearer ────────────
+    trig_node = _req_trigger(HTTPBINGO_BEARER_URL, http_req_contract)
+    result = _run_connector_graph(
+        trig_node, http_resp_sink,
+        http_bindings={"auth": {"kind": "http_auth", "alias": "auth", "id": auth_id}},
+    )
+
+    # ── 3. 200 + an echoed token ⇒ the resolver fetched a token at run time and set
+    #       Authorization: Bearer. (A 401 here means the token exchange failed —
+    #       likely the provider needs an audience/resource param or HTTP Basic creds.)
+    assert result["status_code"] == 200, result
+    assert result["ok"] is True, result
+    assert result["body"]["authenticated"] is True, result["body"]
+    assert result["body"]["token"], result["body"]   # httpbingo echoes the Bearer it received
 
 
 def _png_binary_pipeline(http_req_contract: str) -> tuple[str, str]:

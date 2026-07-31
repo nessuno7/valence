@@ -16,10 +16,30 @@ this module — which happens transitively inside the Temporal workflow sandbox 
 `nodes/base.py` -> `bindings/__init__.py` — never drags them into that import path.
 See db.py for the full rationale.
 """
+
 from sqlalchemy.orm import Session
 
 from .registry import binding_kind, binding_exists_check
 from ..core.binding import ResourceRef
+
+
+def get_access_token(token_url, client_id, client_secret, scope=None):
+    """Client-credentials grant: exchange client_id/secret for an access token.
+
+    httpx (not requests) is used and imported lazily so this never loads into the
+    Temporal workflow sandbox import path (see module docstring)."""
+    import httpx
+
+    data = {
+        "grant_type": "client_credentials",
+        "client_id": client_id,
+        "client_secret": client_secret,
+    }
+    if scope:
+        data["scope"] = scope
+    resp = httpx.post(token_url, data=data)
+    resp.raise_for_status()
+    return resp.json()["access_token"]
 
 
 def _build_auth(auth_id: str, user_id: str):
@@ -29,7 +49,7 @@ def _build_auth(auth_id: str, user_id: str):
     `Callable[[Request], Request]` (httpx wraps them in FunctionAuth); basic/digest
     use httpx's own schemes.
     """
-    import httpx   # lazy (see module docstring)
+    import httpx  # lazy (see module docstring)
     from app.db.session import SessionLocal
     from app.db.repositories.resources.http_auth import get_http_auth_config
 
@@ -49,12 +69,15 @@ def _build_auth(auth_id: str, user_id: str):
             return httpx.DigestAuth(cfg.username, cfg.password)
         case "bearer":
             token = cfg.token
+
             def apply(request):
                 request.headers["Authorization"] = f"Bearer {token}"
                 return request
+
             return apply
         case "api_key":
             name, key, location = cfg.name, cfg.key, cfg.location
+
             def apply(request):
                 if location == "header":
                     request.headers[name] = key
@@ -67,6 +90,21 @@ def _build_auth(auth_id: str, user_id: str):
                         f"{existing}; {name}={key}" if existing else f"{name}={key}"
                     )
                 return request
+
+            return apply
+        case "oauth2":
+            #  get the token, and authenticate first.
+            token_url, client_id, client_secret = (
+                cfg.token_url,
+                cfg.client_id,
+                cfg.client_secret,
+            )
+            token = get_access_token(token_url, client_id, client_secret, cfg.scope)
+
+            def apply(request):
+                request.headers |= {"Authorization": f"Bearer {token}"}
+                return request
+
             return apply
 
 
@@ -84,4 +122,5 @@ def http_auth_ref_exists(ref: ResourceRef, user_id: str, db: Session) -> bool:
     # Does NOT decrypt (that's the resolver's job at run time). Reuses the store's
     # user-scoped getter.
     from app.db.repositories.resources.http_auth import get_http_auth
+
     return get_http_auth(db, id=ref.id, user_id=user_id) is not None

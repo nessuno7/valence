@@ -22,6 +22,7 @@ from app.workflow_engine.dev.http_schemas import (
     BasicAuth,
     ApiKeyAuth,
     DigestAuth,
+    OAuth2Auth,
 )
 
 USER = "user_dev_001"      # == MOCK_USER_ID
@@ -33,6 +34,8 @@ _AUTHS = [
     (BasicAuth(username="alice", password="pw-secret"),    "pw-secret"),
     (ApiKeyAuth(key="key-secret", name="X-API-Key"),       "key-secret"),
     (DigestAuth(username="bob", password="dg-secret"),     "dg-secret"),
+    (OAuth2Auth(token_url="https://issuer/token", client_id="cid",
+                client_secret="cs-secret"),                "cs-secret"),
 ]
 
 
