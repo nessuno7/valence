@@ -8,7 +8,7 @@ import {
   listDbConnections, createDbConnection, deleteDbConnection,
   listCloudServices, createCloudService, deleteCloudService,
   listLangfuseProjects, createLangfuseProject, deleteLangfuseProject,
-  listHttpAuth, createHttpAuth, deleteHttpAuth,
+  listHttpAuth, createHttpAuth, deleteHttpAuth, authorizeHttpAuth,
 } from "../api/client";
 import type {
   DbConnection, CloudService, LangfuseProject, Dialect,
@@ -46,6 +46,10 @@ export type KindDef<R extends ReadBase> = {
   remove: (id: string) => Promise<void>;
   meta: (r: R) => string;                    // one-line summary (list + picker)
   details: (r: R) => Array<[string, string]>; // rows for the slot popover
+  // Optional: run after a successful create (e.g. kick off an OAuth redirect).
+  onCreated?: (r: R) => void | Promise<void>;
+  // Optional: a per-row action button in the bindings list (e.g. "Log in").
+  rowAction?: (r: R) => { label: string; run: () => void } | null;
 };
 
 const DIALECTS: Dialect[] = ["postgresql", "mysql", "mssql", "sqlite"];
@@ -161,11 +165,25 @@ function httpAuthConfig(f: Form): HttpAuthConfig {
       client_secret: f.client_secret,
       scope: f.scope?.trim() || undefined,
     };
+    case "oauth2_authcode": return {
+      type: "oauth2_authcode",
+      authorization_url: f.authorization_url.trim(),
+      token_url: f.token_url.trim(),
+      client_id: f.client_id.trim(),
+      client_secret: f.client_secret,
+      scope: f.scope?.trim() || undefined,
+    };
     default: throw new Error(`unknown auth type: ${f.type}`);
   }
 }
 
-const AUTH_TYPES = ["bearer", "basic", "api_key", "digest", "oauth2"];
+const AUTH_TYPES = ["bearer", "basic", "api_key", "digest", "oauth2", "oauth2_authcode"];
+
+// oauth2_authcode: fetch the provider URL, then send the browser off to log in.
+async function startHttpLogin(id: string) {
+  const { authorize_url } = await authorizeHttpAuth(id);
+  window.location.assign(authorize_url);
+}
 
 const http_auth: KindDef<HttpAuth> = {
   kind: "http_auth",
@@ -184,17 +202,25 @@ const http_auth: KindDef<HttpAuth> = {
     { name: "key", label: "API key", type: "password", required: true, showIf: { field: "type", in: ["api_key"] } },
     { name: "header_name", label: "Header / param name", type: "text", placeholder: "X-API-Key", showIf: { field: "type", in: ["api_key"] } },
     { name: "location", label: "Send in", type: "select", options: ["header", "query", "cookie"], showIf: { field: "type", in: ["api_key"] } },
-    // oauth2 (client credentials)
-    { name: "token_url", label: "Token URL", type: "text", required: true, placeholder: "https://issuer/oauth/token", showIf: { field: "type", in: ["oauth2"] } },
-    { name: "client_id", label: "Client ID", type: "text", required: true, showIf: { field: "type", in: ["oauth2"] } },
-    { name: "client_secret", label: "Client secret", type: "password", required: true, showIf: { field: "type", in: ["oauth2"] } },
-    { name: "scope", label: "Scope", type: "text", placeholder: "read:data", showIf: { field: "type", in: ["oauth2"] } },
+    // oauth2_authcode (user login) — needs the provider's authorization endpoint too
+    { name: "authorization_url", label: "Authorization URL", type: "text", required: true, placeholder: "https://issuer/oauth/authorize", showIf: { field: "type", in: ["oauth2_authcode"] } },
+    // oauth2 (client credentials) + oauth2_authcode share these
+    { name: "token_url", label: "Token URL", type: "text", required: true, placeholder: "https://issuer/oauth/token", showIf: { field: "type", in: ["oauth2", "oauth2_authcode"] } },
+    { name: "client_id", label: "Client ID", type: "text", required: true, showIf: { field: "type", in: ["oauth2", "oauth2_authcode"] } },
+    { name: "client_secret", label: "Client secret", type: "password", required: true, showIf: { field: "type", in: ["oauth2", "oauth2_authcode"] } },
+    { name: "scope", label: "Scope", type: "text", placeholder: "read:data", showIf: { field: "type", in: ["oauth2", "oauth2_authcode"] } },
   ],
   list: listHttpAuth,
   create: (f) => createHttpAuth({ name: f.name.trim(), config: httpAuthConfig(f) }),
   remove: deleteHttpAuth,
-  meta: (r) => `http · ${r.type}`,
-  details: (r) => [["type", r.type]],
+  meta: (r) => `http · ${r.type}${r.type === "oauth2_authcode" ? ` (${r.status ?? "needs_login"})` : ""}`,
+  details: (r) => [["type", r.type], ...(r.type === "oauth2_authcode" ? [["status", r.status ?? "needs_login"] as [string, string]] : [])],
+  // After creating a login binding, immediately send the user to the provider.
+  onCreated: (r) => { if (r.type === "oauth2_authcode") return startHttpLogin(r.id); },
+  // Let the user (re)start the login from the list.
+  rowAction: (r) => r.type === "oauth2_authcode"
+    ? { label: r.status === "connected" ? "Reconnect" : "Log in", run: () => void startHttpLogin(r.id) }
+    : null,
 };
 
 // The registry. Key order here is the order kinds appear in the "New binding" picker.

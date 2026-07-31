@@ -19,11 +19,17 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from app.workflow_engine.bindings.http_auth import get_access_token
+from app.workflow_engine.bindings.http_auth import (
+    get_access_token,
+    refresh_access_token,
+    _oauth_token_state,
+)
+from app.workflow_engine.dev.http_schemas import OAuth2LoginAuth
 
 _CLIENT_ID = "cid"
 _CLIENT_SECRET = "cs-secret"
 _TOKEN = "tok-abc123"
+_REFRESHED = "tok-refreshed"
 
 
 class _TokenHandler(BaseHTTPRequestHandler):
@@ -35,13 +41,17 @@ class _TokenHandler(BaseHTTPRequestHandler):
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
         self.server.last_form = form
 
-        valid = (
+        cc = (
             form.get("grant_type") == "client_credentials"
             and form.get("client_id") == _CLIENT_ID
             and form.get("client_secret") == _CLIENT_SECRET
         )
-        if valid:
+        refresh = form.get("grant_type") == "refresh_token" and form.get("refresh_token")
+        if cc:
             self._json(200, {"access_token": _TOKEN, "token_type": "Bearer", "expires_in": 3600})
+        elif refresh:
+            self._json(200, {"access_token": _REFRESHED, "refresh_token": "rt-rotated",
+                             "token_type": "Bearer", "expires_in": 3600})
         else:
             self._json(401, {"error": "invalid_client"})
 
@@ -87,3 +97,50 @@ def test_get_access_token_omits_scope_when_unset(token_server):
 
     assert token == _TOKEN
     assert "scope" not in server.last_form    # no scope sent when the caller passes none
+
+
+# ── oauth2_authcode (user-login) resolver pieces ─────────────────────────────
+
+def test_refresh_access_token_runs_refresh_grant(token_server):
+    server, token_url = token_server
+    data = refresh_access_token(token_url, _CLIENT_ID, _CLIENT_SECRET, "rt-old")
+
+    assert data["access_token"] == _REFRESHED           # new token pulled from the response
+    assert data["refresh_token"] == "rt-rotated"        # provider rotated the refresh token
+    assert server.last_form == {                        # a spec-shaped refresh_token POST
+        "grant_type": "refresh_token",
+        "refresh_token": "rt-old",
+        "client_id": _CLIENT_ID,
+        "client_secret": _CLIENT_SECRET,
+    }
+
+
+def _login_cfg(**over):
+    base = dict(authorization_url="https://issuer/authorize", token_url="https://issuer/token",
+                client_id="cid", client_secret="cs")
+    return OAuth2LoginAuth(**{**base, **over})
+
+
+def test_oauth_token_state_valid_when_unexpired():
+    cfg = _login_cfg(access_token="at", expires_at=1000.0)
+    assert _oauth_token_state(cfg, now=900.0) == "valid"          # 100s left, past the skew
+
+
+def test_oauth_token_state_valid_when_no_expiry():
+    cfg = _login_cfg(access_token="at", expires_at=None)
+    assert _oauth_token_state(cfg, now=10_000.0) == "valid"       # None ⇒ never expires
+
+
+def test_oauth_token_state_refresh_when_expired_within_skew():
+    cfg = _login_cfg(access_token="at", refresh_token="rt", expires_at=1000.0)
+    assert _oauth_token_state(cfg, now=970.0) == "refresh"        # 30s left < 60s skew
+
+
+def test_oauth_token_state_relogin_when_expired_and_no_refresh():
+    cfg = _login_cfg(access_token="at", refresh_token=None, expires_at=100.0)
+    assert _oauth_token_state(cfg, now=1000.0) == "relogin"
+
+
+def test_oauth_token_state_relogin_when_never_logged_in():
+    cfg = _login_cfg()   # no tokens at all
+    assert _oauth_token_state(cfg, now=1000.0) == "relogin"

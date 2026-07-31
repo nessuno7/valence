@@ -328,6 +328,12 @@ export async function deleteHttpAuth(id: string): Promise<void> {
   await http.delete(`/resources/http-auth/${id}`);
 }
 
+// Start the oauth2_authcode login: returns the provider URL to send the browser to.
+export async function authorizeHttpAuth(id: string): Promise<{ authorize_url: string }> {
+  const r = await http.get<{ authorize_url: string }>(`/resources/http-auth/${id}/authorize`);
+  return r.data;
+}
+
 export async function listGraphDefaults(): Promise<GraphDefaultBinding[]> {
   const r = await http.get<GraphDefaultBinding[]>("/resources/graph-defaults");
   return r.data;

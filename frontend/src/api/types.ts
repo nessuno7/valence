@@ -91,19 +91,24 @@ export type LangfuseProject = {
 // kind "http_auth". A discriminated union on `type`; the secret field (token /
 // password / key) is sent plaintext once, encrypted server-side, never returned.
 // Mirrors AuthConfig in app/workflow_engine/dev/http_schemas.py.
-export type HttpAuthType = "bearer" | "basic" | "api_key" | "digest" | "oauth2";
+export type HttpAuthType = "bearer" | "basic" | "api_key" | "digest" | "oauth2" | "oauth2_authcode";
 
 export type HttpAuthConfig =
   | { type: "bearer"; token: string }
   | { type: "basic"; username: string; password: string }
   | { type: "api_key"; key: string; name: string; location: "header" | "query" | "cookie" }
   | { type: "digest"; username: string; password: string }
-  | { type: "oauth2"; token_url: string; client_id: string; client_secret: string; scope?: string };
+  | { type: "oauth2"; token_url: string; client_id: string; client_secret: string; scope?: string }
+  // oauth2_authcode: only the static app config is sent on create; the tokens are
+  // filled server-side after the browser login redirect.
+  | { type: "oauth2_authcode"; authorization_url: string; token_url: string;
+      client_id: string; client_secret: string; scope?: string };
 
 export type HttpAuthCreate = { name: string; config: HttpAuthConfig };
 
 // What GET/POST return — mirrors HttpAuthRead. No secret; `type` is denormalised.
-export type HttpAuth = { id: string; name: string; type: HttpAuthType };
+// `status` is set only for oauth2_authcode: "connected" | "needs_login".
+export type HttpAuth = { id: string; name: string; type: HttpAuthType; status?: string | null };
 
 // A platform graph-level default binding (from GRAPH_DEFAULT_BINDINGS). The frontend
 // renders one graph-level picker per entry; `kind` selects which saved bindings apply.

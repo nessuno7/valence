@@ -14,15 +14,29 @@ export default function BindingsMenu() {
   const create = useBindingsStore((s) => s.create);
   const remove = useBindingsStore((s) => s.remove);
 
+  const openMenu = useBindingsStore((s) => s.openMenu);
+
   const [step, setStep] = useState<Step>({ view: "list" });
   const [form, setForm] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Load the connection list the first time the menu opens.
   useEffect(() => {
     if (menuOpen && !loaded) void load();
   }, [menuOpen, loaded, load]);
+
+  // The oauth2_authcode callback bounces the browser back here with a result flag.
+  // Surface it, refresh the list (tokens/status changed), and drop the query params.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (!p.has("binding_connected") && !p.has("binding_error")) return;
+    setNotice(p.has("binding_error") ? `Login failed: ${p.get("binding_error")}` : "Binding connected.");
+    window.history.replaceState({}, "", window.location.pathname);
+    void load();
+    openMenu();
+  }, [load, openMenu]);
 
   // Reset to the list view each time the menu is (re)opened.
   useEffect(() => {
@@ -64,8 +78,13 @@ export default function BindingsMenu() {
     // The kind's registry entry builds the typed payload from the form strings.
     const saved = await create(kind, form);
     setSaving(false);
-    if (saved) setStep({ view: "list" });
-    else setFormError(useBindingsStore.getState().error ?? "Failed to save");
+    if (saved) {
+      // A kind may hook create (e.g. oauth2_authcode redirects the browser to log in).
+      await BINDING_KINDS[kind].onCreated?.(saved as never);
+      setStep({ view: "list" });
+    } else {
+      setFormError(useBindingsStore.getState().error ?? "Failed to save");
+    }
   };
 
   return (
@@ -77,6 +96,7 @@ export default function BindingsMenu() {
         </header>
 
         {error && step.view === "list" && <div className="bindings-error">{error}</div>}
+        {notice && step.view === "list" && <div className="bindings-notice">{notice}</div>}
 
         {step.view === "list" && (
           <div className="bindings-body">
@@ -100,6 +120,14 @@ export default function BindingsMenu() {
                         {kindDef(c.kind)?.meta(c as never)}
                       </span>
                     </div>
+                    {(() => {
+                      const action = kindDef(c.kind)?.rowAction?.(c as never);
+                      return action ? (
+                        <button type="button" className="bindings-action" onClick={action.run}>
+                          {action.label}
+                        </button>
+                      ) : null;
+                    })()}
                     <button
                       type="button"
                       className="bindings-del"

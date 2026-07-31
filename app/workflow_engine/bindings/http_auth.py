@@ -42,6 +42,50 @@ def get_access_token(token_url, client_id, client_secret, scope=None):
     return resp.json()["access_token"]
 
 
+def refresh_access_token(token_url, client_id, client_secret, refresh_token):
+    """Refresh-token grant: swap a refresh token for a fresh access token. Returns the
+    whole token response (the provider may or may not rotate the refresh_token and may
+    or may not send expires_in). Lazy httpx import, same rationale as get_access_token."""
+    import httpx
+
+    resp = httpx.post(token_url, data={
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": client_id,
+        "client_secret": client_secret,
+    })
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _oauth_token_state(cfg, now: float, skew: float = 60) -> str:
+    """Pure decision for the oauth2_authcode branch (DB/network-free, so it's unit
+    testable): 'valid' → use the stored access token; 'refresh' → swap the refresh
+    token for a new one; 'relogin' → fail the node, the user must log in again. A token
+    expiring within `skew` seconds is treated as already expired."""
+    if cfg.access_token and (cfg.expires_at is None or cfg.expires_at - skew > now):
+        return "valid"
+    if cfg.refresh_token:
+        return "refresh"
+    return "relogin"
+
+
+def _relogin_error(auth_id: str, user_id: str):
+    """Non-retryable failure telling the user to run the login flow again. Looks up the
+    binding's alias for a friendly message."""
+    from temporalio.exceptions import ApplicationError
+    from app.db.session import SessionLocal
+    from app.db.repositories.resources.http_auth import get_http_auth
+
+    with SessionLocal() as db:
+        row = get_http_auth(db, id=auth_id, user_id=user_id)
+        name = row.name if row else auth_id
+    return ApplicationError(
+        f"HTTP auth '{name}' login has expired — open the binding and log in again.",
+        non_retryable=True,
+    )
+
+
 def _build_auth(auth_id: str, user_id: str):
     """Decrypt the stored config and build the matching `httpx.Auth`.
 
@@ -102,7 +146,43 @@ def _build_auth(auth_id: str, user_id: str):
             token = get_access_token(token_url, client_id, client_secret, cfg.scope)
 
             def apply(request):
-                request.headers |= {"Authorization": f"Bearer {token}"}
+                request.headers["Authorization"] = f"Bearer {token}"
+                return request
+
+            return apply
+        case "oauth2_authcode":
+            # User-login flow: prefer a still-valid access token; else refresh (and
+            # persist the new tokens); else fail the node telling the user to re-login.
+            import time
+
+            state = _oauth_token_state(cfg, time.time())
+            if state == "valid":
+                token = cfg.access_token
+            elif state == "refresh":
+                try:
+                    data = refresh_access_token(
+                        cfg.token_url, cfg.client_id, cfg.client_secret, cfg.refresh_token
+                    )
+                except Exception as e:
+                    raise _relogin_error(auth_id, user_id) from e
+                token = data["access_token"]
+                expires_in = data.get("expires_in")
+                # Persist the refreshed tokens so the next run doesn't refresh again.
+                # Concurrency: two runs may both refresh; last write wins. Acceptable v1.
+                from app.db.session import SessionLocal
+                from app.db.repositories.resources.http_auth import save_oauth_tokens
+                with SessionLocal() as db:
+                    save_oauth_tokens(
+                        db, id=auth_id, user_id=user_id,
+                        access_token=token,
+                        refresh_token=data.get("refresh_token", cfg.refresh_token),
+                        expires_at=time.time() + expires_in if expires_in else None,
+                    )
+            else:
+                raise _relogin_error(auth_id, user_id)
+
+            def apply(request):
+                request.headers["Authorization"] = f"Bearer {token}"
                 return request
 
             return apply

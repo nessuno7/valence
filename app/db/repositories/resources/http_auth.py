@@ -27,8 +27,13 @@ def save_http_auth(
     name: str,
     config: AuthConfig,          # plaintext secret in; encrypted before it touches the row
 ) -> HttpRequestAuth:
-    field = SECRET_FIELD[config.type]
-    stored = config.model_copy(update={field: encrypt(getattr(config, field))})
+    # Encrypt every secret field this type declares, skipping any that are None
+    # (oauth2_authcode's tokens are absent until the user completes the login).
+    stored = config.model_copy(update={
+        f: encrypt(getattr(config, f))
+        for f in SECRET_FIELD[config.type]
+        if getattr(config, f) is not None
+    })
     row = HttpRequestAuth(
         id=str(uuid.uuid4()),
         user_id=user_id,
@@ -71,5 +76,55 @@ def get_http_auth_config(db: Session, *, id: str, user_id: str) -> AuthConfig | 
     if row is None:
         return None
     cfg = row.configs
-    field = SECRET_FIELD[cfg.type]
-    return cfg.model_copy(update={field: decrypt(getattr(cfg, field))})
+    return cfg.model_copy(update={
+        f: decrypt(getattr(cfg, f))
+        for f in SECRET_FIELD[cfg.type]
+        if getattr(cfg, f) is not None
+    })
+
+
+def set_pending_login(
+    db: Session, *, id: str, user_id: str, state: str, code_verifier: str
+) -> HttpRequestAuth | None:
+    """Stash the in-flight PKCE verifier + CSRF state on an oauth2_authcode row before
+    redirecting the user to the provider. Reassigns `configs` (not an in-place mutation)
+    so SQLAlchemy actually emits the UPDATE — the column is a Pydantic model whose
+    attribute writes the ORM can't see."""
+    row = get_http_auth(db, id=id, user_id=user_id)
+    if row is None:
+        return None
+    row.configs = row.configs.model_copy(update={"state": state, "code_verifier": code_verifier})
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_http_auth_by_state(db: Session, *, state: str) -> HttpRequestAuth | None:
+    """Find the oauth2_authcode row awaiting `state`. The OAuth callback arrives with no
+    user context, so the (random, unique) state is the only correlator. Scanned in
+    Python because the state lives inside the JSON blob."""
+    rows = db.execute(
+        select(HttpRequestAuth).filter_by(type="oauth2_authcode")
+    ).scalars().all()
+    return next((r for r in rows if r.configs.state == state), None)
+
+
+def save_oauth_tokens(
+    db: Session, *, id: str, user_id: str,
+    access_token: str, refresh_token: str | None, expires_at: float | None,
+) -> HttpRequestAuth | None:
+    """Persist tokens from the callback / a refresh and clear the in-flight login state.
+    Encrypts the tokens at rest and reassigns `configs` (see set_pending_login)."""
+    row = get_http_auth(db, id=id, user_id=user_id)
+    if row is None:
+        return None
+    row.configs = row.configs.model_copy(update={
+        "access_token": encrypt(access_token),
+        "refresh_token": encrypt(refresh_token) if refresh_token is not None else None,
+        "expires_at": expires_at,
+        "state": None,
+        "code_verifier": None,
+    })
+    db.commit()
+    db.refresh(row)
+    return row
