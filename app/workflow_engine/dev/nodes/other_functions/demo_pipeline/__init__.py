@@ -1,6 +1,6 @@
 """Vendored business-name grouping (entity resolution) library.
 
-Self-contained copy of the `grouping` package -- ai-pipeline depends on nothing
+Self-contained copy of the `grouping` package -- valence depends on nothing
 external for this. Import lazily INSIDE a node's execute() (it pulls in polars /
 rapidfuzz, which must not load in the Temporal workflow sandbox).
 

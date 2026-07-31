@@ -20,7 +20,7 @@ RUN pip install --upgrade pip \
 # ──────────────────────────────────────────────
 FROM python:3.11-slim AS runtime
 
-LABEL org.opencontainers.image.title="ai-pipeline"
+LABEL org.opencontainers.image.title="valence"
 LABEL org.opencontainers.image.description="FastAPI + Temporal POC — SQLite only"
 
 # Runtime lib for pyodbc (mssql bindings). The actual ODBC *driver* (e.g.

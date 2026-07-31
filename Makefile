@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════
-#  AI-Pipeline — Makefile
+#  Valence — Makefile
 #  Stack: FastAPI · Temporal (SQLite dev-server) · SQLAlchemy/SQLite
 # ═══════════════════════════════════════════════════════════════════
 
@@ -15,7 +15,7 @@ PYTHON         := python3
 APP_MODULE     := app.main:app
 SQLITE_DB      := data/workflows.db
 WORKER_SVC		:= worker
-APP_CONTAINER  := ai-pipeline-app   # container_name from docker-compose.yml
+APP_CONTAINER  := valence-app   # container_name from docker-compose.yml
 # code-execution sandbox image (built by `sandbox-build`). Keep the value flush with
 # no trailing spaces: Make keeps whitespace before an inline `#`, and it's exported
 # into the env docker-compose passes to the worker, so a stray space taints the image
@@ -27,7 +27,7 @@ SANDBOX_IMAGE ?= sandbox-runner:latest
 # and data, on the compose network so the worker/app reach them by hostname.
 # `start-test-db` seeds both and registers each as a `db` binding — exercising the
 # per-node binding chain across more than one dialect (postgresql + mysql).
-TEST_DB_NETWORK      := ai-pipeline_default   # fallback if the app container isn't up to sniff it
+TEST_DB_NETWORK      := valence_default   # fallback if the app container isn't up to sniff it
 
 # DB 1 — Postgres, `sales` table (product, amount).
 TEST_DB_NAME         := sales-db

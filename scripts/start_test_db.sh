@@ -10,8 +10,8 @@ set -e
 # bash can't source.
 if [ -f .env ]; then set -a; . <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env); set +a; fi
 
-APP_CONTAINER="${APP_CONTAINER:-ai-pipeline-app}"
-TEST_DB_NETWORK="${TEST_DB_NETWORK:-ai-pipeline_default}"
+APP_CONTAINER="${APP_CONTAINER:-valence-app}"
+TEST_DB_NETWORK="${TEST_DB_NETWORK:-valence_default}"
 APP_PORT="${APP_PORT:-8000}"
 PYTHON="${PYTHON:-python3}"
 

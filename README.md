@@ -11,7 +11,7 @@ Valence is a visual workflow engine — build typed, node-based data pipelines o
 **Prerequisites:** Docker + Docker Compose, Node 18+ (frontend), and Python 3.11 (only for running tests locally).
 
 ```bash
-git clone <repo-url> && cd ai-pipeline
+git clone <repo-url> && cd valence
 
 # 1. Create your env file from the template
 cp .env.example .env

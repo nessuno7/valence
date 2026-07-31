@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────
-#  AI-Pipeline – local development stack  (SQLite only)
+#  Valence – local development stack  (SQLite only)
 #
 #  Services:
 #    temporal   → Temporal dev-server (SQLite backend)
@@ -14,7 +14,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.temporal
-    container_name: ai-pipeline-temporal
+    container_name: valence-temporal
     restart: unless-stopped
     environment:
       # Consumed by the Dockerfile.temporal CMD so the server listens on the
@@ -45,7 +45,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: worker            # runtime + docker CLI, so code nodes can spawn the sandbox
-    container_name: ai-pipeline-worker
+    container_name: valence-worker
     restart: unless-stopped
     depends_on:
       temporal:
@@ -74,7 +74,7 @@ services:
       # Job scratch dir. It is bind-mounted at the SAME absolute path on host and in
       # this container (see volumes), so the `-v <job>:/sandbox/input` mounts the
       # sandbox uses resolve correctly on the host daemon. Keep the two in sync.
-      SANDBOX_JOBS_DIR: ${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}
+      SANDBOX_JOBS_DIR: ${SANDBOX_JOBS_DIR:-/var/tmp/valence-sandbox}
     # Auto-reload on source edits via watchfiles (same lib uvicorn --reload uses):
     # restarts the worker whenever a .py file under /app/app changes.
     command: ["watchfiles", "--filter", "python",
@@ -86,7 +86,7 @@ services:
       # Same path both sides → job dirs the worker writes are visible to the daemon
       # at the identical path the `docker run -v` mounts reference. Docker creates the
       # host dir on first use. Works on a bare host and inside compose alike.
-      - ${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}:${SANDBOX_JOBS_DIR:-/var/tmp/ai-pipeline-sandbox}
+      - ${SANDBOX_JOBS_DIR:-/var/tmp/valence-sandbox}:${SANDBOX_JOBS_DIR:-/var/tmp/valence-sandbox}
 
   # ── FastAPI application + Temporal workers ─────────────────────
   app:
@@ -94,7 +94,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: runtime
-    container_name: ai-pipeline-app
+    container_name: valence-app
     restart: unless-stopped
     depends_on:
       temporal:
@@ -133,7 +133,7 @@ services:
   #  MinIO share one source of truth.
   minio:
     image: minio/minio:latest
-    container_name: ai-pipeline-minio
+    container_name: valence-minio
     restart: unless-stopped
     command: server /data --address ":${MINIO_PORT}" --console-address ":${MINIO_CONSOLE_PORT}"
     environment:
@@ -171,7 +171,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: ai-pipeline-frontend
+    container_name: valence-frontend
     restart: unless-stopped
     depends_on:
       - app

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the RAM and wall-time a workflow run costs the Temporal worker.
 
-The engine executes nodes inside the `ai-pipeline-worker` container, NOT in this
+The engine executes nodes inside the `valence-worker` container, NOT in this
 process — so we drive the run over the HTTP API exactly like the frontend does
 (POST /runs, poll status) and read the worker's cgroup-v2 memory counters around
 each run.
@@ -41,7 +41,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-WORKER = "ai-pipeline-worker"
+WORKER = "valence-worker"
 SANDBOX_PREFIX = "sandbox-"          # run_sandbox names containers f"sandbox-{uuid}"
 CUR = "/sys/fs/cgroup/memory.current"
 PEAK = "/sys/fs/cgroup/memory.peak"
