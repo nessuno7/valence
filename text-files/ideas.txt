@@ -137,7 +137,10 @@ caso reale:
 30- user should be able to decide between optional and necessary node bindings
 
 31- dowbnlaod the grapgh json format and run on different machine
-
+    - possible but oly if no user-bindigns are used
+    - issue with fileBindigns
+    NOTE: very narrow use case so keep for later
+    
 32- update UI wit impeccable skills (improve)
 
 
