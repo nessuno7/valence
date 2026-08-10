@@ -4,7 +4,9 @@ Valence is a visual workflow engine — build typed, node-based data pipelines o
 
 ## Demo
 
-> **TODO:** add a screenshot / GIF of the canvas building and running a pipeline.
+![The Valence graph builder: a typed pipeline of trigger, processor, merger, gate and
+sink nodes wired on the canvas, with the run panel reporting a completed
+workflow](docs/images/valence-image.png)
 
 ## Installation
 
