@@ -1,3 +1,4 @@
+import os
 import uuid
 import httpx
 import pytest
@@ -41,8 +42,14 @@ def _reap_ephemeral_rows():
     """At the END of the whole session, delete every ephemeral row the run left behind,
     keeping only the reusable `shared_*` catalog. Graphs are all disposable run artifacts
     (deleted wholesale); schemas/contracts/nodes are deleted unless stably named. Runs
-    only against the live stack — a no-op when the app is unreachable (unit-only runs)."""
+    only against the live stack — a no-op when the app is unreachable (unit-only runs).
+
+    Set KEEP_TEST_ROWS=1 to skip the whole teardown and leave the run's graphs (and every
+    other row it created) in the DB for inspection — `make test KEEP_TEST_ROWS=1`. The
+    next run's DB reset clears them, so nothing accumulates across runs."""
     yield
+    if os.getenv("KEEP_TEST_ROWS"):
+        return
     if not live.app_reachable():
         return
     with httpx.Client(base_url=live.BASE_URL, timeout=30.0, follow_redirects=True) as client:

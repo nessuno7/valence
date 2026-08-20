@@ -62,7 +62,7 @@ VENV_STAMP     := $(VENV)/.installed   # touched after every successful install
         dev \
         db-shell db-reset \
         start-test-db terminate-test-db seed-all terminate-all \
-        test test-sandbox test-cov worker-stats lint format typecheck \
+        test test-ls test-sandbox test-cov worker-stats lint format typecheck \
         venv venv-install venv-test venv-test-ls venv-test-cov venv-run venv-worker venv-shell venv-clean \
         clean clean-volumes prune \
         open-ui open-api \
@@ -223,8 +223,61 @@ terminate-all: terminate-test-db ## Inverse of seed-all: remove demo DBs + db bi
 #  TESTS & CODE QUALITY
 # ══════════════════════════════════════════════════════════════════
 
-test:   ## Run the test suite with pytest
-	$(COMPOSE) exec $(APP_SERVICE) pytest tests/ -v
+# List of test files, auto-picked up from tests/test_*.py so new files just work.
+TEST_FILES := $(sort $(wildcard tests/test_*.py))
+
+# Let `test` / `venv-test` take one or more test file names (e.g. `test test_user_map_pipeline`)
+# without Make treating them as unknown targets: register the extra goals as no-op rules.
+ifneq (,$(filter $(firstword $(MAKECMDGOALS)),test venv-test))
+  TEST_ARG := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  ifneq ($(TEST_ARG),)
+    $(eval $(TEST_ARG):;@:)
+  endif
+endif
+
+# Canned recipe: wipe the run artefacts (graphs, schemas, contracts, nodes…) BEFORE a run,
+# keeping the seeded bindings. Both test entry points start from the same clean slate, and
+# whatever a run leaves behind stays inspectable until the next run.
+define reset_app_db
+@echo "→ resetting app DB before tests (wipes graphs, schemas, contracts… but KEEPS seeded bindings)"
+@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database(preserve=('database_connections', 'cloud_service', 'langfuse_project'))"
+endef
+
+# Canned recipe: resolve $(TEST_ARG) into `$sel`, the list of test files to run, then hand
+# it to the pytest runner passed as $(1) — used as `$(call run_selected_tests,<pytest cmd>)`.
+# Two Make gotchas the body works around: a line starting with `else`/`endif` is parsed as a
+# Make conditional even inside a define (so the shell `if` has no else branch), and the last
+# body line must NOT end in a backslash or it swallows the `endef`.
+define run_selected_tests
+@files="$(TEST_FILES)"; \
+args="$(strip $(TEST_ARG))"; \
+sel="$$files"; \
+if [ -n "$$args" ]; then \
+  sel=""; \
+  for a in $$args; do \
+    a=$${a##*/}; a=$${a%.py}; \
+    match=""; \
+    for f in $$files; do \
+      b=$${f##*/}; b=$${b%.py}; \
+      if [ "$$b" = "$$a" ]; then match="$$f"; break; fi; \
+    done; \
+    [ -n "$$match" ] || { echo "No test file matches '$$a' (see: make test-ls)"; exit 1; }; \
+    sel="$$sel $$match"; \
+  done; \
+fi; \
+echo "→ running:$$sel"; \
+$(1) $$sel -v
+endef
+
+test-ls: ## List the available test files (names usable with `test <name>` / `venv-test <name>`)
+	@for f in $(TEST_FILES); do b=$${f##*/}; printf "  %s\n" "$${b%.py}"; done
+
+# KEEP_TEST_ROWS=1 tells tests/conftest.py to skip its end-of-session cleanup, leaving the
+# run's graphs/nodes/contracts in the DB to inspect (`make test KEEP_TEST_ROWS=1`). It has to
+# be forwarded with `exec -e`: docker compose does not pass the host environment through.
+test:   ## Run pytest in the app container. Args: none=all, or one or more test file names (e.g. `test test_user_map_pipeline`)
+	$(reset_app_db)
+	$(call run_selected_tests,$(COMPOSE) exec -T -e KEEP_TEST_ROWS=$(KEEP_TEST_ROWS) $(APP_SERVICE) pytest)
 
 test-sandbox: ## Run the sandbox tests INSIDE the worker (only place the sandbox actually runs)
 	$(COMPOSE) exec $(WORKER_SVC) pytest tests/test_sandbox.py -v
@@ -266,43 +319,11 @@ venv-install: $(VENV_PYTHON)  ## Install all requirements into .venv
 	$(VENV_PIP) install -r requirements.txt
 	@echo "Dependencies installed. Activate with:  source $(VENV)/bin/activate"
 
-# List of test files, auto-picked up from tests/test_*.py so new files just work.
-VENV_TESTS := $(sort $(wildcard tests/test_*.py))
+venv-test-ls: test-ls ## Alias of `test-ls` — list the available test files
 
-# Let `venv-test` take one or more test file names (e.g. `venv-test test_user_map_pipeline`)
-# without Make treating them as unknown targets: register the extra goals as no-op rules.
-ifeq (venv-test,$(firstword $(MAKECMDGOALS)))
-  VENV_TEST_ARG := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
-  ifneq ($(VENV_TEST_ARG),)
-    $(eval $(VENV_TEST_ARG):;@:)
-  endif
-endif
-
-venv-test-ls: ## List the available test files (names usable with `venv-test <name>`)
-	@for f in $(VENV_TESTS); do b=$${f##*/}; printf "  %s\n" "$${b%.py}"; done
-
-venv-test: ## Run pytest inside .venv. Args: none=all, or one or more test file names (e.g. `venv-test test_user_map_pipeline`)
-	@echo "→ resetting app DB before tests (wipes graphs, schemas, contracts… but KEEPS seeded bindings)"
-	@$(COMPOSE) exec -T $(APP_SERVICE) python3 -c "from app.db import reset_database; reset_database(preserve=('database_connections', 'cloud_service', 'langfuse_project'))"
-	@files="$(VENV_TESTS)"; \
-	args="$(strip $(VENV_TEST_ARG))"; \
-	if [ -z "$$args" ]; then \
-	  sel="$$files"; \
-	else \
-	  sel=""; \
-	  for a in $$args; do \
-	    a=$${a##*/}; a=$${a%.py}; \
-	    match=""; \
-	    for f in $$files; do \
-	      b=$${f##*/}; b=$${b%.py}; \
-	      if [ "$$b" = "$$a" ]; then match="$$f"; break; fi; \
-	    done; \
-	    [ -n "$$match" ] || { echo "No test file matches '$$a' (see: make venv-test-ls)"; exit 1; }; \
-	    sel="$$sel $$match"; \
-	  done; \
-	fi; \
-	echo "→ running:$$sel"; \
-	$(VENV_PYTEST) $$sel -v
+venv-test: venv-install ## Run pytest inside .venv. Args: none=all, or one or more test file names (e.g. `venv-test test_user_map_pipeline`)
+	$(reset_app_db)
+	$(call run_selected_tests,$(VENV_PYTEST))
 
 venv-test-cov: venv-install  ## Run pytest + coverage report inside .venv
 	$(VENV_PYTEST) tests/ -v \
