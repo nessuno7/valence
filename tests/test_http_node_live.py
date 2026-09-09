@@ -37,9 +37,13 @@ Drives the real stack exactly like a client (POST /schemas → /contracts → /n
 skips if the app (or a given target) isn't reachable. Created rows are left in the dev DB
 (uuid-unique names so reruns never collide), matching tests/test_node_creation.py.
 """
+import json
 import os
+import pathlib
 import re
+import threading
 import uuid
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
 import pytest
@@ -294,6 +298,88 @@ def test_http_node_injects_oauth2_bearer_binding(http_req_contract, http_resp_si
     assert result["ok"] is True, result
     assert result["body"]["authenticated"] is True, result["body"]
     assert result["body"]["token"], result["body"]   # httpbingo echoes the Bearer it received
+
+
+class _CountingTokenHandler(BaseHTTPRequestHandler):
+    """Same RFC 6749 §4.4 token endpoint shape as test_http_oauth2.py's _TokenHandler,
+    but counts requests instead of just recording the last one -- the counter is what
+    proves the worker's token cache (get_cached_access_token, http_auth.py) is hit
+    instead of the grant running again."""
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(length)   # drain the body; the grant fields aren't asserted here
+        with self.server.lock:
+            self.server.request_count += 1
+        body = json.dumps({
+            "access_token": "cache-test-token", "token_type": "Bearer", "expires_in": 3600,
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass  # keep the test run quiet
+
+
+@pytest.fixture
+def counting_token_server():
+    """A real local token endpoint the WORKER container/process must be able to reach.
+
+    Host picked per the two supported dev topologies (see README): fully dockerized
+    (`make up` + `make test`) runs this test process inside the `app` container, on the
+    same compose network as `worker` -- reachable at the service name `app`. Fully local
+    (`make venv-worker` + `make venv-test`) runs both on the bare host -- reachable at
+    127.0.0.1. A mixed topology (dockerized worker, host-run tests) isn't a documented
+    flow and isn't handled here.
+    """
+    server = HTTPServer(("0.0.0.0", 0), _CountingTokenHandler)
+    server.request_count = 0
+    server.lock = threading.Lock()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = "app" if pathlib.Path("/.dockerenv").exists() else "127.0.0.1"
+    yield server, f"http://{host}:{server.server_address[1]}/token"
+    server.shutdown()
+    server.server_close()
+
+
+@skip_if_offline
+@skip_if_bearer_down
+def test_oauth2_token_is_cached_across_http_node_runs(http_req_contract, http_resp_sink, counting_token_server):
+    """Two SEPARATE graph runs sharing one oauth2 auth binding must post to the token
+    endpoint ONCE, not twice -- proving get_cached_access_token (http_auth.py) reuses
+    the cached token across runs instead of re-running the client-credentials grant on
+    every HTTP node execution.
+
+    Needs no real IdP creds (unlike test_http_node_injects_oauth2_bearer_binding): the
+    token endpoint is a local server we control and can count requests against.
+    """
+    server, token_url = counting_token_server
+
+    auth = _create("/resources/http-auth", {
+        "name": _name("cache_oauth2_app"),
+        "config": {"type": "oauth2", "token_url": token_url, "client_id": "cid", "client_secret": "secret"},
+    }, expect=200)
+    bindings = {"auth": {"kind": "http_auth", "alias": "auth", "id": auth["id"]}}
+
+    trig_node = _req_trigger(HTTPBINGO_BEARER_URL, http_req_contract)
+
+    result1 = _run_connector_graph(trig_node, http_resp_sink, http_bindings=bindings)
+    assert result1["status_code"] == 200, result1
+    assert result1["body"]["authenticated"] is True, result1["body"]
+    assert server.request_count == 1, "first run should fetch a token from the IdP"
+
+    result2 = _run_connector_graph(trig_node, http_resp_sink, http_bindings=bindings)
+    assert result2["status_code"] == 200, result2
+    assert result2["body"]["authenticated"] is True, result2["body"]
+    assert server.request_count == 1, (
+        "second run hit the token endpoint again -- get_cached_access_token should have "
+        "served the cached token for this auth_id instead of re-running the grant"
+    )
+    # Cached ⇒ both runs authenticated with the exact same bearer token.
+    assert result1["body"]["token"] == result2["body"]["token"]
 
 
 def _png_binary_pipeline(http_req_contract: str) -> tuple[str, str]:

@@ -5,26 +5,43 @@ Turns a `ResourceRef` (which carries only a credential-row `id`) into a live
 concrete auth scheme meet — everything upstream (GraphDef, Temporal event history)
 carries only the `id`. `get_http_auth_config` is the only read path that decrypts.
 
-Unlike db.py / cloud_store.py, there is **no cache** here: an httpx.Auth is cheap
-to build, and `httpx.DigestAuth` is *stateful* across the challenge/re-request of a
-single request — sharing one instance across concurrent node runs would be wrong. A
-fresh build per resolve is both correct and keeps the decrypted secret from living
-in a module-level dict indefinitely.
+Unlike db.py / cloud_store.py, there is **no cache** for the auth object itself: an
+httpx.Auth is cheap to build, and `httpx.DigestAuth` is *stateful* across the
+challenge/re-request of a single request — sharing one instance across concurrent
+node runs would be wrong. A fresh build per resolve is both correct and keeps the
+decrypted secret from living in a module-level dict indefinitely.
+
+oauth2 is the one exception: the access *token* itself (not the Auth object) is
+cached per auth_id in `_tokens` (see get_cached_access_token) until it's close to
+expiring, so a graph that calls the same OAuth2-protected API repeatedly doesn't run
+the client-credentials grant against the IdP on every single HTTP node call.
 
 Heavy imports (httpx, the app DB session, the config getter) are lazy so importing
 this module — which happens transitively inside the Temporal workflow sandbox via
 `nodes/base.py` -> `bindings/__init__.py` — never drags them into that import path.
 See db.py for the full rationale.
 """
+import threading
+import time
 
 from sqlalchemy.orm import Session
 
 from .registry import binding_kind, binding_exists_check
 from ..core.binding import ResourceRef
 
+# auth_id -> (access_token, expires_at monotonic seconds). Lock guards against a
+# stampede of concurrent node runs all missing the cache at once and hitting the
+# IdP together (same double-checked-locking shape as db.py's _engines).
+_tokens: dict[str, tuple[str, float]] = {}
+_tokens_lock = threading.Lock()
 
-def get_access_token(token_url, client_id, client_secret, scope=None):
-    """Client-credentials grant: exchange client_id/secret for an access token.
+# Shrinks the effective TTL so a token isn't handed out right as the IdP is about to
+# invalidate it (the request using it may still be in flight a moment later).
+_EXPIRY_SKEW_SECONDS = 30
+
+
+def _fetch_token(token_url, client_id, client_secret, scope=None):
+    """POST the client-credentials grant and return the raw token response.
 
     httpx (not requests) is used and imported lazily so this never loads into the
     Temporal workflow sandbox import path (see module docstring)."""
@@ -39,7 +56,35 @@ def get_access_token(token_url, client_id, client_secret, scope=None):
         data["scope"] = scope
     resp = httpx.post(token_url, data=data)
     resp.raise_for_status()
-    return resp.json()["access_token"]
+    return resp.json()
+
+
+def get_access_token(token_url, client_id, client_secret, scope=None):
+    """Client-credentials grant: exchange client_id/secret for an access token.
+    Uncached — always runs the grant. See get_cached_access_token for the cached
+    version `_build_auth` actually uses."""
+    return _fetch_token(token_url, client_id, client_secret, scope)["access_token"]
+
+
+def get_cached_access_token(auth_id, token_url, client_id, client_secret, scope=None):
+    """Like get_access_token, but reuses a cached token for `auth_id` until it's
+    close to expiring instead of running the grant on every call. When the IdP
+    response omits `expires_in`, the token is cached indefinitely (matches the
+    naive pre-caching behavior of just reusing whatever was last fetched)."""
+    now = time.monotonic()
+    cached = _tokens.get(auth_id)
+    if cached is not None and cached[1] > now:
+        return cached[0]
+    with _tokens_lock:
+        cached = _tokens.get(auth_id)          # re-check inside the lock (double-checked)
+        if cached is not None and cached[1] > now:
+            return cached[0]
+        payload = _fetch_token(token_url, client_id, client_secret, scope)
+        token = payload["access_token"]
+        expires_in = payload.get("expires_in")
+        expires_at = now + expires_in - _EXPIRY_SKEW_SECONDS if expires_in else float("inf")
+        _tokens[auth_id] = (token, expires_at)
+        return token
 
 
 def _build_auth(auth_id: str, user_id: str):
@@ -93,16 +138,17 @@ def _build_auth(auth_id: str, user_id: str):
 
             return apply
         case "oauth2":
-            #  get the token, and authenticate first.
+            # Cached per auth_id so repeated resolves (e.g. one graph run calling the
+            # same API many times) don't re-run the grant until the token nears expiry.
             token_url, client_id, client_secret = (
                 cfg.token_url,
                 cfg.client_id,
                 cfg.client_secret,
             )
-            token = get_access_token(token_url, client_id, client_secret, cfg.scope)
+            token = get_cached_access_token(auth_id, token_url, client_id, client_secret, cfg.scope)
 
             def apply(request):
-                request.headers |= {"Authorization": f"Bearer {token}"}
+                request.headers["Authorization"] = f"Bearer {token}"
                 return request
 
             return apply
